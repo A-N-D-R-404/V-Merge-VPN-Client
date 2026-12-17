@@ -83,9 +83,9 @@
     <string name="settings_section_appearance">Внешний вид и язык</string>
     <string name="settings_theme_label">Тема оформления</string>
     <string name="settings_theme_light_title">Светлая</string>
-    <string name="settings_theme_light_desc">Светлая тема в стиле HyperOS.</string>
+    <string name="settings_theme_light_desc">Светлая тема в стиле.</string>
     <string name="settings_theme_dark_title">Тёмная</string>
-    <string name="settings_theme_dark_desc">Тёмная тема в стиле HyperOS.</string>
+    <string name="settings_theme_dark_desc">Тёмная тема в стиле.</string>
     <string name="settings_theme_system_colors_hint">Акцентные цвета зависят от системной палитры Material You.</string>
     <string name="settings_section_language">Язык приложения</string>
     <string name="settings_lang_russian_title">Русский</string>
