@@ -1,0 +1,312 @@
+package com.example
+
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.net.VpnService
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.SubscriptionRepository
+import com.example.model.ConnectivityIssue
+import com.example.model.ServerConfig
+import com.example.model.VpnAppRoutingMode
+import com.example.model.VpnConnectionState
+import com.example.ui.MainViewModel
+import com.example.ui.PinLockScreen
+import com.example.ui.SettingsScreen
+import com.example.ui.VpnScreen
+import com.example.ui.theme.GhTheme
+import com.example.ui.theme.VMergeVpnTheme
+import com.example.ui.theme.resolveIsDarkTheme
+import com.example.vpn.VpnTunnelService
+
+class MainActivity : ComponentActivity() {
+
+    companion object {
+        const val EXTRA_TILE_CONNECT = "extra_tile_connect"
+
+        fun createTileConnectIntent(context: Context): Intent {
+            return Intent(context, MainActivity::class.java).apply {
+                putExtra(EXTRA_TILE_CONNECT, true)
+            }
+        }
+    }
+
+    private var tileConnectPending by mutableStateOf(false)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_TILE_CONNECT, false)) {
+            tileConnectPending = true
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (intent?.getBooleanExtra(EXTRA_TILE_CONNECT, false) == true) {
+            tileConnectPending = true
+        }
+        enableEdgeToEdge()
+        setContent {
+            val baseContext = LocalContext.current
+            val viewModel: MainViewModel = viewModel()
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val isDark = resolveIsDarkTheme(uiState.themeMode)
+            val localizedContext = remember(baseContext, uiState.appLanguage) {
+                SubscriptionRepository.createLocalizedContext(baseContext, uiState.appLanguage)
+            }
+
+            SideEffect {
+                val barStyle = if (isDark) {
+                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(
+                        android.graphics.Color.TRANSPARENT,
+                        android.graphics.Color.TRANSPARENT
+                    )
+                }
+                enableEdgeToEdge(
+                    statusBarStyle = barStyle,
+                    navigationBarStyle = barStyle
+                )
+            }
+
+            CompositionLocalProvider(
+                LocalContext provides localizedContext,
+                LocalConfiguration provides localizedContext.resources.configuration,
+                LocalActivityResultRegistryOwner provides this@MainActivity,
+                LocalOnBackPressedDispatcherOwner provides this@MainActivity
+            ) {
+                VMergeVpnTheme(
+                    themeMode = uiState.themeMode,
+                    customColorInt = uiState.customMaterialYouColorInt
+                ) {
+                    var showSettings by rememberSaveable { mutableStateOf(false) }
+
+                    LifecycleEventEffect(Lifecycle.Event.ON_START) {
+                        if (!uiState.awaitingSystemConsent) {
+                            viewModel.onAppForegrounded()
+                        }
+                    }
+
+                    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+                        if (!isChangingConfigurations && !uiState.awaitingSystemConsent) {
+                            viewModel.lockAppIfPinEnabled()
+                        }
+                    }
+
+                    val vpnPermissionLauncher = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.StartActivityForResult()
+                    ) { result ->
+                        viewModel.setAwaitingSystemConsent(false)
+                        val serverToConnect = viewModel.resolvePendingConnectionServer()
+                        viewModel.clearPendingConnectionServer()
+                        if (result.resultCode == Activity.RESULT_OK && serverToConnect != null) {
+                            viewModel.cancelAllTests()
+                            ContextCompat.startForegroundService(
+                                baseContext,
+                                VpnTunnelService.createConnectIntent(
+                                    context = baseContext,
+                                    server = serverToConnect
+                                )
+                            )
+                        } else if (result.resultCode != Activity.RESULT_OK) {
+                            viewModel.onVpnPermissionDenied()
+                        }
+                    }
+
+                    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.RequestPermission()
+                    ) { _ ->
+                        val serverToConnect = viewModel.resolvePendingConnectionServer()
+                        if (serverToConnect == null) {
+                            viewModel.setAwaitingSystemConsent(false)
+                            viewModel.clearPendingConnectionServer()
+                            return@rememberLauncherForActivityResult
+                        }
+                        val prepareIntent = VpnService.prepare(baseContext)
+                        if (prepareIntent != null) {
+                            viewModel.setAwaitingSystemConsent(true)
+                            vpnPermissionLauncher.launch(prepareIntent)
+                        } else {
+                            viewModel.setAwaitingSystemConsent(false)
+                            viewModel.clearPendingConnectionServer()
+                            viewModel.cancelAllTests()
+                            ContextCompat.startForegroundService(
+                                baseContext,
+                                VpnTunnelService.createConnectIntent(
+                                    context = baseContext,
+                                    server = serverToConnect
+                                )
+                            )
+                        }
+                    }
+
+                    val startConnection: (ServerConfig?) -> Unit = { server ->
+                        val targetServer = viewModel.resolveConnectionPair(server)
+                        if (targetServer == null) {
+                            viewModel.onNoServerSelected()
+                        } else if (
+                            uiState.routingMode == VpnAppRoutingMode.SELECTED_APPS &&
+                            uiState.allowedPackages.isEmpty()
+                        ) {
+                            viewModel.onNoAppsSelectedForVpn()
+                        } else if (viewModel.checkConnectivityForConnect() != ConnectivityIssue.NONE) {
+                            // Offline / Airplane warning rendered inside status panel
+                        } else {
+                            viewModel.cancelAllTests()
+                            viewModel.setPendingConnectionServer(targetServer)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                ContextCompat.checkSelfPermission(
+                                    baseContext,
+                                    Manifest.permission.POST_NOTIFICATIONS
+                                ) != PackageManager.PERMISSION_GRANTED
+                            ) {
+                                viewModel.setAwaitingSystemConsent(true)
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                val prepareIntent = VpnService.prepare(baseContext)
+                                if (prepareIntent != null) {
+                                    viewModel.setAwaitingSystemConsent(true)
+                                    vpnPermissionLauncher.launch(prepareIntent)
+                                } else {
+                                    viewModel.setAwaitingSystemConsent(false)
+                                    viewModel.clearPendingConnectionServer()
+                                    ContextCompat.startForegroundService(
+                                        baseContext,
+                                        VpnTunnelService.createConnectIntent(
+                                            context = baseContext,
+                                            server = targetServer
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    LaunchedEffect(uiState.isPinStateResolved, uiState.isAppUnlocked, tileConnectPending) {
+                        if (uiState.isPinStateResolved && tileConnectPending && uiState.isAppUnlocked) {
+                            tileConnectPending = false
+                            val currentState = uiState.connectionState
+                            if (currentState !is VpnConnectionState.Connected &&
+                                currentState !is VpnConnectionState.Connecting &&
+                                currentState !is VpnConnectionState.KillSwitchActive
+                            ) {
+                                startConnection(null)
+                            }
+                        }
+                    }
+
+                    val openExternalUrl: (String) -> Unit = { url ->
+                        runCatching {
+                            val openIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            baseContext.startActivity(openIntent)
+                        }.onFailure {
+                            viewModel.onLinkOpenFailed()
+                        }
+                    }
+
+                    if (!uiState.isPinStateResolved) {
+                        Surface(
+                            modifier = Modifier.fillMaxSize(),
+                            color = GhTheme.colors.background
+                        ) {}
+                    } else if (uiState.isPinEnabled && !uiState.isAppUnlocked) {
+                        PinLockScreen(
+                            isTileConnectPrompt = tileConnectPending,
+                            onSubmitPin = viewModel::verifyAndUnlockPin
+                        )
+                    } else if (showSettings) {
+                        SettingsScreen(
+                            uiState = uiState,
+                            onBack = { showSettings = false },
+                            onLoadInstalledApps = { viewModel.loadInstalledApps() },
+                            onSelectRoutingMode = viewModel::setVpnRoutingMode,
+                            onToggleAppPackage = viewModel::toggleAppPackage,
+                            onSelectAllApps = viewModel::selectAllInstalledApps,
+                            onClearSelectedApps = viewModel::clearSelectedAppPackages,
+                            onAppSearchQueryChange = viewModel::updateAppSearchQuery,
+                            onReconnectVpn = {
+                                val active = (uiState.connectionState as? VpnConnectionState.Connected)?.server
+                                    ?: uiState.selectedServer
+                                startConnection(active)
+                            },
+                            onSelectUpdateFrequency = viewModel::setAutoUpdateFrequency,
+                            onToggleUpdateWifiOnly = viewModel::setUpdateWifiOnly,
+                            onToggleAutoTestAfterUpdate = viewModel::setAutoTestAfterUpdate,
+                            onSelectConcurrentTestsCount = viewModel::setConcurrentTestsCount,
+                            onToggleRemoveDeadConnected = viewModel::setRemoveDeadConnectedConfig,
+                            onSelectThemeMode = viewModel::setThemeMode,
+                            onSelectCustomColor = viewModel::setCustomMaterialYouColor,
+                            onResetToSystemColor = viewModel::resetMaterialYouColorToSystem,
+                            onSelectAppLanguage = viewModel::setAppLanguage,
+                            onToggleAutoSwitchOnFailure = viewModel::setAutoSwitchOnFailure,
+                            onToggleExcludedCountry = viewModel::toggleExcludedCountry,
+                            onClearExcludedCountries = viewModel::clearExcludedCountries,
+                            onToggleKillSwitch = viewModel::setKillSwitchEnabled,
+                            onSetPin = viewModel::setPinCode,
+                            onChangePin = viewModel::changePinCode,
+                            onRemovePin = viewModel::removePinCode,
+                            onPingCheckUrlChange = viewModel::setPingCheckUrl
+                        )
+                    } else {
+                        VpnScreen(
+                            uiState = uiState,
+                            trafficFlow = viewModel.trafficSnapshot,
+                            onRefresh = { viewModel.refreshServers(autoCheckPriority = false) },
+                            onSelectServer = viewModel::selectServer,
+                            onConnectClick = startConnection,
+                            onDisconnectClick = {
+                                baseContext.startService(VpnTunnelService.createDisconnectIntent(baseContext))
+                            },
+                            onTestServerClick = viewModel::testServer,
+                            onTestAllClick = viewModel::testAllServers,
+                            onRemoveBrokenClick = viewModel::removeNonWorkingServers,
+                            onOpenSettingsClick = {
+                                viewModel.loadInstalledApps()
+                                showSettings = true
+                            },
+                            onOpenTelegramBot = { openExternalUrl(SubscriptionRepository.TELEGRAM_BOT_URL) },
+                            onSearchQueryChange = viewModel::updateSearchQuery,
+                            onProtocolFilterClick = viewModel::selectProtocolFilter,
+                            onCountryFilterClick = viewModel::selectCountryFilter,
+                            onDismissFetchError = viewModel::dismissFetchError,
+                            onClearActionMessage = viewModel::clearActionMessage
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

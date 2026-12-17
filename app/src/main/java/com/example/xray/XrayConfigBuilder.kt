@@ -1,0 +1,663 @@
+package com.example.xray
+
+import com.example.model.ServerConfig
+import com.example.model.VpnProtocol
+import com.example.parser.ShareLinkParser
+import org.json.JSONArray
+import org.json.JSONObject
+
+object XrayConfigBuilder {
+
+    const val TAG_PROXY = "proxy"
+    const val TAG_DIRECT = "direct"
+    const val TAG_DNS_OUT = "dns-out"
+    const val TAG_DNS_INTERNAL = "dns-internal"
+    const val TAG_BLOCK = "block"
+    const val TAG_SOCKS_IN = "socks-in"
+
+    fun buildFromShareLink(
+        rawShareLink: String,
+        socksPort: Int = 10808
+    ): String {
+        val server = ShareLinkParser.parseLine(rawShareLink)
+        return buildFullXrayJson(server = server, socksPort = socksPort)
+    }
+
+    fun buildFullXrayJson(
+        server: ServerConfig,
+        socksPort: Int = 10808
+    ): String {
+        val proxyOutbound = buildOutbound(server).apply {
+            put("tag", TAG_PROXY)
+        }
+
+        val outbounds = JSONArray().apply {
+            put(proxyOutbound)
+            put(JSONObject().apply {
+                put("tag", TAG_DIRECT)
+                put("protocol", "freedom")
+            })
+            put(JSONObject().apply {
+                put("tag", TAG_DNS_OUT)
+                put("protocol", "dns")
+            })
+            put(JSONObject().apply {
+                put("tag", TAG_BLOCK)
+                put("protocol", "blackhole")
+            })
+        }
+
+        val proxyHost = server.host.trim()
+        val dnsServers = JSONArray().apply {
+            if (proxyHost.isNotEmpty() && !isIpAddressLiteral(proxyHost)) {
+                put(JSONObject().apply {
+                    put("address", "localhost")
+                    put("domains", JSONArray().apply {
+                        put("full:$proxyHost")
+                    })
+                    put("skipFallback", true)
+                })
+            }
+            put("1.1.1.1")
+            put("8.8.8.8")
+        }
+
+        val root = JSONObject().apply {
+            put("log", JSONObject().apply {
+                put("loglevel", "warning")
+            })
+            put("dns", JSONObject().apply {
+                put("tag", TAG_DNS_INTERNAL)
+                put("queryStrategy", "UseIPv4")
+                put("servers", dnsServers)
+            })
+            put("inbounds", JSONArray().apply {
+                put(buildMainSocksInbound(TAG_SOCKS_IN, socksPort, enableSniffing = true))
+            })
+            put("outbounds", outbounds)
+            put("routing", JSONObject().apply {
+                put("domainStrategy", "IPIfNonMatch")
+                put("rules", JSONArray().apply {
+                    put(JSONObject().apply {
+                        put("type", "field")
+                        put("inboundTag", JSONArray().apply { put(TAG_SOCKS_IN) })
+                        put("port", "53")
+                        put("outboundTag", TAG_DNS_OUT)
+                    })
+                    put(privateIpDirectRule(TAG_SOCKS_IN))
+                    put(JSONObject().apply {
+                        put("type", "field")
+                        put("inboundTag", JSONArray().apply { put(TAG_SOCKS_IN) })
+                        put("network", "tcp,udp")
+                        put("outboundTag", TAG_PROXY)
+                    })
+                })
+            })
+        }
+
+        return root.toString(2)
+    }
+
+    private fun isIpAddressLiteral(host: String): Boolean {
+        val cleaned = host.trim().removePrefix("[").removeSuffix("]")
+        if (cleaned.contains(':')) return true
+        val ipv4Match = Regex("""^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$""").matchEntire(cleaned)
+            ?: return false
+        return ipv4Match.groupValues.drop(1).all { part ->
+            val num = part.toIntOrNull()
+            num != null && num in 0..255
+        }
+    }
+
+    private fun buildMainSocksInbound(
+        tag: String,
+        socksPort: Int,
+        enableSniffing: Boolean
+    ): JSONObject {
+        return JSONObject().apply {
+            put("tag", tag)
+            put("listen", "127.0.0.1")
+            put("port", socksPort)
+            put("protocol", "socks")
+            put("settings", JSONObject().apply {
+                put("auth", "noauth")
+                put("udp", true)
+            })
+            if (enableSniffing) {
+                put("sniffing", JSONObject().apply {
+                    put("enabled", true)
+                    put("destOverride", JSONArray().apply {
+                        put("http")
+                        put("tls")
+                    })
+                })
+            }
+        }
+    }
+
+    private fun privateIpDirectRule(inboundTag: String? = null): JSONObject {
+        return JSONObject().apply {
+            put("type", "field")
+            if (inboundTag != null) {
+                put("inboundTag", JSONArray().apply { put(inboundTag) })
+            }
+            put("ip", JSONArray().apply {
+                put("10.0.0.0/8")
+                put("172.16.0.0/12")
+                put("192.168.0.0/16")
+                put("127.0.0.0/8")
+                put("169.254.0.0/16")
+                put("fc00::/7")
+                put("fe80::/10")
+            })
+            put("outboundTag", TAG_DIRECT)
+        }
+    }
+
+    fun buildUrlTestXrayJson(
+        server: ServerConfig,
+        socksPort: Int
+    ): String {
+        return buildBatchUrlTestXrayJson(listOf(server to socksPort))
+    }
+
+    fun buildBatchUrlTestXrayJson(
+        entries: List<Pair<ServerConfig, Int>>
+    ): String {
+        require(entries.isNotEmpty()) { "At least one server entry is required for URL test config" }
+
+        val inbounds = JSONArray()
+        val outbounds = JSONArray()
+        val rules = JSONArray()
+
+        entries.forEachIndexed { index, (server, socksPort) ->
+            val inboundTag = "socks-in-$index"
+            val outboundTag = if (entries.size == 1) TAG_PROXY else "proxy-$index"
+
+            inbounds.put(JSONObject().apply {
+                put("tag", inboundTag)
+                put("listen", "127.0.0.1")
+                put("port", socksPort)
+                put("protocol", "socks")
+                put("settings", JSONObject().apply {
+                    put("auth", "noauth")
+                    put("udp", true)
+                })
+            })
+
+            outbounds.put(buildOutbound(server).apply {
+                put("tag", outboundTag)
+            })
+
+            rules.put(JSONObject().apply {
+                put("type", "field")
+                put("inboundTag", JSONArray().apply { put(inboundTag) })
+                put("outboundTag", outboundTag)
+            })
+        }
+
+        outbounds.put(JSONObject().apply {
+            put("tag", TAG_BLOCK)
+            put("protocol", "blackhole")
+        })
+
+        val root = JSONObject().apply {
+            put("log", JSONObject().apply {
+                put("loglevel", "warning")
+            })
+            put("dns", JSONObject().apply {
+                put("queryStrategy", "UseIPv4")
+                put("servers", JSONArray().apply {
+                    put("localhost")
+                    put("1.1.1.1")
+                })
+            })
+            put("inbounds", inbounds)
+            put("outbounds", outbounds)
+            put("routing", JSONObject().apply {
+                put("domainStrategy", "AsIs")
+                put("rules", rules)
+            })
+        }
+
+        return root.toString(2)
+    }
+
+    fun buildOutbound(server: ServerConfig): JSONObject {
+        return when (server.protocol) {
+            VpnProtocol.VLESS -> buildVlessOutbound(server)
+            VpnProtocol.VMESS -> buildVmessOutbound(server)
+            VpnProtocol.TROJAN -> buildTrojanOutbound(server)
+            VpnProtocol.HYSTERIA2 -> buildHysteria2Outbound(server)
+            VpnProtocol.SHADOWSOCKS -> buildShadowsocksOutbound(server)
+            VpnProtocol.WIREGUARD -> buildWireGuardOutbound(server)
+            VpnProtocol.SOCKS -> buildSocksOutbound(server)
+            VpnProtocol.HTTP -> buildHttpOutbound(server)
+        }
+    }
+
+    private fun buildShadowsocksOutbound(server: ServerConfig): JSONObject {
+        val network = normalizeNetwork(server.network)
+        val security = normalizeSecurity(server.security, fallback = "none")
+        return JSONObject().apply {
+            put("tag", TAG_PROXY)
+            put("protocol", "shadowsocks")
+            put("settings", JSONObject().apply {
+                put("servers", JSONArray().apply {
+                    put(JSONObject().apply {
+                        put("address", server.host.trim())
+                        put("port", server.port)
+                        put("method", server.cipher.trim().ifBlank { "aes-256-gcm" })
+                        put("password", server.credential)
+                    })
+                })
+            })
+            if (network != "tcp" || security != "none") {
+                put("streamSettings", buildStreamSettings(server, network, security))
+            }
+        }
+    }
+
+    private fun buildWireGuardOutbound(server: ServerConfig): JSONObject {
+        val endpoint = if (server.host.contains(':')) {
+            "[${server.host.trim()}]:${server.port}"
+        } else {
+            "${server.host.trim()}:${server.port}"
+        }
+        return JSONObject().apply {
+            put("tag", TAG_PROXY)
+            put("protocol", "wireguard")
+            put("settings", JSONObject().apply {
+                put("secretKey", server.credential.trim())
+                put("address", JSONArray(server.wgLocalAddresses.ifEmpty { listOf("10.0.0.2/32") }))
+                put("peers", JSONArray().apply {
+                    put(JSONObject().apply {
+                        put("publicKey", server.wgPublicKey.trim())
+                        put("endpoint", endpoint)
+                        if (server.wgPreSharedKey.isNotBlank()) {
+                            put("preSharedKey", server.wgPreSharedKey.trim())
+                        }
+                        put("keepAlive", 25)
+                    })
+                })
+                put("mtu", server.wgMtu.takeIf { it > 0 } ?: 1420)
+                if (server.wgReserved.size == 3) {
+                    put("reserved", JSONArray(server.wgReserved))
+                }
+                put("noKernelTun", true)
+            })
+        }
+    }
+
+    private fun buildSocksOutbound(server: ServerConfig): JSONObject {
+        val security = normalizeSecurity(server.security, fallback = "none")
+        return JSONObject().apply {
+            put("tag", TAG_PROXY)
+            put("protocol", "socks")
+            put("settings", JSONObject().apply {
+                put("servers", JSONArray().apply {
+                    put(JSONObject().apply {
+                        put("address", server.host.trim())
+                        put("port", server.port)
+                        if (server.username.isNotBlank() || server.credential.isNotBlank()) {
+                            put("users", JSONArray().apply {
+                                put(JSONObject().apply {
+                                    put("user", server.username)
+                                    put("pass", server.credential)
+                                })
+                            })
+                        }
+                    })
+                })
+            })
+            if (security != "none") {
+                put("streamSettings", buildStreamSettings(server, "tcp", security))
+            }
+        }
+    }
+
+    private fun buildHttpOutbound(server: ServerConfig): JSONObject {
+        val security = normalizeSecurity(server.security, fallback = "none")
+        return JSONObject().apply {
+            put("tag", TAG_PROXY)
+            put("protocol", "http")
+            put("settings", JSONObject().apply {
+                put("servers", JSONArray().apply {
+                    put(JSONObject().apply {
+                        put("address", server.host.trim())
+                        put("port", server.port)
+                        if (server.username.isNotBlank() || server.credential.isNotBlank()) {
+                            put("users", JSONArray().apply {
+                                put(JSONObject().apply {
+                                    put("user", server.username)
+                                    put("pass", server.credential)
+                                })
+                            })
+                        }
+                    })
+                })
+            })
+            if (security != "none") {
+                put("streamSettings", buildStreamSettings(server, "tcp", security))
+            }
+        }
+    }
+
+    private fun buildVlessOutbound(server: ServerConfig): JSONObject {
+        val network = normalizeNetwork(server.network)
+        val security = normalizeSecurity(server.security, fallback = "none")
+        val canUseFlow = (network == "tcp") &&
+            (security == "tls" || security == "reality") &&
+            !server.headerType.equals("http", ignoreCase = true)
+
+        return JSONObject().apply {
+            put("tag", TAG_PROXY)
+            put("protocol", "vless")
+            put("settings", JSONObject().apply {
+                put("vnext", JSONArray().apply {
+                    put(JSONObject().apply {
+                        put("address", server.host.trim())
+                        put("port", server.port)
+                        put("users", JSONArray().apply {
+                            put(JSONObject().apply {
+                                put("id", server.credential.trim())
+                                put("encryption", server.encryption.trim().ifBlank { "none" })
+                                if (canUseFlow && server.flow.isNotBlank()) {
+                                    put("flow", server.flow.trim())
+                                }
+                            })
+                        })
+                    })
+                })
+            })
+            put("streamSettings", buildStreamSettings(server, network, security))
+        }
+    }
+
+    private fun buildVmessOutbound(server: ServerConfig): JSONObject {
+        val network = normalizeNetwork(server.network)
+        val security = normalizeSecurity(server.security, fallback = "none")
+
+        return JSONObject().apply {
+            put("tag", TAG_PROXY)
+            put("protocol", "vmess")
+            put("settings", JSONObject().apply {
+                put("vnext", JSONArray().apply {
+                    put(JSONObject().apply {
+                        put("address", server.host.trim())
+                        put("port", server.port)
+                        put("users", JSONArray().apply {
+                            put(JSONObject().apply {
+                                put("id", server.credential.trim())
+                                put("alterId", server.alterId)
+                                put("security", server.cipher.trim().ifBlank { "auto" })
+                            })
+                        })
+                    })
+                })
+            })
+            put("streamSettings", buildStreamSettings(server, network, security))
+        }
+    }
+
+    private fun buildTrojanOutbound(server: ServerConfig): JSONObject {
+        val network = normalizeNetwork(server.network)
+        val security = normalizeSecurity(server.security, fallback = "tls")
+
+        return JSONObject().apply {
+            put("tag", TAG_PROXY)
+            put("protocol", "trojan")
+            put("settings", JSONObject().apply {
+                put("servers", JSONArray().apply {
+                    put(JSONObject().apply {
+                        put("address", server.host.trim())
+                        put("port", server.port)
+                        put("password", server.credential)
+                    })
+                })
+            })
+            put("streamSettings", buildStreamSettings(server, network, security))
+        }
+    }
+
+    private fun buildHysteria2Outbound(server: ServerConfig): JSONObject {
+        val serverName = ShareLinkParser.sanitizeSni(server.sni, fallback = server.host.trim())
+        return JSONObject().apply {
+            put("tag", TAG_PROXY)
+            put("protocol", "hysteria")
+            put("settings", JSONObject().apply {
+                put("version", 2)
+                put("address", server.host.trim())
+                put("port", server.port)
+            })
+            put("streamSettings", JSONObject().apply {
+                put("network", "hysteria")
+                put("hysteriaSettings", JSONObject().apply {
+                    put("version", 2)
+                    put("auth", server.credential)
+                })
+                put("security", "tls")
+                put("tlsSettings", JSONObject().apply {
+                    put("serverName", serverName)
+                    if (server.alpn.isNotEmpty()) {
+                        put("alpn", JSONArray(server.alpn))
+                    }
+                    if (server.pinSha256.isNotBlank()) {
+                        put("pinnedPeerCertSha256", server.pinSha256.trim())
+                    }
+                })
+                if (server.obfsType.equals("salamander", ignoreCase = true) && server.obfsPassword.isNotBlank()) {
+                    put("finalmask", JSONObject().apply {
+                        put("udp", JSONArray().apply {
+                            put(JSONObject().apply {
+                                put("type", "salamander")
+                                put("settings", JSONObject().apply {
+                                    put("password", server.obfsPassword)
+                                })
+                            })
+                        })
+                    })
+                }
+            })
+        }
+    }
+
+    private fun buildStreamSettings(
+        server: ServerConfig,
+        network: String,
+        security: String
+    ): JSONObject {
+        val rawSni = server.sni.trim()
+            .ifBlank { server.hostHeader.trim() }
+            .ifBlank { server.host.trim() }
+        val resolvedServerName = ShareLinkParser.sanitizeSni(
+            rawSni,
+            fallback = server.host.trim()
+        )
+
+        return JSONObject().apply {
+            put("network", network)
+            put("security", security)
+
+            when (security) {
+                "reality" -> {
+                    val publicKey = normalizeRealityPublicKey(server.realityPublicKey)
+                    require(publicKey.isNotBlank()) {
+                        "REALITY configuration requires publicKey (pbk)"
+                    }
+                    put("realitySettings", JSONObject().apply {
+                        put("serverName", resolvedServerName)
+                        put("fingerprint", normalizeFingerprint(server.fingerprint, defaultValue = "chrome"))
+                        put("publicKey", publicKey)
+                        put("shortId", normalizeShortId(server.realityShortId))
+                        val spiderX = normalizeSpiderX(server.realitySpiderX)
+                        if (spiderX.isNotBlank()) {
+                            put("spiderX", spiderX)
+                        }
+                    })
+                }
+                "tls" -> {
+                    put("tlsSettings", JSONObject().apply {
+                        put("serverName", resolvedServerName)
+                        val fp = normalizeFingerprint(server.fingerprint, defaultValue = "")
+                        if (fp.isNotBlank()) {
+                            put("fingerprint", fp)
+                        }
+                        if (server.alpn.isNotEmpty()) {
+                            put("alpn", JSONArray(server.alpn))
+                        }
+                        if (server.pinSha256.isNotBlank()) {
+                            put("pinnedPeerCertSha256", server.pinSha256.trim())
+                        }
+                    })
+                }
+            }
+
+            when (network) {
+                "xhttp" -> {
+                    put("xhttpSettings", JSONObject().apply {
+                        put("path", normalizePath(server.path))
+                        if (server.hostHeader.isNotBlank()) put("host", server.hostHeader.trim())
+                        if (server.xhttpMode.isNotBlank()) put("mode", server.xhttpMode.trim())
+                        if (server.xhttpExtra.isNotBlank()) {
+                            runCatching { put("extra", JSONObject(server.xhttpExtra)) }
+                        }
+                    })
+                }
+                "ws" -> {
+                    put("wsSettings", JSONObject().apply {
+                        put("path", normalizePath(server.path))
+                        if (server.hostHeader.isNotBlank()) {
+                            put("headers", JSONObject().apply {
+                                put("Host", server.hostHeader.trim())
+                            })
+                        }
+                    })
+                }
+                "grpc" -> {
+                    put("grpcSettings", JSONObject().apply {
+                        put("serviceName", server.grpcServiceName.trim().ifBlank { server.path.trim() })
+                        put("multiMode", server.grpcMultiMode)
+                    })
+                }
+                "httpupgrade" -> {
+                    put("httpupgradeSettings", JSONObject().apply {
+                        put("path", normalizePath(server.path))
+                        if (server.hostHeader.isNotBlank()) put("host", server.hostHeader.trim())
+                    })
+                }
+                "tcp" -> {
+                    if (server.headerType.equals("http", ignoreCase = true)) {
+                        put("tcpSettings", JSONObject().apply {
+                            put("header", JSONObject().apply {
+                                put("type", "http")
+                                if (server.hostHeader.isNotBlank() || server.path.isNotBlank()) {
+                                    put("request", JSONObject().apply {
+                                        if (server.path.isNotBlank()) {
+                                            put("path", JSONArray().apply { put(normalizePath(server.path)) })
+                                        }
+                                        if (server.hostHeader.isNotBlank()) {
+                                            put("headers", JSONObject().apply {
+                                                put("Host", JSONArray().apply { put(server.hostHeader.trim()) })
+                                            })
+                                        }
+                                    })
+                                }
+                            })
+                        })
+                    }
+                }
+            }
+        }
+    }
+
+    private fun normalizeNetwork(raw: String): String {
+        return when (raw.trim().lowercase()) {
+            "", "raw", "tcp" -> "tcp"
+            "splithttp", "xhttp" -> "xhttp"
+            else -> raw.trim().lowercase()
+        }
+    }
+
+    private fun normalizeSecurity(raw: String, fallback: String): String {
+        val cleaned = raw.trim().lowercase()
+        return when (cleaned) {
+            "reality" -> "reality"
+            "tls" -> "tls"
+            "none", "" -> if (cleaned.isEmpty()) fallback else "none"
+            else -> cleaned
+        }
+    }
+
+    private val supportedFingerprints = setOf(
+        "chrome",
+        "firefox",
+        "safari",
+        "ios",
+        "android",
+        "edge",
+        "360",
+        "qq",
+        "random",
+        "randomized",
+        "randomizedalpn",
+        "randomizednoalpn",
+        "unsafe"
+    )
+
+    private val supportedFingerprintPrefixes = listOf(
+        "chrome_",
+        "firefox_",
+        "safari_",
+        "ios_",
+        "edge_",
+        "360_",
+        "qq_"
+    )
+
+    private fun normalizeFingerprint(raw: String, defaultValue: String): String {
+        val cleaned = raw.trim().lowercase()
+        if (cleaned.isEmpty() || cleaned == "none" || cleaned == "null" || cleaned == "undefined") {
+            return defaultValue
+        }
+        val isSupported = cleaned in supportedFingerprints ||
+            supportedFingerprintPrefixes.any { cleaned.startsWith(it) }
+        return if (isSupported) cleaned else defaultValue
+    }
+
+    private fun normalizeRealityPublicKey(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.equals("null", ignoreCase = true) || trimmed.equals("undefined", ignoreCase = true)) {
+            return ""
+        }
+        return trimmed
+            .replace('+', '-')
+            .replace('/', '_')
+            .trimEnd('=')
+    }
+
+    private fun normalizeShortId(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.equals("null", ignoreCase = true) || trimmed.equals("undefined", ignoreCase = true)) {
+            return ""
+        }
+        val cleaned = trimmed.lowercase().removePrefix("0x")
+        return cleaned.filter { it in '0'..'9' || it in 'a'..'f' }.take(16)
+    }
+
+    private fun normalizeSpiderX(raw: String): String {
+        val cleaned = raw.trim()
+        if (cleaned.isEmpty() || cleaned.equals("null", ignoreCase = true) || cleaned.equals("undefined", ignoreCase = true)) {
+            return ""
+        }
+        return if (cleaned.startsWith("/")) cleaned else "/$cleaned"
+    }
+
+    private fun normalizePath(raw: String): String {
+        val cleaned = raw.trim()
+        if (cleaned.isEmpty() || cleaned.equals("null", ignoreCase = true) || cleaned.equals("undefined", ignoreCase = true)) {
+            return "/"
+        }
+        return if (cleaned.startsWith("/")) cleaned else "/$cleaned"
+    }
+}

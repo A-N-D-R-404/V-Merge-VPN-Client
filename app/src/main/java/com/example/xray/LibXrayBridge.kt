@@ -1,0 +1,206 @@
+package com.example.xray
+
+import android.content.Context
+import android.system.Os
+import android.system.OsConstants
+import android.util.Base64
+import android.util.Log
+import go.Seq
+import libXray.DialerController
+import libXray.LibXray
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.FileInputStream
+import java.io.InputStreamReader
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.atomic.AtomicBoolean
+
+data class LibXrayCallResult(
+    val success: Boolean,
+    val data: String = "",
+    val error: String = ""
+)
+
+object LibXrayBridge {
+
+    private const val TAG_XRAY_CONFIG = "XrayConfig"
+    private const val TAG_GO_LOG = "GoLog"
+    private val stderrFilterInstalled = AtomicBoolean(false)
+
+    fun initContext(context: Context) {
+        val initialized = runCatching {
+            Seq.setContext(context.applicationContext)
+        }.isSuccess
+        if (initialized) {
+            installStderrFilterOnce()
+        }
+    }
+
+    internal fun shouldSuppressNativeStderrLine(line: String): Boolean {
+        val trimmed = line.trimStart()
+        return trimmed.startsWith("s_gl") || trimmed.contains("s_glBindAttribLocation")
+    }
+
+    private fun installStderrFilterOnce() {
+        if (!stderrFilterInstalled.compareAndSet(false, true)) return
+        runCatching {
+            val pipeFds = Os.pipe()
+            val readFd = pipeFds[0]
+            val writeFd = pipeFds[1]
+            try {
+                Os.dup2(writeFd, OsConstants.STDERR_FILENO)
+            } finally {
+                runCatching { Os.close(writeFd) }
+            }
+            Thread(
+                {
+                    runCatching {
+                        BufferedReader(
+                            InputStreamReader(FileInputStream(readFd), StandardCharsets.UTF_8)
+                        ).use { reader ->
+                            while (true) {
+                                val line = reader.readLine() ?: break
+                                if (!shouldSuppressNativeStderrLine(line)) {
+                                    runCatching { Log.e(TAG_GO_LOG, line) }
+                                }
+                            }
+                        }
+                    }
+                    runCatching { Os.close(readFd) }
+                },
+                "xray-stderr-filter"
+            ).apply {
+                isDaemon = true
+                start()
+            }
+        }.onFailure {
+            stderrFilterInstalled.set(false)
+        }
+    }
+
+    fun getVersion(): String = runCatching {
+        val encoded = LibXray.xrayVersion()
+        installStderrFilterOnce()
+        val res = decodeCallResponse(encoded)
+        if (res.success && res.data.isNotBlank()) res.data else "Xray-core"
+    }.getOrDefault("Xray-core")
+
+    fun registerSocketProtector(protectSocket: (Int) -> Boolean) {
+        runCatching {
+            LibXray.registerDialerController(object : DialerController {
+                override fun protectFd(fd: Long): Boolean {
+                    return protectSocket(fd.toInt())
+                }
+            })
+        }
+        installStderrFilterOnce()
+    }
+
+    fun clearSocketProtector() {
+        runCatching {
+            LibXray.registerDialerController(object : DialerController {
+                override fun protectFd(fd: Long): Boolean = true
+            })
+            installStderrFilterOnce()
+        }
+    }
+
+    fun allocateFreePort(defaultPort: Int = 10808): Int {
+        return allocateFreePorts(1).firstOrNull() ?: defaultPort
+    }
+
+    fun allocateFreePorts(count: Int): List<Int> {
+        if (count <= 0) return emptyList()
+        val allocated = linkedSetOf<Int>()
+        runCatching {
+            val encoded = LibXray.getFreePorts(count.toLong())
+            installStderrFilterOnce()
+            val decoded = decodeCallResponse(encoded)
+            if (decoded.success && decoded.data.isNotBlank()) {
+                val obj = JSONObject(decoded.data)
+                val ports = obj.optJSONArray("ports")
+                if (ports != null) {
+                    for (i in 0 until ports.length()) {
+                        val p = ports.optInt(i, -1)
+                        if (p in 1..65535) {
+                            allocated.add(p)
+                        }
+                    }
+                }
+            }
+        }
+        var attempts = 0
+        val maxAttempts = count * 4 + 8
+        while (allocated.size < count && attempts < maxAttempts) {
+            attempts++
+            val fallbackPort = runCatching {
+                java.net.ServerSocket(0).use { it.localPort }
+            }.getOrNull() ?: continue
+            allocated.add(fallbackPort)
+        }
+        return allocated.toList()
+    }
+
+    fun startXrayFromJson(datDir: String, configJson: String): LibXrayCallResult {
+        logRawConfig(configJson)
+        return runCatching {
+            val requestBase64 = LibXray.newXrayRunFromJSONRequest(datDir, configJson)
+            installStderrFilterOnce()
+            val responseBase64 = LibXray.runXrayFromJSON(requestBase64)
+            val result = decodeCallResponse(responseBase64)
+            if (!result.success) {
+                runCatching { Log.e(TAG_XRAY_CONFIG, "Xray start failed: ${result.error}") }
+            }
+            result
+        }.getOrElse { e ->
+            runCatching { Log.e(TAG_XRAY_CONFIG, "Xray start exception: ${e.message}", e) }
+            LibXrayCallResult(success = false, error = e.message ?: "Failed to start Xray core")
+        }
+    }
+
+    private fun logRawConfig(configJson: String) {
+        runCatching {
+            val maxChunk = 3500
+            if (configJson.length <= maxChunk) {
+                Log.d(TAG_XRAY_CONFIG, "Raw Xray JSON:\n$configJson")
+            } else {
+                Log.d(TAG_XRAY_CONFIG, "Raw Xray JSON (${configJson.length} chars):")
+                var offset = 0
+                var part = 1
+                while (offset < configJson.length) {
+                    val end = (offset + maxChunk).coerceAtMost(configJson.length)
+                    Log.d(TAG_XRAY_CONFIG, "[part $part]\n${configJson.substring(offset, end)}")
+                    offset = end
+                    part++
+                }
+            }
+        }
+    }
+
+    fun stopXray(): LibXrayCallResult {
+        return runCatching {
+            decodeCallResponse(LibXray.stopXray())
+        }.getOrElse { e ->
+            LibXrayCallResult(success = false, error = e.message ?: "Failed to stop Xray core")
+        }
+    }
+
+    fun isRunning(): Boolean = runCatching { LibXray.getXrayState() }.getOrDefault(false)
+
+    private fun decodeCallResponse(encodedBase64: String?): LibXrayCallResult {
+        if (encodedBase64.isNullOrBlank()) {
+            return LibXrayCallResult(success = false, error = "Empty response from LibXray")
+        }
+        return runCatching {
+            val jsonBytes = Base64.decode(encodedBase64.trim(), Base64.DEFAULT)
+            val jsonStr = String(jsonBytes, StandardCharsets.UTF_8)
+            val obj = JSONObject(jsonStr)
+            val success = obj.optBoolean("success", false)
+            val rawData = obj.opt("data")?.takeIf { it != JSONObject.NULL }?.toString().orEmpty()
+            val error = obj.optString("error", "")
+            LibXrayCallResult(success = success, data = rawData, error = error)
+        }.getOrElse { e ->
+            LibXrayCallResult(success = false, error = e.message ?: "Invalid response from LibXray")
+        }
+    }
+}

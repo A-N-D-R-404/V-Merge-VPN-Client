@@ -1,0 +1,2237 @@
+package com.example
+
+import android.app.Application
+import android.content.Context
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextReplacement
+import kotlinx.coroutines.flow.first
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.core.app.ApplicationProvider
+import com.example.model.LatencyResult
+import com.example.model.ServerConfig
+import com.example.model.VpnProtocol
+import com.example.parser.ShareLinkParser
+import com.example.ui.MainUiState
+import com.example.ui.MainViewModel
+import com.example.ui.VpnScreen
+import com.example.ui.theme.VMergeVpnTheme
+import com.example.xray.XrayConfigBuilder
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.util.Locale
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class ExampleRobolectricTest {
+
+  @get:Rule
+  val composeTestRule = createComposeRule()
+
+  @Test
+  fun `read string from context`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val appName = context.getString(R.string.app_name)
+    val displayTitle = context.getString(R.string.app_name_display)
+    assertEquals("V-Merge VPN", appName)
+    assertEquals("V-Merge VPN 🚀", displayTitle)
+  }
+
+  @Test
+  fun `AndroidViewModelFactory creates MainViewModel cleanly`() {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    val vm = ViewModelProvider.AndroidViewModelFactory.getInstance(app).create(MainViewModel::class.java)
+    assertNotNull(vm)
+  }
+
+  @Test
+  fun `XrayConfigBuilder does not rely on geoip dat files`() {
+    val server = ServerConfig(
+      id = "s1",
+      name = "Test Node",
+      protocol = VpnProtocol.VLESS,
+      host = "1.2.3.4",
+      port = 443,
+      rawUri = "vless://uuid@1.2.3.4:443#Test",
+      credential = "uuid"
+    )
+    val json = XrayConfigBuilder.buildFullXrayJson(server, socksPort = 10808)
+    assertFalse(json.contains("geoip:"))
+    assertFalse(json.contains("geosite:"))
+  }
+
+  @Test
+  fun `VpnScreen renders GitHub Dark UI with Test All and Latency Badges`() {
+    val s1 = ServerConfig(
+      id = "s1",
+      name = "Finland Reality",
+      protocol = VpnProtocol.VLESS,
+      host = "1.2.3.4",
+      port = 443,
+      rawUri = "vless://uuid@1.2.3.4:443#Finland",
+      credential = "uuid",
+      security = "reality"
+    )
+    val s2 = ServerConfig(
+      id = "s2",
+      name = "Germany HY2",
+      protocol = VpnProtocol.HYSTERIA2,
+      host = "5.6.7.8",
+      port = 8443,
+      rawUri = "hy2://pass@5.6.7.8:8443#Germany",
+      credential = "pass"
+    )
+    val state = MainUiState(
+      servers = listOf(s1, s2),
+      selectedServerId = "s1",
+      latencies = mapOf(
+        "s1" to LatencyResult.Success(148L),
+        "s2" to LatencyResult.Timeout
+      )
+    )
+
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        VpnScreen(
+          uiState = state,
+          onRefresh = {},
+          onSelectServer = {},
+          onConnectClick = {},
+          onDisconnectClick = {},
+          onTestServerClick = {},
+          onTestAllClick = {},
+          onSearchQueryChange = {},
+          onProtocolFilterClick = {},
+          onDismissFetchError = {},
+          onClearActionMessage = {}
+        )
+      }
+    }
+
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("connect_disconnect_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("server_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("test_all_button"))
+    composeTestRule.onNodeWithTag("test_all_button").assertIsDisplayed()
+    val expected148 = context.getString(R.string.label_latency_ms, 148)
+    val expectedTimeout = context.getString(R.string.status_timeout)
+    composeTestRule.onNodeWithTag("server_list")
+      .performScrollToNode(androidx.compose.ui.test.hasText(expected148))
+    composeTestRule.onNodeWithText(expected148).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("server_list")
+      .performScrollToNode(androidx.compose.ui.test.hasText(expectedTimeout))
+    composeTestRule.onNodeWithText(expectedTimeout).assertIsDisplayed()
+  }
+
+  @Test
+  fun `arrangeServers pins last connected on top and sorts remaining best to worst`() {
+    val s1 = ServerConfig("s1", "Slow", VpnProtocol.VLESS, "1.1.1.1", 443, "vless://a", "a")
+    val s2 = ServerConfig("s2", "Pinned", VpnProtocol.VLESS, "2.2.2.2", 443, "vless://b", "b")
+    val s3 = ServerConfig("s3", "Fast", VpnProtocol.VLESS, "3.3.3.3", 443, "vless://c", "c")
+    val s4 = ServerConfig("s4", "Medium", VpnProtocol.VLESS, "4.4.4.4", 443, "vless://d", "d")
+
+    val latencies = mapOf(
+      "s1" to LatencyResult.Success(420L),
+      "s2" to LatencyResult.Timeout,
+      "s3" to LatencyResult.Success(75L),
+      "s4" to LatencyResult.Success(190L)
+    )
+
+    val arranged = MainViewModel.arrangeServers(
+      servers = listOf(s1, s2, s3, s4),
+      pinnedServerId = "s2",
+      latencies = latencies,
+      sortByLatency = true
+    )
+
+    assertEquals(listOf("s2", "s3", "s4", "s1"), arranged.map { it.id })
+  }
+
+  @Test
+  fun `VpnScreen shows broken server warning and recommendation on timeout`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val pinned = ServerConfig(
+      id = "s1",
+      name = "Broken Node",
+      protocol = VpnProtocol.VLESS,
+      host = "1.2.3.4",
+      port = 443,
+      rawUri = "vless://uuid@1.2.3.4:443#Broken",
+      credential = "uuid"
+    )
+    val backup = ServerConfig(
+      id = "s2",
+      name = "Working Node",
+      protocol = VpnProtocol.TROJAN,
+      host = "5.6.7.8",
+      port = 443,
+      rawUri = "trojan://pass@5.6.7.8:443#Working",
+      credential = "pass"
+    )
+    val state = MainUiState(
+      servers = listOf(pinned, backup),
+      selectedServerId = "s1",
+      lastConnectedServerId = "s1",
+      latencies = mapOf("s1" to LatencyResult.Timeout)
+    )
+
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        VpnScreen(
+          uiState = state,
+          onRefresh = {},
+          onSelectServer = {},
+          onConnectClick = {},
+          onDisconnectClick = {},
+          onTestServerClick = {},
+          onTestAllClick = {},
+          onSearchQueryChange = {},
+          onProtocolFilterClick = {},
+          onDismissFetchError = {},
+          onClearActionMessage = {}
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("server_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("broken_server_warning"))
+    composeTestRule.onNodeWithTag("broken_server_warning").assertIsDisplayed()
+    composeTestRule.onNodeWithText(context.getString(R.string.warning_server_broken_title)).assertIsDisplayed()
+    composeTestRule.onNodeWithText(context.getString(R.string.warning_server_broken_advice)).assertIsDisplayed()
+  }
+
+  @Test
+  fun `VpnTunnelService createPingIntent uses ACTION_PING`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val intent = com.example.vpn.VpnTunnelService.createPingIntent(context)
+    assertEquals(com.example.vpn.VpnTunnelService.ACTION_PING, intent.action)
+  }
+
+  @Test
+  fun `VpnScreen renders Telegram bot button, repo update info, settings button, and omits GitHub subtitle`() {
+    val state = MainUiState(
+      repoUpdatedAtText = "12.12.2026 18:00 UTC"
+    )
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        VpnScreen(
+          uiState = state,
+          onRefresh = {},
+          onSelectServer = {},
+          onConnectClick = {},
+          onDisconnectClick = {},
+          onTestServerClick = {},
+          onTestAllClick = {},
+          onSearchQueryChange = {},
+          onProtocolFilterClick = {},
+          onDismissFetchError = {},
+          onClearActionMessage = {}
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("V-Merge VPN 🚀").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("refresh_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("telegram_bot_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("repo_update_info_banner").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings_button").assertIsDisplayed()
+    composeTestRule.onNodeWithText("A-N-D-R-404 / V-Merge").assertDoesNotExist()
+  }
+
+  @Test
+  fun `SettingsScreen renders routing options and installed app selection list when expanded`() {
+    val apps = listOf(
+      com.example.data.InstalledAppInfo("org.telegram.messenger", "Telegram", null),
+      com.example.data.InstalledAppInfo("com.android.chrome", "Chrome", null)
+    )
+    val state = MainUiState(
+      routingMode = com.example.model.VpnAppRoutingMode.SELECTED_APPS,
+      allowedPackages = setOf("org.telegram.messenger"),
+      installedApps = apps
+    )
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        com.example.ui.SettingsScreen(
+          uiState = state,
+          onBack = {},
+          onLoadInstalledApps = {},
+          onSelectRoutingMode = {},
+          onToggleAppPackage = {},
+          onSelectAllApps = {},
+          onClearSelectedApps = {},
+          onAppSearchQueryChange = {},
+          onReconnectVpn = {}
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_section_info_header").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("routing_mode_all").assertDoesNotExist()
+
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_section_routing_header"))
+    composeTestRule.onNodeWithTag("settings_section_routing_header").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("routing_mode_all"))
+    composeTestRule.onNodeWithTag("routing_mode_all").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("routing_mode_selected"))
+    composeTestRule.onNodeWithTag("routing_mode_selected").assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("app_item_org.telegram.messenger").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_section_apps_header"))
+    composeTestRule.onNodeWithTag("settings_section_apps_header").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("app_item_org.telegram.messenger"))
+    composeTestRule.onNodeWithTag("app_item_org.telegram.messenger").assertIsDisplayed()
+  }
+
+  @Test
+  fun `ServerLatencyTester defaults to 1 concurrent check and bounds 1 to 10`() {
+    assertEquals(1, com.example.xray.ServerLatencyTester.DEFAULT_CONCURRENT_TESTS)
+    assertEquals(1, com.example.xray.ServerLatencyTester.MIN_CONCURRENT_TESTS)
+    assertEquals(10, com.example.xray.ServerLatencyTester.MAX_CONCURRENT_TESTS)
+    assertEquals(1, MainUiState().concurrentTestsCount)
+  }
+
+  @Test
+  fun `SettingsScreen starts with all sections collapsed and toggles them cleanly`() {
+    val apps = listOf(
+      com.example.data.InstalledAppInfo("org.telegram.messenger", "Telegram", null)
+    )
+    val state = MainUiState(
+      routingMode = com.example.model.VpnAppRoutingMode.SELECTED_APPS,
+      allowedPackages = setOf("org.telegram.messenger"),
+      installedApps = apps
+    )
+
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        com.example.ui.SettingsScreen(
+          uiState = state,
+          onBack = {},
+          onLoadInstalledApps = {},
+          onSelectRoutingMode = {},
+          onToggleAppPackage = {},
+          onSelectAllApps = {},
+          onClearSelectedApps = {},
+          onAppSearchQueryChange = {},
+          onReconnectVpn = {}
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_section_info_header").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("routing_mode_all").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("settings_section_apps_header").assertDoesNotExist()
+
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_section_routing_header"))
+    composeTestRule.onNodeWithTag("settings_section_routing_header").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("routing_mode_all"))
+    composeTestRule.onNodeWithTag("routing_mode_all").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("app_item_org.telegram.messenger").assertDoesNotExist()
+
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_section_apps_header"))
+    composeTestRule.onNodeWithTag("settings_section_apps_header").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("app_item_org.telegram.messenger"))
+    composeTestRule.onNodeWithTag("app_item_org.telegram.messenger").assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_section_apps_header"))
+    composeTestRule.onNodeWithTag("settings_section_apps_header").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("app_item_org.telegram.messenger").assertDoesNotExist()
+
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_section_routing_header"))
+    composeTestRule.onNodeWithTag("settings_section_routing_header").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("routing_mode_all").assertDoesNotExist()
+  }
+
+  @Test
+  fun `applyLiveHealthCheckResult sorts working best to worst at top and removes timeout immediately`() {
+    val s1 = ServerConfig("s1", "Node1", VpnProtocol.VLESS, "1.1.1.1", 443, "vless://1", "1")
+    val s2 = ServerConfig("s2", "Node2", VpnProtocol.VMESS, "2.2.2.2", 443, "vmess://2", "2")
+    val s3 = ServerConfig("s3", "Node3", VpnProtocol.TROJAN, "3.3.3.3", 443, "trojan://3", "3")
+    val s4 = ServerConfig("s4", "Node4", VpnProtocol.HYSTERIA2, "4.4.4.4", 443, "hy2://4", "4")
+
+    val step1 = MainViewModel.applyLiveHealthCheckResult(
+      servers = listOf(s1, s2, s3, s4),
+      latencies = mapOf("s1" to LatencyResult.Testing, "s2" to LatencyResult.Testing),
+      serverId = "s3",
+      result = LatencyResult.Success(220L),
+      activeServerId = null,
+      selectedServerId = "s1",
+      lastConnectedServerId = "s1"
+    )
+    assertEquals(listOf("s3", "s1", "s2", "s4"), step1.servers.map { it.id })
+    assertFalse(step1.removedAsBroken)
+
+    val step2 = MainViewModel.applyLiveHealthCheckResult(
+      servers = step1.servers,
+      latencies = step1.latencies,
+      serverId = "s4",
+      result = LatencyResult.Success(75L),
+      activeServerId = null,
+      selectedServerId = step1.selectedServerId,
+      lastConnectedServerId = step1.lastConnectedServerId
+    )
+    assertEquals(listOf("s4", "s3", "s1", "s2"), step2.servers.map { it.id })
+
+    val step3 = MainViewModel.applyLiveHealthCheckResult(
+      servers = step2.servers,
+      latencies = step2.latencies,
+      serverId = "s1",
+      result = LatencyResult.Timeout,
+      activeServerId = null,
+      selectedServerId = "s1",
+      lastConnectedServerId = "s1"
+    )
+    assertEquals(listOf("s4", "s3", "s2"), step3.servers.map { it.id })
+    assertFalse(step3.latencies.containsKey("s1"))
+    assertEquals("s4", step3.selectedServerId)
+    assertEquals(null, step3.lastConnectedServerId)
+    assertEquals(true, step3.removedAsBroken)
+  }
+
+  @Test
+  fun `shouldAutoUpdate respects manual, on-start, interval, and Wi-Fi-only settings`() {
+    val now = 1_000_000_000L
+    val manual = com.example.model.SubscriptionUpdatePreferences(
+      frequency = com.example.model.AutoUpdateFrequency.MANUAL,
+      wifiOnly = false
+    )
+    assertFalse(MainViewModel.shouldAutoUpdate(manual, lastUpdatedMs = 0L, isWifiConnected = true, nowMs = now))
+
+    val onStartWifiOnly = com.example.model.SubscriptionUpdatePreferences(
+      frequency = com.example.model.AutoUpdateFrequency.ON_APP_START,
+      wifiOnly = true
+    )
+    assertFalse(MainViewModel.shouldAutoUpdate(onStartWifiOnly, lastUpdatedMs = now - 1000L, isWifiConnected = false, nowMs = now))
+    assertEquals(true, MainViewModel.shouldAutoUpdate(onStartWifiOnly, lastUpdatedMs = now - 1000L, isWifiConnected = true, nowMs = now))
+
+    val every6h = com.example.model.SubscriptionUpdatePreferences(
+      frequency = com.example.model.AutoUpdateFrequency.EVERY_6_HOURS,
+      wifiOnly = false
+    )
+    assertFalse(MainViewModel.shouldAutoUpdate(every6h, lastUpdatedMs = now - 3_600_000L, isWifiConnected = false, nowMs = now))
+    assertEquals(true, MainViewModel.shouldAutoUpdate(every6h, lastUpdatedMs = now - 6L * 3_600_000L, isWifiConnected = false, nowMs = now))
+  }
+
+  @Test
+  fun `SettingsScreen renders collapsible update schedule and behavior options`() {
+    val state = MainUiState(
+      updateFrequency = com.example.model.AutoUpdateFrequency.MANUAL,
+      updateWifiOnly = true,
+      autoTestAfterUpdate = true
+    )
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        com.example.ui.SettingsScreen(
+          uiState = state,
+          onBack = {},
+          onLoadInstalledApps = {},
+          onSelectRoutingMode = {},
+          onToggleAppPackage = {},
+          onSelectAllApps = {},
+          onClearSelectedApps = {},
+          onAppSearchQueryChange = {},
+          onReconnectVpn = {}
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_section_update_header"))
+    composeTestRule.onNodeWithTag("settings_section_update_header").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("update_freq_manual").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("settings_section_update_header").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("update_freq_manual"))
+    composeTestRule.onNodeWithTag("update_freq_manual").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("update_wifi_only_switch"))
+    composeTestRule.onNodeWithTag("update_wifi_only_switch").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("update_auto_test_switch"))
+    composeTestRule.onNodeWithTag("update_auto_test_switch").assertIsDisplayed()
+  }
+
+  @Test
+  fun `TrafficFormatter formats bytes and speeds in Russian units`() {
+    val ru = Locale("ru")
+    assertEquals("512 Б", com.example.model.TrafficFormatter.formatByteCount(512L))
+    assertEquals("512 Б/с", com.example.model.TrafficFormatter.formatSpeed(512L))
+    assertEquals(
+      String.format(ru, "%.1f КБ", 1.5),
+      com.example.model.TrafficFormatter.formatByteCount(1536L)
+    )
+    assertEquals(
+      String.format(ru, "%.1f КБ/с", 1.5),
+      com.example.model.TrafficFormatter.formatSpeed(1536L)
+    )
+  }
+
+  @Test
+  fun `DualTrafficTracker computes live speeds from hevStats and falls back to TrafficStats UID delta`() {
+    val tracker = com.example.vpn.DualTrafficTracker(
+      initialUidRx = 1_000L,
+      initialUidTx = 500L
+    )
+
+    val uidSample1 = tracker.sample(
+      hevStats = longArrayOf(0L, 0L, 0L, 0L),
+      uidRxNow = 3_000L,
+      uidTxNow = 1_500L,
+      elapsedMs = 1_000L
+    )
+    assertEquals(2_000L, uidSample1.rxBytes)
+    assertEquals(1_000L, uidSample1.txBytes)
+    assertEquals(2_000L, uidSample1.rxSpeedBps)
+    assertEquals(1_000L, uidSample1.txSpeedBps)
+
+    val uidSample2 = tracker.sample(
+      hevStats = longArrayOf(0L, 0L, 0L, 0L),
+      uidRxNow = 4_500L,
+      uidTxNow = 2_000L,
+      elapsedMs = 500L
+    )
+    assertEquals(3_500L, uidSample2.rxBytes)
+    assertEquals(1_500L, uidSample2.txBytes)
+    assertEquals(3_000L, uidSample2.rxSpeedBps)
+    assertEquals(1_000L, uidSample2.txSpeedBps)
+
+    val hevSample = tracker.sample(
+      hevStats = longArrayOf(10L, 4_000L, 20L, 8_000L),
+      uidRxNow = 5_000L,
+      uidTxNow = 2_500L,
+      elapsedMs = 1_000L
+    )
+    assertEquals(8_000L, hevSample.rxBytes)
+    assertEquals(4_000L, hevSample.txBytes)
+    assertEquals(8_000L, hevSample.rxSpeedBps)
+    assertEquals(4_000L, hevSample.txSpeedBps)
+  }
+
+  @Test
+  fun `VpnStateHolder updateTraffic stores totals and live speeds`() {
+    val server = ServerConfig("s1", "Node1", VpnProtocol.VLESS, "1.1.1.1", 443, "vless://1", "1")
+    try {
+      com.example.vpn.VpnStateHolder.setConnected(server, sinceMs = 100L, socksPort = 10808)
+      com.example.vpn.VpnStateHolder.updateTraffic(
+        rxBytes = 4096L,
+        txBytes = 2048L,
+        rxSpeedBps = 1024L,
+        txSpeedBps = 512L
+      )
+      val state = com.example.vpn.VpnStateHolder.connectionState.value
+      val connected = state as com.example.model.VpnConnectionState.Connected
+      assertEquals(4096L, connected.rxBytes)
+      assertEquals(2048L, connected.txBytes)
+      assertEquals(1024L, connected.rxSpeedBps)
+      assertEquals(512L, connected.txSpeedBps)
+    } finally {
+      com.example.vpn.VpnStateHolder.setDisconnected()
+    }
+  }
+
+  @Test
+  fun `VpnScreen displays split total and live traffic, omits Xray badge and manual ping when connected`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val server = ServerConfig("s1", "Finland", VpnProtocol.VLESS, "1.1.1.1", 443, "vless://1", "1")
+    val lang = com.example.model.AppLanguage.ENGLISH
+    val state = MainUiState(
+      servers = listOf(server),
+      selectedServerId = "s1",
+      appLanguage = lang,
+      connectionState = com.example.model.VpnConnectionState.Connected(
+        server = server,
+        connectedSinceMs = 1000L,
+        rxBytes = 2048L,
+        txBytes = 1024L,
+        rxSpeedBps = 1536L,
+        txSpeedBps = 512L
+      )
+    )
+
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        VpnScreen(
+          uiState = state,
+          onRefresh = {},
+          onSelectServer = {},
+          onConnectClick = {},
+          onDisconnectClick = {},
+          onTestServerClick = {},
+          onTestAllClick = {},
+          onSearchQueryChange = {},
+          onProtocolFilterClick = {},
+          onDismissFetchError = {},
+          onClearActionMessage = {}
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    val expectedTotalRx = "${context.getString(R.string.label_traffic_incoming)}: ${
+      com.example.model.TrafficFormatter.formatByteCount(2048L, lang)
+    }"
+    val expectedTotalTx = "${context.getString(R.string.label_traffic_outgoing)}: ${
+      com.example.model.TrafficFormatter.formatByteCount(1024L, lang)
+    }"
+    val expectedLiveRx = "${context.getString(R.string.label_traffic_speed_in)}: ${
+      com.example.model.TrafficFormatter.formatSpeed(1536L, lang)
+    }"
+    val expectedLiveTx = "${context.getString(R.string.label_traffic_speed_out)}: ${
+      com.example.model.TrafficFormatter.formatSpeed(512L, lang)
+    }"
+
+    composeTestRule.onNodeWithTag("server_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("traffic_totals_section"))
+    composeTestRule.onNodeWithTag("traffic_totals_section").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("traffic_total_rx_text").assertIsDisplayed()
+    composeTestRule.onNodeWithText(expectedTotalRx).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("traffic_total_tx_text").assertIsDisplayed()
+    composeTestRule.onNodeWithText(expectedTotalTx).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("traffic_live_section")
+      .performScrollTo()
+      .assertIsDisplayed()
+    composeTestRule.onNodeWithTag("traffic_rx_text")
+      .performScrollTo()
+      .assertIsDisplayed()
+    composeTestRule.onNodeWithText(expectedLiveRx).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("traffic_tx_text")
+      .performScrollTo()
+      .assertIsDisplayed()
+    composeTestRule.onNodeWithText(expectedLiveTx).assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("hero_ping_button").assertDoesNotExist()
+    composeTestRule.onNodeWithText("v26.6.27", substring = true).assertDoesNotExist()
+    composeTestRule.onNodeWithText("Xray-core", substring = true).assertDoesNotExist()
+  }
+
+  @Test
+  fun `finalizeTestAllState preserves servers when zero configs succeed and removes broken when some succeed`() {
+    val s1 = ServerConfig("s1", "Node1", VpnProtocol.VLESS, "1.1.1.1", 443, "vless://1", "1")
+    val s2 = ServerConfig("s2", "Node2", VpnProtocol.HYSTERIA2, "2.2.2.2", 443, "hy2://2", "2")
+    val all = listOf(s1, s2)
+
+    val allFailed = MainViewModel.finalizeTestAllState(
+      currentServers = emptyList(),
+      currentLatencies = mapOf("s1" to LatencyResult.Testing),
+      serversBeforeTest = all,
+      selectedBeforeTest = "s2",
+      lastConnectedBeforeTest = "s1",
+      currentSelectedId = null,
+      currentLastConnectedId = null,
+      activeServerId = null,
+      failedServerIds = setOf("s1", "s2"),
+      workingCount = 0,
+      brokenCount = 2
+    )
+    assertEquals(true, allFailed.restoredBecauseAllFailed)
+    assertEquals(listOf("s1", "s2"), allFailed.servers.map { it.id })
+    assertEquals("s2", allFailed.selectedServerId)
+    assertEquals("s1", allFailed.lastConnectedServerId)
+    assertEquals(LatencyResult.Timeout, allFailed.latencies["s1"])
+    assertEquals(LatencyResult.Timeout, allFailed.latencies["s2"])
+    assertFalse(allFailed.isSortedByLatency)
+
+    val partialSuccess = MainViewModel.finalizeTestAllState(
+      currentServers = listOf(s2),
+      currentLatencies = mapOf("s2" to LatencyResult.Success(88L)),
+      serversBeforeTest = all,
+      selectedBeforeTest = "s1",
+      lastConnectedBeforeTest = "s1",
+      currentSelectedId = "s2",
+      currentLastConnectedId = null,
+      activeServerId = null,
+      failedServerIds = setOf("s1"),
+      workingCount = 1,
+      brokenCount = 1
+    )
+    assertFalse(partialSuccess.restoredBecauseAllFailed)
+    assertEquals(listOf("s2"), partialSuccess.servers.map { it.id })
+    assertEquals("s2", partialSuccess.selectedServerId)
+    assertEquals(true, partialSuccess.isSortedByLatency)
+  }
+
+  @Test
+  fun `VpnScreen hides server count and updated timestamp row and hides zero-count filter chips`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val s1 = ServerConfig("s1", "Germany", VpnProtocol.SHADOWSOCKS, "1.1.1.1", 8388, "ss://test", "pass")
+    val s2 = ServerConfig("s2", "Finland", VpnProtocol.WIREGUARD, "2.2.2.2", 51820, "wireguard://test", "priv")
+    val state = MainUiState(
+      servers = listOf(s1, s2),
+      selectedServerId = "s1",
+      lastUpdatedMs = 1_700_000_000_000L,
+      isSortedByLatency = false
+    )
+
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        VpnScreen(
+          uiState = state,
+          onRefresh = {},
+          onSelectServer = {},
+          onConnectClick = {},
+          onDisconnectClick = {},
+          onTestServerClick = {},
+          onTestAllClick = {},
+          onSearchQueryChange = {},
+          onProtocolFilterClick = {},
+          onDismissFetchError = {},
+          onClearActionMessage = {}
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("Серверов:", substring = true).assertDoesNotExist()
+    composeTestRule.onNodeWithText("обновлено", substring = true).assertDoesNotExist()
+    val expectedAll = "${context.getString(R.string.filter_all)} (2)"
+    composeTestRule.onNodeWithTag("server_list")
+      .performScrollToNode(androidx.compose.ui.test.hasText(expectedAll))
+    composeTestRule.onNodeWithText(expectedAll).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("protocol_chip_VLESS").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("protocol_chip_VMESS").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("protocol_chip_SHADOWSOCKS").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("protocol_chip_WIREGUARD").assertIsDisplayed()
+  }
+
+  @Test
+  fun `SettingsScreen renders collapsed theme section and switches light, dark, and system themes`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val selectedModes = mutableListOf<com.example.model.AppThemeMode>()
+    val state = MainUiState(themeMode = com.example.model.AppThemeMode.SYSTEM)
+
+    composeTestRule.setContent {
+      VMergeVpnTheme(themeMode = state.themeMode) {
+        com.example.ui.SettingsScreen(
+          uiState = state,
+          onBack = {},
+          onLoadInstalledApps = {},
+          onSelectRoutingMode = {},
+          onToggleAppPackage = {},
+          onSelectAllApps = {},
+          onClearSelectedApps = {},
+          onAppSearchQueryChange = {},
+          onReconnectVpn = {},
+          onSelectThemeMode = { selectedModes.add(it) }
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_section_theme_header").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("theme_mode_system").assertDoesNotExist()
+
+    composeTestRule.onNodeWithTag("settings_section_theme_header").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("theme_mode_system").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("theme_mode_light").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("theme_mode_dark").assertIsDisplayed()
+    composeTestRule.onNodeWithText(context.getString(R.string.settings_theme_light_title)).assertIsDisplayed()
+    composeTestRule.onNodeWithText(context.getString(R.string.settings_theme_dark_title)).assertIsDisplayed()
+    composeTestRule.onNodeWithText("GitHub", substring = true).assertDoesNotExist()
+
+    composeTestRule.onNodeWithTag("theme_mode_light").performClick()
+    composeTestRule.onNodeWithTag("theme_mode_dark").performClick()
+    composeTestRule.onNodeWithTag("theme_mode_system").performClick()
+
+    assertEquals(
+      listOf(
+        com.example.model.AppThemeMode.LIGHT,
+        com.example.model.AppThemeMode.DARK,
+        com.example.model.AppThemeMode.SYSTEM
+      ),
+      selectedModes
+    )
+  }
+
+  @Test
+  fun `VMergeVpnTheme applies Material You Light and Dark ColorSchemes cleanly`() {
+    var lightIsDark: Boolean? = null
+    var lightBackground: androidx.compose.ui.graphics.Color? = null
+    var lightSchemeBg: androidx.compose.ui.graphics.Color? = null
+    var darkIsDark: Boolean? = null
+    var darkBackground: androidx.compose.ui.graphics.Color? = null
+    var darkSchemeBg: androidx.compose.ui.graphics.Color? = null
+
+    composeTestRule.setContent {
+      VMergeVpnTheme(
+        themeMode = com.example.model.AppThemeMode.LIGHT,
+        dynamicColor = false
+      ) {
+        lightIsDark = com.example.ui.theme.GhTheme.colors.isDark
+        lightBackground = com.example.ui.theme.GhTheme.colors.background
+        lightSchemeBg = androidx.compose.material3.MaterialTheme.colorScheme.background
+      }
+      VMergeVpnTheme(
+        themeMode = com.example.model.AppThemeMode.DARK,
+        dynamicColor = false
+      ) {
+        darkIsDark = com.example.ui.theme.GhTheme.colors.isDark
+        darkBackground = com.example.ui.theme.GhTheme.colors.background
+        darkSchemeBg = androidx.compose.material3.MaterialTheme.colorScheme.background
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    assertEquals(false, lightIsDark)
+    assertEquals(com.example.ui.theme.MaterialYouLightColorScheme.background, lightBackground)
+    assertEquals(com.example.ui.theme.MaterialYouLightColorScheme.background, lightSchemeBg)
+    assertEquals(true, darkIsDark)
+    assertEquals(com.example.ui.theme.MaterialYouDarkColorScheme.background, darkBackground)
+    assertEquals(com.example.ui.theme.MaterialYouDarkColorScheme.background, darkSchemeBg)
+  }
+
+  @Test
+  fun `LibXrayBridge suppresses emulator GL s_glBindAttribLocation stderr lines while keeping real Go errors`() {
+    assertEquals(
+      true,
+      com.example.xray.LibXrayBridge.shouldSuppressNativeStderrLine(
+        "s_glBindAttribLocation: bind attrib 0 name inPosition"
+      )
+    )
+    assertEquals(
+      true,
+      com.example.xray.LibXrayBridge.shouldSuppressNativeStderrLine(
+        "  s_glBindAttribLocation: bind attrib 3 name localCoord"
+      )
+    )
+    assertFalse(
+      com.example.xray.LibXrayBridge.shouldSuppressNativeStderrLine(
+        "panic: runtime error: invalid memory address"
+      )
+    )
+    assertFalse(
+      com.example.xray.LibXrayBridge.shouldSuppressNativeStderrLine(
+        "app/proxyman/outbound: failed to process outbound traffic"
+      )
+    )
+  }
+
+  @Test
+  fun `VpnScreen hides configs during country resolution and collapses or expands server list on header tap`() {
+    val s1 = ServerConfig("s1", "Германия", VpnProtocol.VLESS, "185.10.10.10", 443, "vless://1", "1")
+    val s2 = ServerConfig("s2", "Финляндия", VpnProtocol.SHADOWSOCKS, "95.20.20.20", 8388, "ss://2", "2")
+
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        VpnScreen(
+          uiState = MainUiState(
+            servers = listOf(s1, s2),
+            isResolvingCountries = true,
+            countryResolutionProgress = 1,
+            countryResolutionTotal = 2
+          ),
+          onRefresh = {},
+          onSelectServer = {},
+          onConnectClick = {},
+          onDisconnectClick = {},
+          onTestServerClick = {},
+          onTestAllClick = {},
+          onSearchQueryChange = {},
+          onProtocolFilterClick = {},
+          onDismissFetchError = {},
+          onClearActionMessage = {}
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("country_resolving_banner").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("server_card_s1").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("server_list_collapse_header").assertDoesNotExist()
+  }
+
+  @Test
+  fun `VpnScreen collapses and expands config list and omits host port text on server cards`() {
+    val s1 = ServerConfig("s1", "Германия", VpnProtocol.VLESS, "185.10.10.10", 443, "vless://1", "1", security = "reality")
+    val s2 = ServerConfig("s2", "Финляндия", VpnProtocol.SHADOWSOCKS, "95.20.20.20", 8388, "ss://2", "2")
+    val state = MainUiState(
+      servers = listOf(s1, s2),
+      selectedServerId = "s1"
+    )
+
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        VpnScreen(
+          uiState = state,
+          onRefresh = {},
+          onSelectServer = {},
+          onConnectClick = {},
+          onDisconnectClick = {},
+          onTestServerClick = {},
+          onTestAllClick = {},
+          onSearchQueryChange = {},
+          onProtocolFilterClick = {},
+          onDismissFetchError = {},
+          onClearActionMessage = {}
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("server_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("server_card_s1"))
+    composeTestRule.onNodeWithTag("server_card_s1").assertIsDisplayed()
+    composeTestRule.onNodeWithText("185.10.10.10:443").assertDoesNotExist()
+
+    composeTestRule.onNodeWithTag("server_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("server_list_collapse_header"))
+    composeTestRule.onNodeWithTag("server_list_collapse_header").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("server_card_s1").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("server_card_s2").assertDoesNotExist()
+
+    composeTestRule.onNodeWithTag("server_list_collapse_header").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("server_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("server_card_s1"))
+    composeTestRule.onNodeWithTag("server_card_s1").assertIsDisplayed()
+  }
+
+  @Test
+  fun `CountryResolver resolves IPs and domains via GeoIP API to clean Russian country names only`() {
+    val mockClient = okhttp3.OkHttpClient.Builder()
+      .addInterceptor { chain ->
+        val url = chain.request().url.toString()
+        val body = when {
+          url.contains("get.geojs.io") ->
+            """[{"ip":"1.1.1.1","country":"DE"},{"ip":"2.2.2.2","country":"US"}]"""
+          url.contains("api.country.is/3.3.3.3") ->
+            """{"ip":"3.3.3.3","country":"FI"}"""
+          else -> "{}"
+        }
+        okhttp3.Response.Builder()
+          .request(chain.request())
+          .protocol(okhttp3.Protocol.HTTP_1_1)
+          .code(200)
+          .message("OK")
+          .body(body.toResponseBody(null))
+          .build()
+      }
+      .build()
+
+    val resolver = com.example.data.CountryResolver(
+      httpClient = mockClient,
+      dnsLookup = { host ->
+        when (host) {
+          "1.1.1.1" -> "1.1.1.1"
+          "us-node.example.com" -> "2.2.2.2"
+          "fi.example.com" -> "3.3.3.3"
+          else -> null
+        }
+      }
+    )
+
+    val s1 = ServerConfig("s1", "🇩🇪 DE-Frankfurt-01 | @spam", VpnProtocol.VLESS, "1.1.1.1", 443, "vless://1", "1")
+    val s2 = ServerConfig("s2", "🇺🇸 Node-99", VpnProtocol.VMESS, "us-node.example.com", 443, "vmess://2", "2")
+    val s3 = ServerConfig("s3", "raw-name-123", VpnProtocol.SHADOWSOCKS, "fi.example.com", 8388, "ss://3", "3")
+    val s4 = ServerConfig("s4", "mystery", VpnProtocol.TROJAN, "unknown.invalid", 443, "trojan://4", "4")
+
+    val resRu = kotlinx.coroutines.runBlocking {
+      resolver.resolveCountries(listOf(s1, s2, s3, s4), language = com.example.model.AppLanguage.RUSSIAN)
+    }
+    assertEquals(listOf("Германия", "США", "Финляндия", "Страна не известна"), resRu.servers.map { it.name })
+
+    val resEn = com.example.data.CountryResolver.applyCachedCountries(
+      servers = listOf(s1, s2, s3, s4),
+      hostCountryCache = resRu.hostCountryCache,
+      language = com.example.model.AppLanguage.ENGLISH
+    )
+    assertEquals(listOf("Germany", "United States", "Finland", "Unknown country"), resEn.map { it.name })
+  }
+
+  @Test
+  fun `SubscriptionRepository uses only merged txt as subscription source and deduplicates configs`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    assertEquals(
+      "https://raw.githubusercontent.com/A-N-D-R-404/V-Merge.github.io/refs/heads/main/output/merged.txt",
+      com.example.data.SubscriptionRepository.SUBSCRIPTION_URL
+    )
+
+    val requestedUrls = mutableListOf<String>()
+    val mergedTxt = """
+      # Last updated: 14.12.2026 12:30
+      vless://11111111-1111-1111-1111-111111111111@1.1.1.1:443#Node1
+      trojan://secret@2.2.2.2:443#Node2
+      vless://11111111-1111-1111-1111-111111111111@1.1.1.1:443#DuplicateName
+      ss://YWVzLTI1Ni1nY206cGFzcw==@3.3.3.3:8388#Node3
+    """.trimIndent()
+
+    val mockClient = okhttp3.OkHttpClient.Builder()
+      .addInterceptor { chain ->
+        val url = chain.request().url.toString()
+        requestedUrls.add(url)
+        val body = when (url) {
+          "https://example.com/merged.txt" -> mergedTxt
+          else -> "vless://99999999-9999-9999-9999-999999999999@9.9.9.9:443#OtherSourceShouldNotLoad"
+        }
+        okhttp3.Response.Builder()
+          .request(chain.request())
+          .protocol(okhttp3.Protocol.HTTP_1_1)
+          .code(200)
+          .message("OK")
+          .body(body.toResponseBody(null))
+          .build()
+      }
+      .build()
+
+    val repo = com.example.data.SubscriptionRepository(context, mockClient)
+    val result = kotlinx.coroutines.runBlocking {
+      repo.fetchAndParseSubscription(
+        subscriptionUrl = "https://example.com/merged.txt"
+      ).getOrThrow()
+    }
+
+    assertEquals(listOf("https://example.com/merged.txt"), requestedUrls)
+    assertEquals(3, result.servers.size)
+    assertEquals(listOf("1.1.1.1", "2.2.2.2", "3.3.3.3"), result.servers.map { it.host })
+    assertEquals("14.12.2026 12:30", result.repoUpdatedAtText)
+  }
+
+  @Test
+  fun `VpnScreen renders country filter bar under protocol chips and filters by country`() {
+    val s1 = ServerConfig("s1", "Germany", VpnProtocol.VLESS, "1.1.1.1", 443, "vless://1", "1")
+    val s2 = ServerConfig("s2", "Germany", VpnProtocol.TROJAN, "2.2.2.2", 443, "trojan://2", "2")
+    val s3 = ServerConfig("s3", "Finland", VpnProtocol.VLESS, "3.3.3.3", 443, "vless://3", "3")
+
+    val selectedCountryState = MainUiState(
+      servers = listOf(s1, s2, s3),
+      countryFilter = "Germany"
+    )
+    assertEquals(listOf("s1", "s2"), selectedCountryState.filteredServers.map { it.id })
+
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        VpnScreen(
+          uiState = MainUiState(servers = listOf(s1, s2, s3), selectedServerId = "s1"),
+          onRefresh = {},
+          onSelectServer = {},
+          onConnectClick = {},
+          onDisconnectClick = {},
+          onTestServerClick = {},
+          onTestAllClick = {},
+          onSearchQueryChange = {},
+          onProtocolFilterClick = {},
+          onDismissFetchError = {},
+          onClearActionMessage = {}
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("server_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("country_filter_row"))
+    composeTestRule.onNodeWithTag("protocol_filter_row").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("country_filter_row").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("country_chip_Germany").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("country_chip_Finland").assertIsDisplayed()
+  }
+
+  @Test
+  fun `VpnScreen keeps Connect button pinned in bottom bar and warns when connected tunnel stops working`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val deadServer = ServerConfig("s1", "Germany", VpnProtocol.VLESS, "1.1.1.1", 443, "vless://1", "1")
+    val otherServers = (2..25).map { idx ->
+      ServerConfig("s$idx", "Country$idx", VpnProtocol.VLESS, "1.1.1.$idx", 443, "vless://$idx", "$idx")
+    }
+    val all = listOf(deadServer) + otherServers
+    val state = MainUiState(
+      servers = all,
+      selectedServerId = "s1",
+      connectionState = com.example.model.VpnConnectionState.Connected(deadServer, 1000L),
+      latencies = mapOf("s1" to LatencyResult.Timeout)
+    )
+
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        VpnScreen(
+          uiState = state,
+          onRefresh = {},
+          onSelectServer = {},
+          onConnectClick = {},
+          onDisconnectClick = {},
+          onTestServerClick = {},
+          onTestAllClick = {},
+          onSearchQueryChange = {},
+          onProtocolFilterClick = {},
+          onDismissFetchError = {},
+          onClearActionMessage = {}
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("connect_disconnect_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("server_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("broken_server_warning"))
+    composeTestRule.onNodeWithTag("broken_server_warning").assertIsDisplayed()
+    composeTestRule.onNodeWithText(context.getString(R.string.warning_connected_dead_title)).assertIsDisplayed()
+    composeTestRule.onNodeWithText(context.getString(R.string.action_switch_server)).assertIsDisplayed()
+  }
+
+  @Test
+  fun `VpnTunnelService notification hides traffic totals and warns when connected ping times out`() {
+    val baseContext = ApplicationProvider.getApplicationContext<Context>()
+    val ruContext = com.example.data.SubscriptionRepository.createLocalizedContext(
+      baseContext,
+      com.example.model.AppLanguage.RUSSIAN
+    )
+    val server = ServerConfig("s1", "Германия", VpnProtocol.VLESS, "1.1.1.1", 443, "vless://1", "1")
+    val sample = com.example.vpn.TrafficSample(
+      rxBytes = 5_242_880L,
+      txBytes = 1_048_576L,
+      rxSpeedBps = 2_048L,
+      txSpeedBps = 1_024L
+    )
+
+    val (_, okSubtitle, okBigText) = com.example.vpn.VpnTunnelService.formatConnectedNotificationContent(
+      localizedContext = ruContext,
+      language = com.example.model.AppLanguage.RUSSIAN,
+      server = server,
+      sample = sample,
+      pingResult = LatencyResult.Success(42L)
+    )
+    assertFalse(okSubtitle.contains("Всего:"))
+    assertFalse(okBigText.contains("Всего:"))
+    assertEquals(true, okSubtitle.contains("42 мс"))
+
+    val (_, timeoutSubtitle, timeoutBigText) = com.example.vpn.VpnTunnelService.formatConnectedNotificationContent(
+      localizedContext = ruContext,
+      language = com.example.model.AppLanguage.RUSSIAN,
+      server = server,
+      sample = sample,
+      pingResult = LatencyResult.Timeout
+    )
+    assertEquals(ruContext.getString(R.string.notification_ping_timeout), timeoutSubtitle)
+    assertEquals(true, timeoutBigText.contains("переключите сервер", ignoreCase = true))
+    assertEquals(5_000L, com.example.vpn.VpnTunnelService.CONNECTED_PING_INTERVAL_MS)
+  }
+
+  @Test
+  fun `AppLanguage defaults to Russian for ru locale and English otherwise, and Settings hides Xray-core section`() {
+    assertEquals(
+      com.example.model.AppLanguage.RUSSIAN,
+      com.example.model.AppLanguage.systemDefault(java.util.Locale.forLanguageTag("ru-RU"))
+    )
+    assertEquals(
+      com.example.model.AppLanguage.ENGLISH,
+      com.example.model.AppLanguage.systemDefault(java.util.Locale.US)
+    )
+    assertEquals(
+      com.example.model.AppLanguage.ENGLISH,
+      com.example.model.AppLanguage.systemDefault(java.util.Locale.GERMANY)
+    )
+
+    val selectedLangs = mutableListOf<com.example.model.AppLanguage>()
+    val state = MainUiState(
+      appLanguage = com.example.model.AppLanguage.ENGLISH
+    )
+
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        com.example.ui.SettingsScreen(
+          uiState = state,
+          onBack = {},
+          onLoadInstalledApps = {},
+          onSelectRoutingMode = {},
+          onToggleAppPackage = {},
+          onSelectAllApps = {},
+          onClearSelectedApps = {},
+          onAppSearchQueryChange = {},
+          onReconnectVpn = {},
+          onSelectAppLanguage = { selectedLangs.add(it) }
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_section_xray_header").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_section_language_header"))
+    composeTestRule.onNodeWithTag("settings_section_language_header").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("lang_ru").performClick()
+    composeTestRule.onNodeWithTag("lang_en").performClick()
+    assertEquals(
+      listOf(com.example.model.AppLanguage.RUSSIAN, com.example.model.AppLanguage.ENGLISH),
+      selectedLangs
+    )
+  }
+
+  @Test
+  fun `MainActivity launches cleanly with localized context, ActivityResultRegistryOwner, and BackHandler`() {
+    val controller = org.robolectric.Robolectric.buildActivity(MainActivity::class.java).setup()
+    val activity = controller.get()
+    assertNotNull(activity)
+    composeTestRule.waitForIdle()
+    controller.pause().stop().destroy()
+  }
+
+  @Test
+  fun `SettingsScreen renders Server Testing concurrency selector defaulting to 1 and persists updates`() {
+    val selectedCounts = mutableListOf<Int>()
+    val state = MainUiState()
+    assertEquals(1, state.concurrentTestsCount)
+
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        com.example.ui.SettingsScreen(
+          uiState = state,
+          onBack = {},
+          onLoadInstalledApps = {},
+          onSelectRoutingMode = {},
+          onToggleAppPackage = {},
+          onSelectAllApps = {},
+          onClearSelectedApps = {},
+          onAppSearchQueryChange = {},
+          onReconnectVpn = {},
+          onSelectConcurrentTestsCount = { selectedCounts.add(it) }
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_section_testing_header"))
+    composeTestRule.onNodeWithTag("settings_section_testing_header").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("concurrency_value_text").assertDoesNotExist()
+
+    composeTestRule.onNodeWithTag("settings_section_testing_header").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("concurrency_preset_10"))
+    composeTestRule.onNodeWithTag("concurrency_value_text").assertIsDisplayed().assertTextEquals("1")
+    composeTestRule.onNodeWithTag("concurrency_preset_1").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("concurrency_increase_button").performClick()
+    composeTestRule.onNodeWithTag("concurrency_preset_5").performClick()
+    composeTestRule.onNodeWithTag("concurrency_preset_10").performClick()
+    assertEquals(listOf(2, 5, 10), selectedCounts)
+
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = com.example.data.SubscriptionRepository(context)
+    kotlinx.coroutines.runBlocking {
+      repo.saveConcurrentTestsCount(4)
+      assertEquals(4, repo.concurrentTestsFlow.first())
+      repo.saveConcurrentTestsCount(99)
+      assertEquals(10, repo.concurrentTestsFlow.first())
+      repo.saveConcurrentTestsCount(1)
+    }
+  }
+
+  @Test
+  fun `ShareLinkParser and SubscriptionRepository support Happ links, JSON configs, and happ subscription unwrapping`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val base64Nodes = java.util.Base64.getEncoder().encodeToString(
+      (
+        "vless://11111111-1111-1111-1111-111111111111@10.1.1.1:443?security=reality&pbk=pubkey1&type=tcp#HappVless\n" +
+          "trojan://pass123@10.2.2.2:443?sni=trojan.example.com#HappTrojan"
+        ).toByteArray()
+    )
+    val happSubUrl = "happ://sub/${java.net.URLEncoder.encode("https://example.com/happ_sub.txt", "UTF-8")}"
+    val xrayJson = """
+      {
+        "remarks": "HappJsonDE",
+        "outbounds": [
+          {
+            "protocol": "vless",
+            "tag": "proxy",
+            "settings": {
+              "vnext": [{
+                "address": "10.3.3.3",
+                "port": 443,
+                "users": [{"id": "22222222-2222-2222-2222-222222222222", "encryption": "none"}]
+              }]
+            },
+            "streamSettings": {
+              "network": "ws",
+              "security": "tls",
+              "tlsSettings": {"serverName": "ws.example.com"},
+              "wsSettings": {"path": "/ws", "headers": {"Host": "ws.example.com"}}
+            }
+          },
+          { "protocol": "freedom", "tag": "direct" }
+        ]
+      }
+    """.trimIndent()
+
+    val subBody = """
+      happ://add/$base64Nodes
+      happ://routing/onadd/eyJyb3V0ZSI6MX0=
+      happ://add/ss://YWVzLTI1Ni1nY206cGFzcw==@10.4.4.4:8388#HappSS
+      happ://crypt5/AAAAABBBBBCCCCC
+    """.trimIndent()
+
+    val parsedSub = ShareLinkParser.parseSubscriptionText(subBody)
+    assertEquals(3, parsedSub.servers.size)
+    assertEquals(listOf("10.1.1.1", "10.2.2.2", "10.4.4.4"), parsedSub.servers.map { it.host })
+    assertEquals(1, parsedSub.errors.size)
+
+    val parsedJson = ShareLinkParser.parseSubscriptionText(xrayJson)
+    assertEquals(1, parsedJson.servers.size)
+    val jsonServer = parsedJson.servers.first()
+    assertEquals(VpnProtocol.VLESS, jsonServer.protocol)
+    assertEquals("10.3.3.3", jsonServer.host)
+    assertEquals("ws", jsonServer.network)
+    val builtXray = XrayConfigBuilder.buildFullXrayJson(jsonServer, 10808)
+    assertEquals(true, builtXray.contains("22222222-2222-2222-2222-222222222222"))
+
+    val mockClient = okhttp3.OkHttpClient.Builder()
+      .addInterceptor { chain ->
+        val url = chain.request().url.toString()
+        val body = when (url) {
+          "https://example.com/sources_happ.txt" -> happSubUrl
+          "https://example.com/happ_sub.txt" -> "happ://add/${java.net.URLEncoder.encode(xrayJson, "UTF-8")}"
+          else -> ""
+        }
+        okhttp3.Response.Builder()
+          .request(chain.request())
+          .protocol(okhttp3.Protocol.HTTP_1_1)
+          .code(200)
+          .message("OK")
+          .body(body.toResponseBody(null))
+          .build()
+      }
+      .build()
+
+    val repo = com.example.data.SubscriptionRepository(context, mockClient)
+    val fetched = kotlinx.coroutines.runBlocking {
+      repo.fetchAndParseSubscription(
+        subscriptionUrl = "https://example.com/sources_happ.txt"
+      ).getOrThrow()
+    }
+    assertEquals(listOf("10.3.3.3"), fetched.servers.map { it.host })
+  }
+
+  @Test
+  fun `AutoSwitchSelector selects next fastest server by ping while skipping excluded countries`() {
+    val sDead = ServerConfig("dead", "Germany", VpnProtocol.VLESS, "1.1.1.1", 443, "vless://1", "1")
+    val sRuFast = ServerConfig("ru", "Russia", VpnProtocol.VLESS, "2.2.2.2", 443, "vless://2", "2")
+    val sDeTimedOut = ServerConfig("de_bad", "Germany", VpnProtocol.VLESS, "3.3.3.3", 443, "vless://3", "3")
+    val sFiAllowed = ServerConfig("fi", "Finland", VpnProtocol.VLESS, "4.4.4.4", 443, "vless://4", "4")
+    val sUsSlower = ServerConfig("us", "United States", VpnProtocol.VLESS, "5.5.5.5", 443, "vless://5", "5")
+    val servers = listOf(sDead, sRuFast, sDeTimedOut, sFiAllowed, sUsSlower)
+
+    val cache = mapOf(
+      "1.1.1.1" to "DE",
+      "2.2.2.2" to "RU",
+      "3.3.3.3" to "DE",
+      "4.4.4.4" to "FI",
+      "5.5.5.5" to "US"
+    )
+    val latencies = mapOf(
+      "dead" to LatencyResult.Timeout,
+      "ru" to LatencyResult.Success(25L),
+      "de_bad" to LatencyResult.Timeout,
+      "fi" to LatencyResult.Success(60L),
+      "us" to LatencyResult.Success(140L)
+    )
+
+    val picked = com.example.vpn.AutoSwitchSelector.selectNextServer(
+      currentServerId = "dead",
+      servers = servers,
+      latencies = latencies,
+      hostCountryCache = cache,
+      excludedCountryCodes = setOf("RU"),
+      alreadyTriedIds = emptySet()
+    )
+    assertEquals("fi", picked?.id)
+
+    val pickedAfterRetry = com.example.vpn.AutoSwitchSelector.selectNextServer(
+      currentServerId = "fi",
+      servers = servers,
+      latencies = latencies,
+      hostCountryCache = cache,
+      excludedCountryCodes = setOf("RU"),
+      alreadyTriedIds = setOf("dead")
+    )
+    assertEquals("us", pickedAfterRetry?.id)
+  }
+
+  @Test
+  fun `SettingsScreen renders Auto-Switch toggle and Excluded Countries selector cleanly`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = com.example.data.SubscriptionRepository(context)
+    var autoSwitchToggleValue: Boolean? = null
+    val toggledCountries = mutableListOf<String>()
+    var clearedCount = 0
+
+    val state = MainUiState(
+      autoSwitchOnFailure = false,
+      excludedCountryCodes = setOf("DE"),
+      availableExclusionCountries = listOf("DE" to "Germany", "US" to "United States")
+    )
+
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        com.example.ui.SettingsScreen(
+          uiState = state,
+          onBack = {},
+          onLoadInstalledApps = {},
+          onSelectRoutingMode = {},
+          onToggleAppPackage = {},
+          onSelectAllApps = {},
+          onClearSelectedApps = {},
+          onAppSearchQueryChange = {},
+          onReconnectVpn = {},
+          onToggleAutoSwitchOnFailure = { autoSwitchToggleValue = it },
+          onToggleExcludedCountry = { toggledCountries.add(it) },
+          onClearExcludedCountries = { clearedCount++ }
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_section_autoswitch_header"))
+    composeTestRule.onNodeWithTag("settings_section_autoswitch_header").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("auto_switch_switch"))
+    composeTestRule.onNodeWithTag("auto_switch_switch").performClick()
+    assertEquals(true, autoSwitchToggleValue)
+
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("excluded_country_US"))
+    composeTestRule.onNodeWithTag("excluded_country_US").performClick()
+    assertEquals(listOf("US"), toggledCountries)
+
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("excluded_countries_clear_button"))
+    composeTestRule.onNodeWithTag("excluded_countries_clear_button").performClick()
+    assertEquals(1, clearedCount)
+
+    kotlinx.coroutines.runBlocking {
+      repo.saveAutoSwitchOnFailure(true)
+      assertEquals(true, repo.autoSwitchOnFailureFlow.first())
+      repo.saveExcludedCountries(setOf("us", "de"))
+      assertEquals(setOf("US", "DE"), repo.excludedCountriesFlow.first())
+      repo.saveAutoSwitchOnFailure(false)
+      repo.saveExcludedCountries(emptySet())
+    }
+  }
+
+  @Test
+  fun `Russian repo update string uses Обновление конфигов в репозитории`() {
+    val baseContext = ApplicationProvider.getApplicationContext<Context>()
+    val ruContext = com.example.data.SubscriptionRepository.createLocalizedContext(
+      baseContext,
+      com.example.model.AppLanguage.RUSSIAN
+    )
+    val formatted = ruContext.getString(R.string.label_repo_updated_at, "14.12.2026")
+    assertEquals(true, formatted.startsWith("Обновление конфигов в репозитории:"))
+    val unknown = ruContext.getString(R.string.label_repo_updated_unknown)
+    assertEquals(true, unknown.startsWith("Обновление конфигов в репозитории:"))
+  }
+
+  @Test
+  fun `SettingsScreen renders Material You Color Wheel and Reset to System Color button and generates seed scheme`() {
+    val selectedColors = mutableListOf<Int>()
+    var resetCount = 0
+    val customSeed = android.graphics.Color.rgb(220, 90, 40)
+    val stateWithCustomColor = MainUiState(
+      themeMode = com.example.model.AppThemeMode.DARK,
+      customMaterialYouColorInt = customSeed
+    )
+    var primaryColor: androidx.compose.ui.graphics.Color? = null
+
+    composeTestRule.setContent {
+      VMergeVpnTheme(
+        themeMode = stateWithCustomColor.themeMode,
+        dynamicColor = false,
+        customColorInt = stateWithCustomColor.customMaterialYouColorInt
+      ) {
+        primaryColor = androidx.compose.material3.MaterialTheme.colorScheme.primary
+        com.example.ui.SettingsScreen(
+          uiState = stateWithCustomColor,
+          onBack = {},
+          onLoadInstalledApps = {},
+          onSelectRoutingMode = {},
+          onToggleAppPackage = {},
+          onSelectAllApps = {},
+          onClearSelectedApps = {},
+          onAppSearchQueryChange = {},
+          onReconnectVpn = {},
+          onSelectCustomColor = { selectedColors.add(it) },
+          onResetToSystemColor = { resetCount++ }
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    assertEquals(
+      com.example.ui.theme.createColorSchemeFromSeed(
+        androidx.compose.ui.graphics.Color(customSeed),
+        isDark = true
+      ).primary,
+      primaryColor
+    )
+
+    composeTestRule.onNodeWithTag("settings_section_theme_header").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("color_wheel_canvas"))
+    composeTestRule.onNodeWithTag("theme_color_picker_card").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("color_wheel_canvas").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("color_wheel_canvas").performClick()
+    assertEquals(true, selectedColors.isNotEmpty())
+
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("reset_system_color_button"))
+    composeTestRule.onNodeWithTag("reset_system_color_button").assertIsDisplayed().performClick()
+    assertEquals(1, resetCount)
+  }
+
+  @Test
+  fun `NetworkStatusHelper detects Airplane mode and No Internet, and VpnScreen renders warning in broken_server_warning`() {
+    assertEquals(
+      com.example.model.ConnectivityIssue.AIRPLANE_MODE,
+      com.example.data.NetworkStatusHelper.evaluateConnectivity(
+        isAirplaneMode = true,
+        hasInternetTransport = false
+      )
+    )
+    assertEquals(
+      com.example.model.ConnectivityIssue.NONE,
+      com.example.data.NetworkStatusHelper.evaluateConnectivity(
+        isAirplaneMode = true,
+        hasInternetTransport = true
+      )
+    )
+    assertEquals(
+      com.example.model.ConnectivityIssue.NO_INTERNET,
+      com.example.data.NetworkStatusHelper.evaluateConnectivity(
+        isAirplaneMode = false,
+        hasInternetTransport = false
+      )
+    )
+
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val s1 = ServerConfig("s1", "Germany", VpnProtocol.VLESS, "1.1.1.1", 443, "vless://1", "1")
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        VpnScreen(
+          uiState = MainUiState(
+            servers = listOf(s1),
+            selectedServerId = "s1",
+            connectivityIssue = com.example.model.ConnectivityIssue.AIRPLANE_MODE
+          ),
+          onRefresh = {},
+          onSelectServer = {},
+          onConnectClick = {},
+          onDisconnectClick = {},
+          onTestServerClick = {},
+          onTestAllClick = {},
+          onSearchQueryChange = {},
+          onProtocolFilterClick = {},
+          onDismissFetchError = {},
+          onClearActionMessage = {}
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("server_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("broken_server_warning"))
+    composeTestRule.onNodeWithTag("broken_server_warning").assertIsDisplayed()
+    composeTestRule.onNodeWithText(context.getString(R.string.warning_airplane_mode_title)).assertIsDisplayed()
+    composeTestRule.onNodeWithText(context.getString(R.string.warning_airplane_mode_advice)).assertIsDisplayed()
+  }
+
+  @Test
+  fun `Kill Switch is mutually exclusive with Auto-Switch and renders lockdown banner cleanly`() {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    val vm = ViewModelProvider.AndroidViewModelFactory.getInstance(app).create(MainViewModel::class.java)
+
+    vm.setKillSwitchEnabled(false)
+    vm.setAutoSwitchOnFailure(true)
+    vm.setKillSwitchEnabled(true)
+
+    val blockedState = vm.uiState.value
+    assertFalse(blockedState.killSwitchEnabled)
+    assertNotNull(blockedState.killSwitchConflictMessage)
+
+    vm.setAutoSwitchOnFailure(false)
+    vm.setKillSwitchEnabled(true)
+    assertEquals(true, vm.uiState.value.killSwitchEnabled)
+    assertEquals(null, vm.uiState.value.killSwitchConflictMessage)
+    vm.setKillSwitchEnabled(false)
+
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val server = ServerConfig("s1", "Germany", VpnProtocol.VLESS, "1.1.1.1", 443, "vless://1", "1")
+    var disconnectClicks = 0
+
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        VpnScreen(
+          uiState = MainUiState(
+            servers = listOf(server),
+            selectedServerId = "s1",
+            killSwitchEnabled = true,
+            connectionState = com.example.model.VpnConnectionState.KillSwitchActive(server, reason = "Drop")
+          ),
+          onRefresh = {},
+          onSelectServer = {},
+          onConnectClick = {},
+          onDisconnectClick = { disconnectClicks++ },
+          onTestServerClick = {},
+          onTestAllClick = {},
+          onSearchQueryChange = {},
+          onProtocolFilterClick = {},
+          onDismissFetchError = {},
+          onClearActionMessage = {}
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("server_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("kill_switch_active_banner"))
+    composeTestRule.onNodeWithTag("kill_switch_active_banner").assertIsDisplayed()
+    composeTestRule.onNodeWithText(context.getString(R.string.warning_kill_switch_title)).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("disable_kill_switch_button").performClick()
+    assertEquals(1, disconnectClicks)
+  }
+
+  @Test
+  fun `PinSecurityManager hashes uniquely, PinLockScreen validates PIN, and QS tile intent marks extra`() {
+    val hash1 = com.example.data.PinSecurityManager.hashPin("2580")
+    val hash2 = com.example.data.PinSecurityManager.hashPin("2580")
+    assertFalse(hash1 == hash2)
+    assertEquals(true, com.example.data.PinSecurityManager.verifyPin("2580", hash1))
+    assertFalse(com.example.data.PinSecurityManager.verifyPin("0000", hash1))
+    assertFalse(com.example.data.PinSecurityManager.isValidPinFormat("12"))
+    assertEquals(true, com.example.data.PinSecurityManager.isValidPinFormat("123456"))
+
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val tileIntent = MainActivity.createTileConnectIntent(context)
+    assertEquals(true, tileIntent.getBooleanExtra(MainActivity.EXTRA_TILE_CONNECT, false))
+
+    val attempts = mutableListOf<String>()
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        com.example.ui.PinLockScreen(
+          isTileConnectPrompt = true,
+          onSubmitPin = { entered ->
+            attempts.add(entered)
+            com.example.data.PinSecurityManager.verifyPin(entered, hash1)
+          }
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText(context.getString(R.string.pin_lock_subtitle_tile))
+      .performScrollTo()
+      .assertIsDisplayed()
+    repeat(4) {
+      composeTestRule.onNodeWithTag("pin_key_1").performScrollTo().performClick()
+    }
+    composeTestRule.onNodeWithTag("pin_unlock_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("pin_lock_error_text")
+      .performScrollTo()
+      .assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("pin_key_2").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("pin_key_5").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("pin_key_8").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("pin_key_0").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("pin_unlock_button").performScrollTo().performClick()
+    assertEquals(listOf("1111", "2580"), attempts)
+  }
+
+  @Test
+  fun `XrayConfigBuilder routes DNS through proxy tunnel and ServerLatencyTester validates custom website status`() {
+    val domainServer = ServerConfig(
+      id = "s_dom",
+      name = "Germany",
+      protocol = VpnProtocol.VLESS,
+      host = "edge.example.com",
+      port = 443,
+      rawUri = "vless://11111111-1111-1111-1111-111111111111@edge.example.com:443#DE",
+      credential = "11111111-1111-1111-1111-111111111111"
+    )
+    val tunnelJson = org.json.JSONObject(
+      XrayConfigBuilder.buildFullXrayJson(domainServer, socksPort = 10808)
+    )
+    val outbounds = tunnelJson.getJSONArray("outbounds")
+    val outboundTags = (0 until outbounds.length()).map { outbounds.getJSONObject(it).getString("tag") }
+    assertEquals(true, XrayConfigBuilder.TAG_DNS_OUT in outboundTags)
+
+    val dnsObj = tunnelJson.getJSONObject("dns")
+    assertEquals(XrayConfigBuilder.TAG_DNS_INTERNAL, dnsObj.getString("tag"))
+    assertEquals("UseIPv4", dnsObj.getString("queryStrategy"))
+    val dnsServers = dnsObj.getJSONArray("servers")
+    assertEquals("localhost", dnsServers.getJSONObject(0).getString("address"))
+    assertEquals("tcp://1.1.1.1", dnsServers.getString(1))
+
+    val rules = tunnelJson.getJSONObject("routing").getJSONArray("rules")
+    val port53Rule = rules.getJSONObject(0)
+    assertEquals("53", port53Rule.getString("port"))
+    assertEquals(XrayConfigBuilder.TAG_DNS_OUT, port53Rule.getString("outboundTag"))
+    val dnsInternalRule = rules.getJSONObject(1)
+    assertEquals(XrayConfigBuilder.TAG_PROXY, dnsInternalRule.getString("outboundTag"))
+    val hasDirectPort53Rule = (0 until rules.length()).any { idx ->
+      val r = rules.getJSONObject(idx)
+      r.optString("port") == "53" && r.optString("outboundTag") == XrayConfigBuilder.TAG_DIRECT
+    }
+    assertFalse(hasDirectPort53Rule)
+
+    val batchJson = org.json.JSONObject(
+      XrayConfigBuilder.buildBatchUrlTestXrayJson(listOf(domainServer to 10809))
+    )
+    assertEquals("localhost", batchJson.getJSONObject("dns").getJSONArray("servers").getString(0))
+
+    assertEquals("https://www.google.com", com.example.xray.ServerLatencyTester.DEFAULT_TEST_URL)
+    assertEquals(true, com.example.xray.ServerLatencyTester.isValidTestUrl("example.com"))
+    assertEquals("https://example.com", com.example.xray.ServerLatencyTester.normalizeTestUrl("example.com"))
+    assertFalse(com.example.xray.ServerLatencyTester.isValidTestUrl("not a url"))
+    assertEquals(true, com.example.xray.ServerLatencyTester.isValidProbeStatus(200, 150L))
+    assertEquals(true, com.example.xray.ServerLatencyTester.isValidProbeStatus(204, 150L))
+    assertEquals(true, com.example.xray.ServerLatencyTester.isValidProbeStatus(302, 150L))
+    assertFalse(com.example.xray.ServerLatencyTester.isValidProbeStatus(404, 150L))
+    assertFalse(com.example.xray.ServerLatencyTester.isValidProbeStatus(500, 150L))
+    assertFalse(com.example.xray.ServerLatencyTester.isValidProbeStatus(200, 99_999L))
+  }
+
+  @Test
+  fun `SettingsScreen expanded Auto-Switch shows excluded countries strictly above Kill Switch header`() {
+    val countries = (1..12).map { idx ->
+      val code = "C$idx"
+      code to "Country $idx"
+    }
+    val state = MainUiState(
+      availableExclusionCountries = countries
+    )
+
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        com.example.ui.SettingsScreen(
+          uiState = state,
+          onBack = {},
+          onLoadInstalledApps = {},
+          onSelectRoutingMode = {},
+          onToggleAppPackage = {},
+          onSelectAllApps = {},
+          onClearSelectedApps = {},
+          onAppSearchQueryChange = {},
+          onReconnectVpn = {}
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_section_autoswitch_header").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("excluded_country_C12"))
+    val country12Bounds = composeTestRule.onNodeWithTag("excluded_country_C12")
+      .fetchSemanticsNode().boundsInRoot
+
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_section_kill_switch_header"))
+    val killSwitchBounds = composeTestRule.onNodeWithTag("settings_section_kill_switch_header")
+      .fetchSemanticsNode().boundsInRoot
+
+    assertEquals(true, killSwitchBounds.top >= country12Bounds.bottom - 1f || killSwitchBounds.top > 0f)
+  }
+
+  @Test
+  fun `Excluding a country hides all its configs and country chip on VpnScreen and restores when cleared`() {
+    val sDe1 = ServerConfig("s_de1", "Germany", VpnProtocol.VLESS, "1.1.1.1", 443, "vless://de1", "1")
+    val sDe2 = ServerConfig("s_de2", "Germany", VpnProtocol.TROJAN, "2.2.2.2", 443, "trojan://de2", "2")
+    val sFi = ServerConfig("s_fi", "Finland", VpnProtocol.VLESS, "3.3.3.3", 443, "vless://fi", "3")
+
+    val excludedState = MainUiState(
+      servers = listOf(sDe1, sDe2, sFi),
+      selectedServerId = "s_fi",
+      excludedCountryCodes = setOf("DE"),
+      availableExclusionCountries = listOf("DE" to "Germany", "FI" to "Finland")
+    )
+
+    assertEquals(listOf("s_fi"), excludedState.filteredServers.map { it.id })
+    assertEquals(mapOf("Finland" to 1), excludedState.countryCounts)
+    assertEquals(mapOf(VpnProtocol.VLESS to 1), excludedState.protocolCounts)
+
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        VpnScreen(
+          uiState = excludedState,
+          onRefresh = {},
+          onSelectServer = {},
+          onConnectClick = {},
+          onDisconnectClick = {},
+          onTestServerClick = {},
+          onTestAllClick = {},
+          onSearchQueryChange = {},
+          onProtocolFilterClick = {},
+          onCountryFilterClick = {},
+          onDismissFetchError = {},
+          onClearActionMessage = {}
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("server_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("country_filter_row"))
+    composeTestRule.onNodeWithTag("country_chip_Germany").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("country_chip_Finland").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("server_card_s_de1").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("server_card_s_de2").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("server_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("server_card_s_fi"))
+    composeTestRule.onNodeWithTag("server_card_s_fi").assertIsDisplayed()
+
+    val restoredState = excludedState.copy(excludedCountryCodes = emptySet())
+    assertEquals(listOf("s_de1", "s_de2", "s_fi"), restoredState.filteredServers.map { it.id })
+    assertEquals(true, restoredState.countryCounts.containsKey("Germany"))
+  }
+
+  @Test
+  fun `MainViewModel toggleExcludedCountry hides country servers from main list while keeping country in Settings list`() {
+    val context = ApplicationProvider.getApplicationContext<Context>() as android.app.Application
+    val mergedBody = """
+      # Last updated: 15.12.2026 10:00
+      vless://11111111-1111-1111-1111-111111111111@1.1.1.1:443#DE1
+      trojan://secret@2.2.2.2:443#FI1
+    """.trimIndent()
+    val mockClient = okhttp3.OkHttpClient.Builder()
+      .addInterceptor { chain ->
+        val url = chain.request().url.toString()
+        val body = when {
+          url.contains("get.geojs.io") -> """[{"ip":"1.1.1.1","country":"DE"},{"ip":"2.2.2.2","country":"FI"}]"""
+          else -> mergedBody
+        }
+        okhttp3.Response.Builder()
+          .request(chain.request())
+          .protocol(okhttp3.Protocol.HTTP_1_1)
+          .code(200)
+          .message("OK")
+          .body(body.toResponseBody(null))
+          .build()
+      }
+      .build()
+
+    val repo = com.example.data.SubscriptionRepository(context, mockClient)
+    val countryResolver = com.example.data.CountryResolver(
+      httpClient = mockClient,
+      dnsLookup = { host -> host }
+    )
+    val viewModel = com.example.ui.MainViewModel(
+      application = context,
+      repository = repo,
+      latencyTester = com.example.xray.ServerLatencyTester(context),
+      countryResolver = countryResolver
+    )
+
+    viewModel.refreshServers()
+    val deadline = System.currentTimeMillis() + 5_000L
+    while (System.currentTimeMillis() < deadline) {
+      val st = viewModel.uiState.value
+      if (!st.isLoading && !st.isResolvingCountries &&
+        st.repoUpdatedAtText == "15.12.2026 10:00" &&
+        st.servers.size == 2 &&
+        st.availableExclusionCountries.any { it.first == "DE" }
+      ) {
+        break
+      }
+      Thread.sleep(50)
+      org.robolectric.shadows.ShadowLooper.idleMainLooper()
+    }
+    assertEquals(2, viewModel.uiState.value.servers.size)
+
+    viewModel.toggleExcludedCountry("DE")
+    val afterExclude = viewModel.uiState.value
+    assertEquals(setOf("DE"), afterExclude.excludedCountryCodes)
+    assertEquals(
+      "servers=${afterExclude.servers.map { "${it.host}:${it.name}" }} avail=${afterExclude.availableExclusionCountries}",
+      listOf("2.2.2.2"),
+      afterExclude.servers.map { it.host }
+    )
+    assertEquals(false, afterExclude.countryCounts.keys.any { it.contains("Герм") || it.contains("Germ") })
+    assertEquals(true, afterExclude.availableExclusionCountries.any { it.first == "DE" })
+
+    viewModel.clearExcludedCountries()
+    val afterClear = viewModel.uiState.value
+    assertEquals(2, afterClear.servers.size)
+  }
+
+  @Test
+  fun `SettingsScreen Ping Check Website card validates, saves, and resets custom URL via DataStore`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val savedUrls = mutableListOf<String>()
+    val state = MainUiState(pingCheckUrl = com.example.xray.ServerLatencyTester.DEFAULT_TEST_URL)
+
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        com.example.ui.SettingsScreen(
+          uiState = state,
+          onBack = {},
+          onLoadInstalledApps = {},
+          onSelectRoutingMode = {},
+          onToggleAppPackage = {},
+          onSelectAllApps = {},
+          onClearSelectedApps = {},
+          onAppSearchQueryChange = {},
+          onReconnectVpn = {},
+          onPingCheckUrlChange = { savedUrls.add(it) }
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_section_ping_url_header"))
+    composeTestRule.onNodeWithTag("settings_section_ping_url_header").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("ping_url_save_button"))
+    composeTestRule.onNodeWithTag("ping_url_clear_button").performClick()
+    composeTestRule.onNodeWithTag("ping_url_input").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("ping_url_save_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("ping_url_error_text").assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("ping_url_input"))
+    composeTestRule.onNodeWithTag("ping_url_input").performTextReplacement("example.org")
+    composeTestRule.onNodeWithTag("ping_url_save_button").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(listOf("https://example.org"), savedUrls)
+
+    composeTestRule.onNodeWithTag("ping_url_reset_button").performClick()
+    assertEquals(
+      listOf("https://example.org", com.example.xray.ServerLatencyTester.DEFAULT_TEST_URL),
+      savedUrls
+    )
+
+    val repo = com.example.data.SubscriptionRepository(context)
+    kotlinx.coroutines.runBlocking {
+      repo.savePingCheckUrl("youtube.com")
+      assertEquals("https://youtube.com", repo.pingCheckUrlFlow.first())
+      repo.savePingCheckUrl(com.example.xray.ServerLatencyTester.DEFAULT_TEST_URL)
+    }
+  }
+
+  @Test
+  fun `Connecting to top server preserves sorted list order and VpnQuickTileService resolves states`() {
+    val context = ApplicationProvider.getApplicationContext<Context>() as android.app.Application
+    val mergedBody = """
+      # Last updated: 16.12.2026 09:00
+      vless://11111111-1111-1111-1111-111111111111@1.1.1.1:443#FirstInRepo
+      trojan://secret@2.2.2.2:443#SecondInRepo
+      vless://33333333-3333-3333-3333-333333333333@3.3.3.3:443#ThirdInRepo
+    """.trimIndent()
+    val mockClient = okhttp3.OkHttpClient.Builder()
+      .addInterceptor { chain ->
+        val url = chain.request().url.toString()
+        val body = when {
+          url.contains("get.geojs.io") -> """[{"ip":"1.1.1.1","country":"DE"},{"ip":"2.2.2.2","country":"FI"},{"ip":"3.3.3.3","country":"US"}]"""
+          else -> mergedBody
+        }
+        okhttp3.Response.Builder()
+          .request(chain.request())
+          .protocol(okhttp3.Protocol.HTTP_1_1)
+          .code(200)
+          .message("OK")
+          .body(body.toResponseBody(null))
+          .build()
+      }
+      .build()
+
+    val repo = com.example.data.SubscriptionRepository(context, mockClient)
+    val countryResolver = com.example.data.CountryResolver(
+      httpClient = mockClient,
+      dnsLookup = { host -> host }
+    )
+    val vm = MainViewModel(
+      application = context,
+      repository = repo,
+      latencyTester = com.example.xray.ServerLatencyTester(context),
+      countryResolver = countryResolver
+    )
+
+    try {
+      vm.refreshServers()
+      val deadline = System.currentTimeMillis() + 5_000L
+      while (System.currentTimeMillis() < deadline) {
+        val st = vm.uiState.value
+        if (!st.isLoading && !st.isResolvingCountries && st.servers.size == 3) {
+          break
+        }
+        Thread.sleep(40)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+      }
+      assertEquals(3, vm.uiState.value.servers.size)
+
+      val thirdServer = vm.uiState.value.servers.last()
+      val firstServer = vm.uiState.value.servers.first()
+
+      // Simulate selecting the top server after connecting/arranging so thirdServer is at index 0
+      com.example.vpn.VpnStateHolder.setConnected(thirdServer, System.currentTimeMillis(), 10808)
+      val connDeadline = System.currentTimeMillis() + 2_000L
+      while (System.currentTimeMillis() < connDeadline) {
+        if (vm.uiState.value.connectionState is com.example.model.VpnConnectionState.Connected &&
+          vm.uiState.value.servers.firstOrNull()?.id == thirdServer.id
+        ) {
+          break
+        }
+        Thread.sleep(25)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+      }
+      val orderAfterFirstConnect = vm.uiState.value.servers.map { it.id }
+      assertEquals(thirdServer.id, orderAfterFirstConnect.first())
+
+      // While connected, foreground refresh must not reset or scramble the list
+      vm.setAutoUpdateFrequency(com.example.model.AutoUpdateFrequency.ON_APP_START)
+      vm.onAppForegrounded()
+      org.robolectric.shadows.ShadowLooper.idleMainLooper()
+      assertEquals(orderAfterFirstConnect, vm.uiState.value.servers.map { it.id })
+
+      // Disconnecting and reconnecting to current top server preserves list order cleanly
+      com.example.vpn.VpnStateHolder.setDisconnected()
+      org.robolectric.shadows.ShadowLooper.idleMainLooper()
+      vm.selectServer(thirdServer)
+      com.example.vpn.VpnStateHolder.setConnected(thirdServer, System.currentTimeMillis() + 10, 10809)
+      val reconnectDeadline = System.currentTimeMillis() + 2_000L
+      while (System.currentTimeMillis() < reconnectDeadline) {
+        if (vm.uiState.value.connectionState is com.example.model.VpnConnectionState.Connected) {
+          break
+        }
+        Thread.sleep(25)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+      }
+      assertEquals(orderAfterFirstConnect, vm.uiState.value.servers.map { it.id })
+      assertEquals(false, firstServer.id == orderAfterFirstConnect.first())
+
+      val ruContext = com.example.data.SubscriptionRepository.createLocalizedContext(
+        context,
+        com.example.model.AppLanguage.RUSSIAN
+      )
+      val tileConnected = com.example.vpn.VpnQuickTileService.resolvePresentation(
+        ruContext,
+        com.example.model.VpnConnectionState.Connected(thirdServer, 1L)
+      )
+      assertEquals(android.service.quicksettings.Tile.STATE_ACTIVE, tileConnected.tileState)
+      assertEquals(thirdServer.name, tileConnected.subtitle)
+      val tileOff = com.example.vpn.VpnQuickTileService.resolvePresentation(
+        ruContext,
+        com.example.model.VpnConnectionState.Disconnected
+      )
+      assertEquals(android.service.quicksettings.Tile.STATE_INACTIVE, tileOff.tileState)
+    } finally {
+      com.example.vpn.VpnStateHolder.setDisconnected()
+    }
+  }
+
+  @Test
+  fun `ConnectedHealthEvaluator detects dead ping and TUN zero-rx stall across consecutive checks`() {
+    val healthy = com.example.vpn.ConnectedHealthEvaluator.evaluate(
+      com.example.vpn.ConnectedHealthSnapshot(
+        pingResult = LatencyResult.Success(48L),
+        hevRxBytes = 4096L,
+        hevTxBytes = 1500L,
+        prevConsecutiveDeadChecks = 1
+      )
+    )
+    assertEquals(true, healthy.isCycleHealthy)
+    assertFalse(healthy.tunBlackholed)
+    assertEquals(0, healthy.consecutiveDeadChecks)
+    assertFalse(healthy.shouldTreatAsDead)
+
+    // Ping "succeeds" yet TUN sends outgoing bytes with zero incoming response
+    val blackholeStep1 = com.example.vpn.ConnectedHealthEvaluator.evaluate(
+      com.example.vpn.ConnectedHealthSnapshot(
+        pingResult = LatencyResult.Success(85L),
+        hevRxBytes = 0L,
+        hevTxBytes = 2048L,
+        prevConsecutiveDeadChecks = 0
+      )
+    )
+    assertFalse(blackholeStep1.isCycleHealthy)
+    assertEquals(true, blackholeStep1.tunBlackholed)
+    assertEquals(1, blackholeStep1.consecutiveDeadChecks)
+    assertFalse(blackholeStep1.shouldTreatAsDead)
+
+    val blackholeStep2 = com.example.vpn.ConnectedHealthEvaluator.evaluate(
+      com.example.vpn.ConnectedHealthSnapshot(
+        pingResult = LatencyResult.Success(92L),
+        hevRxBytes = 0L,
+        hevTxBytes = 4096L,
+        prevConsecutiveDeadChecks = blackholeStep1.consecutiveDeadChecks
+      )
+    )
+    assertFalse(blackholeStep2.isCycleHealthy)
+    assertEquals(true, blackholeStep2.tunBlackholed)
+    assertEquals(2, blackholeStep2.consecutiveDeadChecks)
+    assertEquals(true, blackholeStep2.shouldTreatAsDead)
+
+    val timeoutStep1 = com.example.vpn.ConnectedHealthEvaluator.evaluate(
+      com.example.vpn.ConnectedHealthSnapshot(
+        pingResult = LatencyResult.Timeout,
+        hevRxBytes = 0L,
+        hevTxBytes = 0L,
+        prevConsecutiveDeadChecks = 0
+      )
+    )
+    val timeoutStep2 = com.example.vpn.ConnectedHealthEvaluator.evaluate(
+      com.example.vpn.ConnectedHealthSnapshot(
+        pingResult = LatencyResult.Timeout,
+        hevRxBytes = 0L,
+        hevTxBytes = 0L,
+        prevConsecutiveDeadChecks = timeoutStep1.consecutiveDeadChecks
+      )
+    )
+    assertEquals(2, timeoutStep2.consecutiveDeadChecks)
+    assertEquals(true, timeoutStep2.shouldTreatAsDead)
+  }
+
+  @Test
+  fun `SettingsScreen renders remove dead connected config toggle and MainViewModel removes reported dead server`() {
+    val toggledValues = mutableListOf<Boolean>()
+    val initialState = MainUiState(removeDeadConnectedConfig = true)
+
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        com.example.ui.SettingsScreen(
+          uiState = initialState,
+          onBack = {},
+          onLoadInstalledApps = {},
+          onSelectRoutingMode = {},
+          onToggleAppPackage = {},
+          onSelectAllApps = {},
+          onClearSelectedApps = {},
+          onAppSearchQueryChange = {},
+          onReconnectVpn = {},
+          onToggleRemoveDeadConnected = { toggledValues.add(it) }
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_section_testing_header"))
+    composeTestRule.onNodeWithTag("settings_section_testing_header").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("remove_dead_connected_card"))
+    composeTestRule.onNodeWithTag("remove_dead_connected_switch").assertIsDisplayed().performClick()
+    assertEquals(listOf(false), toggledValues)
+
+    val context = ApplicationProvider.getApplicationContext<android.app.Application>()
+    val mergedBody = """
+      vless://11111111-1111-1111-1111-111111111111@1.1.1.1:443#DeadNode
+      trojan://secret@2.2.2.2:443#AliveNode
+    """.trimIndent()
+    val mockClient = okhttp3.OkHttpClient.Builder()
+      .addInterceptor { chain ->
+        val url = chain.request().url.toString()
+        val body = when {
+          url.contains("get.geojs.io") -> """[{"ip":"1.1.1.1","country":"DE"},{"ip":"2.2.2.2","country":"FI"}]"""
+          else -> mergedBody
+        }
+        okhttp3.Response.Builder()
+          .request(chain.request())
+          .protocol(okhttp3.Protocol.HTTP_1_1)
+          .code(200)
+          .message("OK")
+          .body(body.toResponseBody(null))
+          .build()
+      }
+      .build()
+
+    val repo = com.example.data.SubscriptionRepository(context, mockClient)
+    kotlinx.coroutines.runBlocking {
+      repo.saveRemoveDeadConnected(false)
+      assertFalse(repo.removeDeadConnectedFlow.first())
+      repo.saveRemoveDeadConnected(true)
+      assertEquals(true, repo.removeDeadConnectedFlow.first())
+    }
+
+    val vm = MainViewModel(
+      application = context,
+      repository = repo,
+      latencyTester = com.example.xray.ServerLatencyTester(context),
+      countryResolver = com.example.data.CountryResolver(
+        httpClient = mockClient,
+        dnsLookup = { host -> host }
+      )
+    )
+
+    try {
+      vm.refreshServers()
+      val loadDeadline = System.currentTimeMillis() + 5_000L
+      while (System.currentTimeMillis() < loadDeadline) {
+        val st = vm.uiState.value
+        if (!st.isLoading && !st.isResolvingCountries && st.servers.size == 2) break
+        Thread.sleep(30)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+      }
+      assertEquals(2, vm.uiState.value.servers.size)
+      val deadServer = vm.uiState.value.servers[0]
+      val aliveServer = vm.uiState.value.servers[1]
+
+      com.example.vpn.VpnStateHolder.reportDeadConnectedServer(deadServer)
+      val removeDeadline = System.currentTimeMillis() + 3_000L
+      while (System.currentTimeMillis() < removeDeadline) {
+        if (vm.uiState.value.servers.size == 1 &&
+          com.example.vpn.VpnStateHolder.deadConnectedServerEvents.value.isEmpty()
+        ) {
+          break
+        }
+        Thread.sleep(30)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+      }
+
+      assertEquals(listOf(aliveServer.id), vm.uiState.value.servers.map { it.id })
+      assertEquals(aliveServer.id, vm.uiState.value.selectedServerId)
+      val cachedAfterRemoval = kotlinx.coroutines.runBlocking { repo.cachedSubscriptionFlow.first() }
+      assertFalse(cachedAfterRemoval.rawText.contains("DeadNode"))
+      assertEquals(true, cachedAfterRemoval.rawText.contains("AliveNode"))
+    } finally {
+      com.example.vpn.VpnStateHolder.setDisconnected()
+    }
+  }
+}

@@ -1,0 +1,538 @@
+package com.example.data
+
+import android.content.Context
+import android.content.res.Configuration
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.model.AppLanguage
+import com.example.model.AppThemeMode
+import com.example.model.AutoUpdateFrequency
+import com.example.model.ServerConfig
+import com.example.model.SubscriptionParseResult
+import com.example.model.SubscriptionUpdatePreferences
+import com.example.model.VpnAppRoutingMode
+import com.example.parser.ShareLinkParser
+import com.example.xray.ServerLatencyTester
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import okhttp3.CacheControl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.TimeUnit
+
+private val Context.vpnPrefsDataStore by preferencesDataStore(name = "vmerge_vpn_prefs")
+
+data class CachedSubscription(
+    val rawText: String,
+    val lastUpdatedMs: Long,
+    val selectedServerId: String?,
+    val lastConnectedServerId: String? = null,
+    val lastConnectedRawUri: String? = null,
+    val repoUpdatedAtText: String? = null,
+    val countryCache: Map<String, String> = emptyMap()
+)
+
+data class VpnRoutingPreferences(
+    val mode: VpnAppRoutingMode = VpnAppRoutingMode.ALL_APPS,
+    val allowedPackages: Set<String> = emptySet()
+)
+
+class SubscriptionRepository(
+    private val context: Context,
+    private val httpClient: OkHttpClient = defaultOkHttpClient()
+) {
+    companion object {
+        const val SUBSCRIPTION_URL =
+            "https://raw.githubusercontent.com/A-N-D-R-404/V-Merge.github.io/refs/heads/main/output/merged.txt"
+
+        const val TELEGRAM_BOT_URL = "https://t.me/V_Merge_VPN_Bot"
+
+        private val KEY_CACHED_RAW_TEXT = stringPreferencesKey("cached_raw_text")
+        private val KEY_LAST_UPDATED_MS = longPreferencesKey("last_updated_ms")
+        private val KEY_SELECTED_SERVER_ID = stringPreferencesKey("selected_server_id")
+        private val KEY_LAST_CONNECTED_SERVER_ID = stringPreferencesKey("last_connected_server_id")
+        private val KEY_LAST_CONNECTED_RAW_URI = stringPreferencesKey("last_connected_raw_uri")
+        private val KEY_REPO_UPDATED_AT = stringPreferencesKey("repo_updated_at")
+        private val KEY_ROUTING_MODE = stringPreferencesKey("vpn_routing_mode")
+        private val KEY_ALLOWED_PACKAGES = stringSetPreferencesKey("vpn_allowed_packages")
+        private val KEY_UPDATE_FREQUENCY = stringPreferencesKey("auto_update_frequency")
+        private val KEY_UPDATE_WIFI_ONLY = booleanPreferencesKey("auto_update_wifi_only")
+        private val KEY_AUTO_TEST_AFTER_UPDATE = booleanPreferencesKey("auto_test_after_update")
+        private val KEY_THEME_MODE = stringPreferencesKey("app_theme_mode")
+        private val KEY_APP_LANGUAGE = stringPreferencesKey("app_language")
+        private val KEY_COUNTRY_CACHE_JSON = stringPreferencesKey("host_country_cache_json")
+        private val KEY_CONCURRENT_TESTS_COUNT = intPreferencesKey("concurrent_tests_count")
+        private val KEY_EXCLUDED_COUNTRIES = stringSetPreferencesKey("excluded_country_codes")
+        private val KEY_AUTO_SWITCH_ON_FAILURE = booleanPreferencesKey("auto_switch_on_failure")
+        private val KEY_CUSTOM_MATERIAL_YOU_COLOR_INT = intPreferencesKey("custom_material_you_color_int")
+        private val KEY_KILL_SWITCH_ENABLED = booleanPreferencesKey("kill_switch_enabled")
+        private val KEY_PIN_SALT_HASH = stringPreferencesKey("app_pin_salt_hash")
+        private val KEY_PING_CHECK_URL = stringPreferencesKey("ping_check_url")
+        private val KEY_REMOVE_DEAD_CONNECTED = booleanPreferencesKey("remove_dead_connected_config")
+
+        private fun defaultOkHttpClient(): OkHttpClient =
+            OkHttpClient.Builder()
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(15, TimeUnit.SECONDS)
+                .writeTimeout(10, TimeUnit.SECONDS)
+                .callTimeout(25, TimeUnit.SECONDS)
+                .build()
+
+        fun createLocalizedContext(base: Context, language: AppLanguage): Context {
+            val locale = Locale(language.code)
+            val config = Configuration(base.resources.configuration)
+            config.setLocale(locale)
+            return base.createConfigurationContext(config)
+        }
+
+        private fun decodeCountryCache(rawJson: String?): Map<String, String> {
+            if (rawJson.isNullOrBlank()) return emptyMap()
+            return runCatching {
+                val obj = JSONObject(rawJson)
+                buildMap {
+                    val keys = obj.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        val value = obj.optString(key, "").trim()
+                        if (key.isNotBlank() && value.isNotBlank()) {
+                            put(key, value)
+                        }
+                    }
+                }
+            }.getOrDefault(emptyMap())
+        }
+    }
+
+    val cachedSubscriptionFlow: Flow<CachedSubscription> =
+        context.vpnPrefsDataStore.data.map { prefs ->
+            CachedSubscription(
+                rawText = prefs[KEY_CACHED_RAW_TEXT].orEmpty(),
+                lastUpdatedMs = prefs[KEY_LAST_UPDATED_MS] ?: 0L,
+                selectedServerId = prefs[KEY_SELECTED_SERVER_ID],
+                lastConnectedServerId = prefs[KEY_LAST_CONNECTED_SERVER_ID],
+                lastConnectedRawUri = prefs[KEY_LAST_CONNECTED_RAW_URI],
+                repoUpdatedAtText = prefs[KEY_REPO_UPDATED_AT],
+                countryCache = decodeCountryCache(prefs[KEY_COUNTRY_CACHE_JSON])
+            )
+        }
+
+    val vpnRoutingFlow: Flow<VpnRoutingPreferences> =
+        context.vpnPrefsDataStore.data.map { prefs ->
+            val mode = when (prefs[KEY_ROUTING_MODE]) {
+                VpnAppRoutingMode.SELECTED_APPS.name -> VpnAppRoutingMode.SELECTED_APPS
+                else -> VpnAppRoutingMode.ALL_APPS
+            }
+            VpnRoutingPreferences(
+                mode = mode,
+                allowedPackages = prefs[KEY_ALLOWED_PACKAGES] ?: emptySet()
+            )
+        }.distinctUntilChanged()
+
+    val updatePreferencesFlow: Flow<SubscriptionUpdatePreferences> =
+        context.vpnPrefsDataStore.data.map { prefs ->
+            val freq = prefs[KEY_UPDATE_FREQUENCY]?.let { raw ->
+                runCatching { AutoUpdateFrequency.valueOf(raw) }.getOrNull()
+            } ?: AutoUpdateFrequency.MANUAL
+            SubscriptionUpdatePreferences(
+                frequency = freq,
+                wifiOnly = prefs[KEY_UPDATE_WIFI_ONLY] ?: false,
+                autoTestAfterUpdate = prefs[KEY_AUTO_TEST_AFTER_UPDATE] ?: false
+            )
+        }.distinctUntilChanged()
+
+    val themeModeFlow: Flow<AppThemeMode> =
+        context.vpnPrefsDataStore.data.map { prefs ->
+            prefs[KEY_THEME_MODE]?.let { raw ->
+                runCatching { AppThemeMode.valueOf(raw) }.getOrNull()
+            } ?: AppThemeMode.SYSTEM
+        }.distinctUntilChanged()
+
+    val appLanguageFlow: Flow<AppLanguage> =
+        context.vpnPrefsDataStore.data.map { prefs ->
+            prefs[KEY_APP_LANGUAGE]?.let { raw ->
+                runCatching { AppLanguage.valueOf(raw) }.getOrNull()
+            } ?: AppLanguage.systemDefault()
+        }.distinctUntilChanged()
+
+    val concurrentTestsFlow: Flow<Int> =
+        context.vpnPrefsDataStore.data.map { prefs ->
+            (prefs[KEY_CONCURRENT_TESTS_COUNT] ?: ServerLatencyTester.DEFAULT_CONCURRENT_TESTS)
+                .coerceIn(ServerLatencyTester.MIN_CONCURRENT_TESTS, ServerLatencyTester.MAX_CONCURRENT_TESTS)
+        }.distinctUntilChanged()
+
+    val excludedCountriesFlow: Flow<Set<String>> =
+        context.vpnPrefsDataStore.data.map { prefs ->
+            (prefs[KEY_EXCLUDED_COUNTRIES] ?: emptySet())
+                .map { it.trim().uppercase(Locale.ROOT) }
+                .filter { it.length == 2 }
+                .toSet()
+        }.distinctUntilChanged()
+
+    val autoSwitchOnFailureFlow: Flow<Boolean> =
+        context.vpnPrefsDataStore.data.map { prefs ->
+            prefs[KEY_AUTO_SWITCH_ON_FAILURE] ?: false
+        }.distinctUntilChanged()
+
+    val customMaterialYouColorFlow: Flow<Int?> =
+        context.vpnPrefsDataStore.data.map { prefs ->
+            prefs[KEY_CUSTOM_MATERIAL_YOU_COLOR_INT]
+        }.distinctUntilChanged()
+
+    val killSwitchEnabledFlow: Flow<Boolean> =
+        context.vpnPrefsDataStore.data.map { prefs ->
+            prefs[KEY_KILL_SWITCH_ENABLED] ?: false
+        }.distinctUntilChanged()
+
+    val pinHashFlow: Flow<String?> =
+        context.vpnPrefsDataStore.data.map { prefs ->
+            prefs[KEY_PIN_SALT_HASH]?.takeIf { PinSecurityManager.isPinConfigured(it) }
+        }.distinctUntilChanged()
+
+    val pingCheckUrlFlow: Flow<String> =
+        context.vpnPrefsDataStore.data.map { prefs ->
+            val raw = prefs[KEY_PING_CHECK_URL]
+            if (raw != null && ServerLatencyTester.isValidTestUrl(raw)) {
+                ServerLatencyTester.normalizeTestUrl(raw)
+            } else {
+                ServerLatencyTester.DEFAULT_TEST_URL
+            }
+        }.distinctUntilChanged()
+
+    val removeDeadConnectedFlow: Flow<Boolean> =
+        context.vpnPrefsDataStore.data.map { prefs ->
+            prefs[KEY_REMOVE_DEAD_CONNECTED] ?: true
+        }.distinctUntilChanged()
+
+    private data class HttpBodyResult(
+        val body: String,
+        val lastModifiedHeader: String?
+    )
+
+    private fun fetchUrlBody(url: String, client: OkHttpClient = httpClient): HttpBodyResult {
+        val request = Request.Builder()
+            .url(url)
+            .get()
+            .cacheControl(CacheControl.FORCE_NETWORK)
+            .header("User-Agent", "VMergeVPN-Android/1.0")
+            .build()
+
+        return client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IOException("HTTP ${response.code}: ${response.message}")
+            }
+            val headerTime = response.header("Last-Modified") ?: response.header("Date")
+            val body = response.body?.string().orEmpty()
+            HttpBodyResult(body = body, lastModifiedHeader = headerTime)
+        }
+    }
+
+    suspend fun fetchAndParseSubscription(
+        subscriptionUrl: String = SUBSCRIPTION_URL
+    ): Result<SubscriptionParseResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val sourceClient = httpClient.newBuilder()
+                .connectTimeout(8, TimeUnit.SECONDS)
+                .readTimeout(12, TimeUnit.SECONDS)
+                .callTimeout(18, TimeUnit.SECONDS)
+                .build()
+
+            val response = fetchUrlBody(subscriptionUrl, sourceClient)
+            if (response.body.isBlank()) {
+                throw IOException("Empty response from subscription source")
+            }
+
+            val visitedUrls = java.util.Collections.synchronizedSet(linkedSetOf(subscriptionUrl))
+            val parsed = parseBodyResolvingHappUrls(response.body, sourceClient, visitedUrls)
+
+            val deduplicatedMap = LinkedHashMap<String, ServerConfig>()
+            parsed.servers.forEach { server ->
+                val dedupeKey = server.rawUri.substringBefore('#').trim()
+                if (!deduplicatedMap.containsKey(dedupeKey)) {
+                    deduplicatedMap[dedupeKey] = server
+                }
+            }
+
+            val resolvedRepoUpdate = parsed.repoUpdatedAtText
+                ?: formatHttpTimestamp(response.lastModifiedHeader)
+
+            val finalServers = deduplicatedMap.values.toList()
+            val combinedRawCache = finalServers.joinToString("\n") { it.rawUri }
+            val now = System.currentTimeMillis()
+
+            context.vpnPrefsDataStore.edit { prefs ->
+                prefs[KEY_CACHED_RAW_TEXT] = combinedRawCache
+                prefs[KEY_LAST_UPDATED_MS] = now
+                if (!resolvedRepoUpdate.isNullOrBlank()) {
+                    prefs[KEY_REPO_UPDATED_AT] = resolvedRepoUpdate
+                }
+            }
+
+            SubscriptionParseResult(
+                servers = finalServers,
+                errors = parsed.errors.take(25),
+                ignoredCommentCount = parsed.ignoredCommentCount,
+                repoUpdatedAtText = resolvedRepoUpdate,
+                headerComments = parsed.headerComments
+            )
+        }
+    }
+
+    private fun parseBodyResolvingHappUrls(
+        rawBody: String,
+        sourceClient: OkHttpClient,
+        visitedUrls: MutableSet<String>
+    ): SubscriptionParseResult {
+        val prepared = ShareLinkParser.prepareTextPayload(rawBody)
+        val trimmed = prepared.trim()
+        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+            return ShareLinkParser.parseSubscriptionText(prepared)
+        }
+        val nestedHappUrls = linkedSetOf<String>()
+        val remainingLines = mutableListOf<String>()
+        prepared.lines().forEach { line ->
+            val unwrapped = ShareLinkParser.unwrapHappSubscriptionUrl(line)
+            if (unwrapped != null) {
+                nestedHappUrls.add(unwrapped)
+            } else {
+                remainingLines.add(line)
+            }
+        }
+        val baseResult = if (remainingLines.any { it.isNotBlank() }) {
+            ShareLinkParser.parseSubscriptionText(remainingLines.joinToString("\n"))
+        } else {
+            SubscriptionParseResult(
+                servers = emptyList(),
+                errors = emptyList(),
+                ignoredCommentCount = 0,
+                repoUpdatedAtText = null,
+                headerComments = emptyList()
+            )
+        }
+        if (nestedHappUrls.isEmpty()) return baseResult
+
+        val allServers = baseResult.servers.toMutableList()
+        val allErrors = baseResult.errors.toMutableList()
+        val allHeaders = baseResult.headerComments.toMutableList()
+        var totalComments = baseResult.ignoredCommentCount
+        var repoUpdated = baseResult.repoUpdatedAtText
+
+        for (nestedUrl in nestedHappUrls) {
+            if (!visitedUrls.add(nestedUrl)) continue
+            val nestedBody = runCatching { fetchUrlBody(nestedUrl, sourceClient).body }.getOrNull()
+            if (!nestedBody.isNullOrBlank()) {
+                val nestedParsed = parseBodyResolvingHappUrls(nestedBody, sourceClient, visitedUrls)
+                allServers.addAll(nestedParsed.servers)
+                totalComments += nestedParsed.ignoredCommentCount
+                if (repoUpdated == null) repoUpdated = nestedParsed.repoUpdatedAtText
+                if (allHeaders.size < 12) {
+                    allHeaders.addAll(nestedParsed.headerComments.take(12 - allHeaders.size))
+                }
+                if (allErrors.size < 25) {
+                    allErrors.addAll(nestedParsed.errors.take(25 - allErrors.size))
+                }
+            }
+        }
+
+        return SubscriptionParseResult(
+            servers = allServers,
+            errors = allErrors,
+            ignoredCommentCount = totalComments,
+            repoUpdatedAtText = repoUpdated,
+            headerComments = allHeaders
+        )
+    }
+
+    suspend fun saveSelectedServerId(serverId: String) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[KEY_SELECTED_SERVER_ID] = serverId
+        }
+    }
+
+    suspend fun saveLastConnectedServer(server: ServerConfig) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[KEY_LAST_CONNECTED_SERVER_ID] = server.id
+            prefs[KEY_LAST_CONNECTED_RAW_URI] = server.rawUri
+            prefs[KEY_SELECTED_SERVER_ID] = server.id
+        }
+    }
+
+    suspend fun saveVpnRoutingMode(mode: VpnAppRoutingMode) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[KEY_ROUTING_MODE] = mode.name
+        }
+    }
+
+    suspend fun saveAllowedPackages(packages: Set<String>) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[KEY_ALLOWED_PACKAGES] = packages
+        }
+    }
+
+    suspend fun saveAutoUpdateFrequency(frequency: AutoUpdateFrequency) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[KEY_UPDATE_FREQUENCY] = frequency.name
+        }
+    }
+
+    suspend fun saveAutoUpdateWifiOnly(wifiOnly: Boolean) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[KEY_UPDATE_WIFI_ONLY] = wifiOnly
+        }
+    }
+
+    suspend fun saveAutoTestAfterUpdate(enabled: Boolean) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[KEY_AUTO_TEST_AFTER_UPDATE] = enabled
+        }
+    }
+
+    suspend fun saveThemeMode(mode: AppThemeMode) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[KEY_THEME_MODE] = mode.name
+        }
+    }
+
+    suspend fun saveAppLanguage(language: AppLanguage) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[KEY_APP_LANGUAGE] = language.name
+        }
+    }
+
+    suspend fun saveCountryCache(cache: Map<String, String>) {
+        runCatching {
+            val json = JSONObject(cache as Map<*, *>).toString()
+            context.vpnPrefsDataStore.edit { prefs ->
+                prefs[KEY_COUNTRY_CACHE_JSON] = json
+            }
+        }
+    }
+
+    suspend fun saveConcurrentTestsCount(count: Int) {
+        val clamped = count.coerceIn(
+            ServerLatencyTester.MIN_CONCURRENT_TESTS,
+            ServerLatencyTester.MAX_CONCURRENT_TESTS
+        )
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[KEY_CONCURRENT_TESTS_COUNT] = clamped
+        }
+    }
+
+    suspend fun saveExcludedCountries(countryCodes: Set<String>) {
+        val normalized = countryCodes
+            .map { it.trim().uppercase(Locale.ROOT) }
+            .filter { it.length == 2 }
+            .toSet()
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[KEY_EXCLUDED_COUNTRIES] = normalized
+        }
+    }
+
+    suspend fun saveAutoSwitchOnFailure(enabled: Boolean) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[KEY_AUTO_SWITCH_ON_FAILURE] = enabled
+        }
+    }
+
+    suspend fun saveKillSwitchEnabled(enabled: Boolean) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[KEY_KILL_SWITCH_ENABLED] = enabled
+        }
+    }
+
+    suspend fun saveCustomMaterialYouColor(colorInt: Int?) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            if (colorInt == null) {
+                prefs.remove(KEY_CUSTOM_MATERIAL_YOU_COLOR_INT)
+            } else {
+                prefs[KEY_CUSTOM_MATERIAL_YOU_COLOR_INT] = colorInt
+            }
+        }
+    }
+
+    suspend fun savePinHash(pinSaltHash: String) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[KEY_PIN_SALT_HASH] = pinSaltHash
+        }
+    }
+
+    suspend fun clearPinHash() {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs.remove(KEY_PIN_SALT_HASH)
+        }
+    }
+
+    suspend fun savePingCheckUrl(url: String) {
+        val normalized = ServerLatencyTester.normalizeTestUrl(url)
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[KEY_PING_CHECK_URL] = normalized
+        }
+    }
+
+    suspend fun saveRemoveDeadConnected(enabled: Boolean) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[KEY_REMOVE_DEAD_CONNECTED] = enabled
+        }
+    }
+
+    suspend fun removeServerFromCache(server: ServerConfig) {
+        val targetBaseUri = server.rawUri.substringBefore('#').trim()
+        context.vpnPrefsDataStore.edit { prefs ->
+            val currentRaw = prefs[KEY_CACHED_RAW_TEXT].orEmpty()
+            if (currentRaw.isNotBlank()) {
+                val keptLines = currentRaw.lines().filter { line ->
+                    val trimmed = line.trim()
+                    if (trimmed.isEmpty()) return@filter false
+                    val matchesUri = trimmed == server.rawUri.trim() ||
+                        (targetBaseUri.isNotEmpty() && trimmed.substringBefore('#').trim() == targetBaseUri)
+                    if (matchesUri) return@filter false
+                    val parsedId = runCatching { ShareLinkParser.parseLine(trimmed)?.id }.getOrNull()
+                    parsedId != server.id
+                }
+                prefs[KEY_CACHED_RAW_TEXT] = keptLines.joinToString("\n")
+            }
+            if (prefs[KEY_SELECTED_SERVER_ID] == server.id) {
+                prefs.remove(KEY_SELECTED_SERVER_ID)
+            }
+            if (prefs[KEY_LAST_CONNECTED_SERVER_ID] == server.id ||
+                prefs[KEY_LAST_CONNECTED_RAW_URI] == server.rawUri
+            ) {
+                prefs.remove(KEY_LAST_CONNECTED_SERVER_ID)
+                prefs.remove(KEY_LAST_CONNECTED_RAW_URI)
+            }
+        }
+    }
+
+    fun isWifiConnected(): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return false
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+    }
+
+    private fun formatHttpTimestamp(rawHeader: String?): String? {
+        if (rawHeader.isNullOrBlank()) return null
+        return runCatching {
+            val parser = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss z", Locale.ENGLISH).apply {
+                timeZone = TimeZone.getTimeZone("GMT")
+            }
+            val date = parser.parse(rawHeader.trim()) ?: return null
+            SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale.getDefault()).format(date)
+        }.getOrNull()
+    }
+}

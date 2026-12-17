@@ -1,0 +1,535 @@
+package com.example
+
+import com.example.model.VpnProtocol
+import com.example.parser.ShareLinkParser
+import com.example.xray.XrayConfigBuilder
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.nio.charset.StandardCharsets
+import java.util.Base64
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class ShareLinkParserTest {
+
+    @Test
+    fun `parses mixed subscription ignoring comments and collecting invalid link errors`() {
+        val vmessJson = """
+            {"v":"2","ps":"Germany VMess Node","add":"de.example.com","port":"443","id":"11111111-2222-3333-4444-555555555555","aid":"0","net":"ws","type":"none","host":"cdn.example.com","path":"/ws","tls":"tls","sni":"cdn.example.com"}
+        """.trimIndent()
+        val vmessB64 = Base64.getEncoder().encodeToString(vmessJson.toByteArray(StandardCharsets.UTF_8))
+
+        val raw = """
+            #profile-title: V-Merge
+            #subscription-userinfo: upload=0; download=0; total=107374182400
+
+            vless://aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee@1.2.3.4:443?encryption=none&flow=xtls-rprx-vision&security=reality&sni=www.microsoft.com&fp=chrome&pbk=AbCdEfGhIjKlMnOpQrStUvWxYz0123456789&sid=a1b2&spx=%2F&type=tcp#Finland%20Reality
+            vless://bbbbbbbb-cccc-dddd-eeee-ffffffffffff@5.6.7.8:443?type=xhttp&flow=xtls-rprx-vision&path=%2Fxhttp-path&host=xhttp.example.com&mode=auto&security=tls&sni=xhttp.example.com#Netherlands%20XHTTP
+            hy2://supersecret@9.10.11.12:8443?sni=hy2.example.com&insecure=1&obfs=salamander&obfs-password=obfspass#Finland%20HY2
+            hysteria2://pass2@13.14.15.16:443?sni=hy2b.example.com#Poland%20Hysteria2
+            vmess://$vmessB64
+            trojan://trpass@17.18.19.20:443?security=tls&sni=trojan.example.com&type=grpc&serviceName=grpcSvc#Tokyo%20Trojan
+            # trailing comment
+            broken://invalid-scheme-link
+            vmess://not-valid-base64!!!
+            vless://missing-pbk@1.1.1.1:443?security=reality#BrokenReality
+        """.trimIndent()
+
+        val result = ShareLinkParser.parseSubscriptionText(raw)
+
+        assertEquals(3, result.ignoredCommentCount)
+        assertEquals(6, result.servers.size)
+        assertEquals(3, result.errors.size)
+
+        val reality = result.servers[0]
+        assertEquals(VpnProtocol.VLESS, reality.protocol)
+        assertEquals("Finland Reality", reality.name)
+        assertEquals("reality", reality.security)
+        assertEquals("xtls-rprx-vision", reality.flow)
+
+        val xhttp = result.servers[1]
+        assertEquals(VpnProtocol.VLESS, xhttp.protocol)
+        assertEquals("Netherlands XHTTP", xhttp.name)
+        assertEquals("xhttp", xhttp.network)
+        assertEquals("/xhttp-path", xhttp.path)
+        assertEquals("xhttp.example.com", xhttp.hostHeader)
+
+        val hy2 = result.servers[2]
+        assertEquals(VpnProtocol.HYSTERIA2, hy2.protocol)
+        assertEquals("Finland HY2", hy2.name)
+        assertEquals("salamander", hy2.obfsType)
+
+        val hy2b = result.servers[3]
+        assertEquals(VpnProtocol.HYSTERIA2, hy2b.protocol)
+        assertEquals("Poland Hysteria2", hy2b.name)
+
+        val vmess = result.servers[4]
+        assertEquals(VpnProtocol.VMESS, vmess.protocol)
+        assertEquals("Germany VMess Node", vmess.name)
+        assertEquals("ws", vmess.network)
+
+        val trojan = result.servers[5]
+        assertEquals(VpnProtocol.TROJAN, trojan.protocol)
+        assertEquals("Tokyo Trojan", trojan.name)
+        assertEquals("grpc", trojan.network)
+        assertEquals("grpcSvc", trojan.grpcServiceName)
+
+        result.servers.forEach { server ->
+            val fullJson = XrayConfigBuilder.buildFullXrayJson(server, socksPort = 10808)
+            assertFalse("Config must never contain allowInsecure", fullJson.contains("allowInsecure"))
+
+            val root = JSONObject(fullJson)
+            assertEquals(10808, root.getJSONArray("inbounds").getJSONObject(0).getInt("port"))
+
+            val outbounds = root.getJSONArray("outbounds")
+            assertEquals(4, outbounds.length())
+            val tags = (0 until outbounds.length()).map { outbounds.getJSONObject(it).getString("tag") }
+            assertEquals(listOf("proxy", "direct", "dns-out", "block"), tags)
+
+            val rules = root.getJSONObject("routing").getJSONArray("rules")
+            assertEquals("proxy", rules.getJSONObject(rules.length() - 1).getString("outboundTag"))
+        }
+    }
+
+    @Test
+    fun `builds VLESS REALITY JSON with accurate realitySettings and strips flow on xhttp`() {
+        val realityLink =
+            "vless://aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee@1.2.3.4:443?encryption=none&flow=xtls-rprx-vision&security=reality&sni=www.microsoft.com&fp=chrome&pbk=AbCdEfGhIjKlMnOpQrStUvWxYz0123456789&sid=a1b2&spx=%2Fsearch&type=tcp#Reality"
+        val realityRoot = JSONObject(XrayConfigBuilder.buildFromShareLink(realityLink, socksPort = 10808))
+        val realityProxy = realityRoot.getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("proxy", realityProxy.getString("tag"))
+        assertEquals("vless", realityProxy.getString("protocol"))
+        val realityUser = realityProxy.getJSONObject("settings")
+            .getJSONArray("vnext").getJSONObject(0)
+            .getJSONArray("users").getJSONObject(0)
+        assertEquals("xtls-rprx-vision", realityUser.getString("flow"))
+
+        val stream = realityProxy.getJSONObject("streamSettings")
+        assertEquals("tcp", stream.getString("network"))
+        assertEquals("reality", stream.getString("security"))
+        val realitySettings = stream.getJSONObject("realitySettings")
+        assertEquals("www.microsoft.com", realitySettings.getString("serverName"))
+        assertEquals("chrome", realitySettings.getString("fingerprint"))
+        assertEquals("AbCdEfGhIjKlMnOpQrStUvWxYz0123456789", realitySettings.getString("publicKey"))
+        assertEquals("a1b2", realitySettings.getString("shortId"))
+        assertEquals("/search", realitySettings.getString("spiderX"))
+
+        val xhttpLink =
+            "vless://bbbbbbbb-cccc-dddd-eeee-ffffffffffff@5.6.7.8:443?type=xhttp&flow=xtls-rprx-vision&path=%2Fxhttp&host=cdn.test&mode=auto&security=tls&sni=cdn.test#XHTTP"
+        val xhttpJson = XrayConfigBuilder.buildFromShareLink(xhttpLink, socksPort = 10808)
+        assertFalse(xhttpJson.contains("allowInsecure"))
+        val xhttpRoot = JSONObject(xhttpJson)
+        val xhttpProxy = xhttpRoot.getJSONArray("outbounds").getJSONObject(0)
+        val xhttpUser = xhttpProxy.getJSONObject("settings")
+            .getJSONArray("vnext").getJSONObject(0)
+            .getJSONArray("users").getJSONObject(0)
+        assertFalse("flow must not be emitted for xhttp transport", xhttpUser.has("flow"))
+        assertEquals("xhttp", xhttpProxy.getJSONObject("streamSettings").getString("network"))
+        assertEquals("cdn.test", xhttpProxy.getJSONObject("streamSettings").getJSONObject("tlsSettings").getString("serverName"))
+
+        val hy2Link =
+            "hy2://supersecret@9.10.11.12:8443?sni=hy2.example.com&insecure=1&obfs=salamander&obfs-password=obfspass#HY2"
+        val hy2Json = XrayConfigBuilder.buildFromShareLink(hy2Link, socksPort = 10808)
+        assertFalse(hy2Json.contains("allowInsecure"))
+        val hy2Root = JSONObject(hy2Json)
+        val hy2Proxy = hy2Root.getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("hysteria", hy2Proxy.getString("protocol"))
+        val hy2Settings = hy2Proxy.getJSONObject("settings")
+        assertEquals(2, hy2Settings.getInt("version"))
+        assertEquals("9.10.11.12", hy2Settings.getString("address"))
+        assertEquals(8443, hy2Settings.getInt("port"))
+        assertFalse(hy2Settings.has("servers"))
+        val hy2Stream = hy2Proxy.getJSONObject("streamSettings")
+        assertEquals("hysteria", hy2Stream.getString("network"))
+        val hy2StreamSettings = hy2Stream.getJSONObject("hysteriaSettings")
+        assertEquals(2, hy2StreamSettings.getInt("version"))
+        assertEquals("supersecret", hy2StreamSettings.getString("auth"))
+        assertFalse(hy2StreamSettings.has("up"))
+        assertFalse(hy2StreamSettings.has("down"))
+        assertFalse(hy2StreamSettings.has("udphop"))
+    }
+
+    @Test
+    fun `builds multi-inbound SOCKS5 proxy config with AsIs routing for concurrent URL tests`() {
+        val s1 = ShareLinkParser.parseLine(
+            "vless://aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee@1.2.3.4:443?security=reality&sni=www.microsoft.com&fp=chrome&pbk=AbCdEfGhIjKlMnOpQrStUvWxYz0123456789&sid=a1b2&type=tcp#One"
+        )
+        val s2 = ShareLinkParser.parseLine(
+            "hy2://pass2@5.6.7.8:8443?sni=hy2.example.com#Two"
+        )
+        val batchJson = XrayConfigBuilder.buildBatchUrlTestXrayJson(
+            listOf(s1 to 20001, s2 to 20002)
+        )
+        assertFalse(batchJson.contains("allowInsecure"))
+        val root = JSONObject(batchJson)
+
+        val inbounds = root.getJSONArray("inbounds")
+        assertEquals(2, inbounds.length())
+        assertEquals("socks", inbounds.getJSONObject(0).getString("protocol"))
+        assertEquals(20001, inbounds.getJSONObject(0).getInt("port"))
+        assertEquals("socks-in-0", inbounds.getJSONObject(0).getString("tag"))
+        assertEquals(20002, inbounds.getJSONObject(1).getInt("port"))
+        assertEquals("socks-in-1", inbounds.getJSONObject(1).getString("tag"))
+
+        val outbounds = root.getJSONArray("outbounds")
+        assertEquals(3, outbounds.length())
+        assertEquals("proxy-0", outbounds.getJSONObject(0).getString("tag"))
+        assertEquals("proxy-1", outbounds.getJSONObject(1).getString("tag"))
+        assertEquals("block", outbounds.getJSONObject(2).getString("tag"))
+
+        val routing = root.getJSONObject("routing")
+        assertEquals("AsIs", routing.getString("domainStrategy"))
+        val rules = routing.getJSONArray("rules")
+        assertEquals(2, rules.length())
+        assertEquals("socks-in-0", rules.getJSONObject(0).getJSONArray("inboundTag").getString(0))
+        assertEquals("proxy-0", rules.getJSONObject(0).getString("outboundTag"))
+        assertEquals("socks-in-1", rules.getJSONObject(1).getJSONArray("inboundTag").getString(0))
+        assertEquals("proxy-1", rules.getJSONObject(1).getString("outboundTag"))
+    }
+
+    @Test
+    fun `ignores literal null fields in VMess JSON and VLESS query params`() {
+        val vmessJsonWithNulls = """
+            {"v":"2","ps":"Null Fields VMess","add":"vm.example.com","port":443,"id":"11111111-2222-3333-4444-555555555555","aid":0,"net":"ws","type":null,"host":"cdn.vm.example.com","path":null,"tls":"tls","sni":null,"fp":null,"alpn":null}
+        """.trimIndent()
+        val vmessB64 = Base64.getEncoder().encodeToString(vmessJsonWithNulls.toByteArray(StandardCharsets.UTF_8))
+        val vmessServer = ShareLinkParser.parseLine("vmess://$vmessB64")
+        assertEquals("", vmessServer.fingerprint)
+        val vmessOutJson = XrayConfigBuilder.buildUrlTestXrayJson(vmessServer, socksPort = 20010)
+        val vmessTls = JSONObject(vmessOutJson)
+            .getJSONArray("outbounds").getJSONObject(0)
+            .getJSONObject("streamSettings").getJSONObject("tlsSettings")
+        assertFalse("tlsSettings must not contain fingerprint=null", vmessTls.has("fingerprint"))
+        assertEquals("cdn.vm.example.com", vmessTls.getString("serverName"))
+
+        val vlessNullFp = ShareLinkParser.parseLine(
+            "vless://aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee@1.2.3.4:443?security=reality&sni=www.microsoft.com&fp=null&pbk=AbCdEfGhIjKlMnOpQrStUvWxYz0123456789&type=tcp#NullFp"
+        )
+        val vlessOutJson = XrayConfigBuilder.buildUrlTestXrayJson(vlessNullFp, socksPort = 20011)
+        val realityFp = JSONObject(vlessOutJson)
+            .getJSONArray("outbounds").getJSONObject(0)
+            .getJSONObject("streamSettings").getJSONObject("realitySettings")
+            .getString("fingerprint")
+        assertEquals("chrome", realityFp)
+    }
+
+    @Test
+    fun `Socks5SocketFactory performs SOCKS5 ATYP domain handshake and receives HTTP 204`() {
+        val serverSocket = java.net.ServerSocket(0)
+        val port = serverSocket.localPort
+        var capturedHost = ""
+        var capturedPort = -1
+        var capturedHttpLine = ""
+
+        val worker = Thread {
+            serverSocket.use { srv ->
+                srv.accept().use { client ->
+                    val input = java.io.DataInputStream(client.getInputStream())
+                    val out = client.getOutputStream()
+
+                    val greeting = ByteArray(3)
+                    input.readFully(greeting)
+                    out.write(byteArrayOf(0x05, 0x00))
+                    out.flush()
+
+                    val hdr = ByteArray(4)
+                    input.readFully(hdr)
+                    assertEquals(3, hdr[3].toInt())
+                    val hostLen = input.readUnsignedByte()
+                    val hostBytes = ByteArray(hostLen)
+                    input.readFully(hostBytes)
+                    capturedHost = String(hostBytes, StandardCharsets.UTF_8)
+                    capturedPort = input.readUnsignedShort()
+
+                    out.write(byteArrayOf(0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0))
+                    out.flush()
+
+                    val reader = java.io.BufferedReader(java.io.InputStreamReader(input))
+                    capturedHttpLine = reader.readLine().orEmpty()
+                    while (!reader.readLine().isNullOrEmpty()) {
+                    }
+                    out.write("HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                    out.flush()
+                }
+            }
+        }
+        worker.start()
+
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val tester = com.example.xray.ServerLatencyTester(context)
+        val client = tester.buildSocks5Client(port)
+        val req = okhttp3.Request.Builder()
+            .url("http://cp.cloudflare.com/generate_204")
+            .get()
+            .header("Connection", "close")
+            .build()
+        val code = client.newCall(req).execute().use { it.code }
+        worker.join(3000)
+
+        assertEquals(204, code)
+        assertEquals("cp.cloudflare.com", capturedHost)
+        assertEquals(80, capturedPort)
+        assertTrue(capturedHttpLine.startsWith("GET /generate_204 HTTP/1.1"))
+    }
+
+    @Test
+    fun `extracts only date and time from leading merged txt comments`() {
+        val raw = """
+            #profile-title: V-Merge
+            # Updated: 2026-12-12 18:30:00 UTC • 120 configs
+            vless://aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee@1.2.3.4:443?security=reality&sni=www.microsoft.com&fp=chrome&pbk=AbCdEfGhIjKlMnOpQrStUvWxYz0123456789&type=tcp#Node1
+        """.trimIndent()
+
+        val result = ShareLinkParser.parseSubscriptionText(raw)
+        assertEquals("12.12.2026 18:30:00", result.repoUpdatedAtText)
+        assertEquals(2, result.headerComments.size)
+
+        val ruHeader = ShareLinkParser.parseSubscriptionText(
+            "# Последнее обновление репозитория: 13.12.2026 в 06:45 (MSK)\n"
+        )
+        assertEquals("13.12.2026 06:45", ruHeader.repoUpdatedAtText)
+
+        val noDateHeader = ShareLinkParser.parseSubscriptionText("#profile-title: V-Merge\n")
+        assertEquals(null, noDateHeader.repoUpdatedAtText)
+    }
+
+    @Test
+    fun `sanitizes malformed SNI values and UTF-8 BOM in share links`() {
+        val raw = "\uFEFF" + """
+            hy2://pass@172.87.24.53:443?sni=172.87.24.53%2Cus#CommaSni
+            hy2://pass@47.89.232.46:443?sni=off#OffSni
+            hy2://pass@8.8.4.4:443?sni=https://t.me/wangcai2#UrlSni
+        """.trimIndent()
+
+        val parsed = ShareLinkParser.parseSubscriptionText(raw)
+        assertEquals(3, parsed.servers.size)
+        assertEquals("172.87.24.53", parsed.servers[0].sni)
+        assertEquals("47.89.232.46", parsed.servers[1].sni)
+        assertEquals("8.8.4.4", parsed.servers[2].sni)
+
+        assertEquals("fallback.host", ShareLinkParser.sanitizeSni("none", "fallback.host"))
+        assertEquals("fallback.host", ShareLinkParser.sanitizeSni("null", "fallback.host"))
+
+        val batchJson = XrayConfigBuilder.buildBatchUrlTestXrayJson(
+            listOf(parsed.servers[0] to 20101, parsed.servers[1] to 20102)
+        )
+        assertFalse(batchJson.contains("allowInsecure"))
+        val root = JSONObject(batchJson)
+        val dnsServers = root.getJSONObject("dns").getJSONArray("servers")
+        assertTrue(dnsServers.length() >= 2)
+    }
+
+    @Test
+    fun `ServerLatencyTester connects to configured site accepting 200 and rejects 403 without fallback`() {
+        val serverSocket = java.net.ServerSocket(0)
+        val port = serverSocket.localPort
+        val requestedHosts = java.util.Collections.synchronizedList(mutableListOf<String>())
+
+        val worker = Thread {
+            serverSocket.use { srv ->
+                val responses = listOf(
+                    "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                for (statusLine in responses) {
+                    srv.accept().use { client ->
+                        val input = java.io.DataInputStream(client.getInputStream())
+                        val out = client.getOutputStream()
+
+                        val greeting = ByteArray(3)
+                        input.readFully(greeting)
+                        out.write(byteArrayOf(0x05, 0x00))
+                        out.flush()
+
+                        val hdr = ByteArray(4)
+                        input.readFully(hdr)
+                        val hostLen = input.readUnsignedByte()
+                        val hostBytes = ByteArray(hostLen)
+                        input.readFully(hostBytes)
+                        requestedHosts.add(String(hostBytes, StandardCharsets.UTF_8))
+                        input.readUnsignedShort()
+
+                        out.write(byteArrayOf(0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0))
+                        out.flush()
+
+                        val reader = java.io.BufferedReader(java.io.InputStreamReader(input))
+                        reader.readLine()
+                        while (!reader.readLine().isNullOrEmpty()) {
+                        }
+                        out.write(statusLine.toByteArray())
+                        out.flush()
+                    }
+                }
+            }
+        }
+        worker.start()
+
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val tester = com.example.xray.ServerLatencyTester(context)
+        val okResult = kotlinx.coroutines.runBlocking {
+            tester.testThroughSocks5Port(port, "CustomSiteNode", "http://example.com")
+        }
+        val errResult = kotlinx.coroutines.runBlocking {
+            tester.testThroughSocks5Port(port, "CustomSiteNode", "http://blocked.example.org")
+        }
+        worker.join(3000)
+
+        assertTrue("Expected Success for HTTP 200 on configured site, got $okResult", okResult is com.example.model.LatencyResult.Success)
+        assertTrue("Expected Timeout for HTTP 403 without fallback, got $errResult", errResult is com.example.model.LatencyResult.Timeout)
+        assertEquals(listOf("example.com", "blocked.example.org"), requestedHosts)
+        assertTrue(com.example.xray.ServerLatencyTester.isValidTestUrl("example.com"))
+        assertEquals("https://example.com", com.example.xray.ServerLatencyTester.normalizeTestUrl("example.com"))
+    }
+
+    @Test
+    fun `ServerLatencyTester rejects truncated response body stream`() {
+        val serverSocket = java.net.ServerSocket(0)
+        val port = serverSocket.localPort
+
+        val worker = Thread {
+            serverSocket.use { srv ->
+                srv.accept().use { client ->
+                    val input = java.io.DataInputStream(client.getInputStream())
+                    val out = client.getOutputStream()
+
+                    input.readFully(ByteArray(3))
+                    out.write(byteArrayOf(0x05, 0x00))
+                    out.flush()
+
+                    input.readFully(ByteArray(4))
+                    val hostLen = input.readUnsignedByte()
+                    input.readFully(ByteArray(hostLen))
+                    input.readUnsignedShort()
+
+                    out.write(byteArrayOf(0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0))
+                    out.flush()
+
+                    val reader = java.io.BufferedReader(java.io.InputStreamReader(input))
+                    reader.readLine()
+                    while (!reader.readLine().isNullOrEmpty()) {
+                    }
+                    // Header claims 200 bytes of body, then socket closes immediately with 0 payload
+                    out.write("HTTP/1.1 200 OK\r\nContent-Length: 200\r\nConnection: close\r\n\r\n".toByteArray())
+                    out.flush()
+                }
+            }
+        }
+        worker.start()
+
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val tester = com.example.xray.ServerLatencyTester(context)
+        val res = kotlinx.coroutines.runBlocking {
+            tester.testThroughSocks5Port(port, "HollowBodyNode", "http://hollow.example.com")
+        }
+        worker.join(3000)
+
+        assertTrue("Expected Timeout for truncated/hollow HTTP 200 body, got $res", res is com.example.model.LatencyResult.Timeout)
+    }
+
+    @Test
+    fun `parses Shadowsocks SS2022 WireGuard SOCKS5 and HTTP links and builds Xray outbounds`() {
+        val ssSip002User = Base64.getUrlEncoder().withoutPadding()
+            .encodeToString("aes-256-gcm:secret-pass".toByteArray(StandardCharsets.UTF_8))
+        val ssLegacyPayload = Base64.getEncoder()
+            .encodeToString("chacha20-ietf-poly1305:legacy-pass@10.0.0.2:8388".toByteArray(StandardCharsets.UTF_8))
+        val socksUserPass = Base64.getUrlEncoder().withoutPadding()
+            .encodeToString("socksuser:sockspass".toByteArray(StandardCharsets.UTF_8))
+
+        val raw = """
+            ss://$ssSip002User@ss1.example.com:8388#SS%20SIP002
+            ss://2022-blake3-aes-128-gcm:kQ1sT9vX2yZ4bN6mP8qR0tW2yA4cE6gI%3D@ss2022.example.com:9443#SS%202022
+            ss://$ssLegacyPayload#SS%20Legacy
+            wireguard://AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCdEfE%3D@wg.example.com:51820?address=10.0.0.2%2F32%2Cfd00::2%2F128&publickey=ZxCvBnMaSdFgHjKlQwErTyUiOp1234567890ZxCvBnM%3D&presharedkey=1111222233334444555566667777888899990000AAA%3D&mtu=1280&reserved=1,2,3#WG%20Node
+            socks://$socksUserPass@socks.example.com:1080#SOCKS5%20Node
+            https://httpuser:httppass@http.example.com:8443?sni=edge.example.com#HTTPS%20Proxy
+        """.trimIndent()
+
+        val result = ShareLinkParser.parseSubscriptionText(raw)
+        assertEquals(0, result.errors.size)
+        assertEquals(6, result.servers.size)
+
+        val ss1 = result.servers[0]
+        assertEquals(VpnProtocol.SHADOWSOCKS, ss1.protocol)
+        assertEquals("SS SIP002", ss1.name)
+        assertEquals("aes-256-gcm", ss1.cipher)
+        assertEquals("secret-pass", ss1.credential)
+
+        val ss2022 = result.servers[1]
+        assertEquals(VpnProtocol.SHADOWSOCKS, ss2022.protocol)
+        assertEquals("2022-blake3-aes-128-gcm", ss2022.cipher)
+        assertTrue(ss2022.tags.contains("SS2022"))
+
+        val ssLegacy = result.servers[2]
+        assertEquals(VpnProtocol.SHADOWSOCKS, ssLegacy.protocol)
+        assertEquals("10.0.0.2", ssLegacy.host)
+        assertEquals(8388, ssLegacy.port)
+        assertEquals("chacha20-ietf-poly1305", ssLegacy.cipher)
+
+        val wg = result.servers[3]
+        assertEquals(VpnProtocol.WIREGUARD, wg.protocol)
+        assertEquals(51820, wg.port)
+        assertEquals(listOf("10.0.0.2/32", "fd00::2/128"), wg.wgLocalAddresses)
+        assertEquals(1280, wg.wgMtu)
+        assertEquals(listOf(1, 2, 3), wg.wgReserved)
+
+        val socks = result.servers[4]
+        assertEquals(VpnProtocol.SOCKS, socks.protocol)
+        assertEquals("socksuser", socks.username)
+        assertEquals("sockspass", socks.credential)
+
+        val https = result.servers[5]
+        assertEquals(VpnProtocol.HTTP, https.protocol)
+        assertEquals("tls", https.security)
+        assertEquals("edge.example.com", https.sni)
+        assertEquals("httpuser", https.username)
+        assertEquals("httppass", https.credential)
+
+        val ssJson = XrayConfigBuilder.buildFullXrayJson(ss1, socksPort = 10808)
+        assertFalse(ssJson.contains("allowInsecure"))
+        val ssOut = JSONObject(ssJson).getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("shadowsocks", ssOut.getString("protocol"))
+        assertEquals(
+            "aes-256-gcm",
+            ssOut.getJSONObject("settings").getJSONArray("servers").getJSONObject(0).getString("method")
+        )
+
+        val wgJson = XrayConfigBuilder.buildFullXrayJson(wg, socksPort = 10808)
+        assertFalse(wgJson.contains("allowInsecure"))
+        val wgOut = JSONObject(wgJson).getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("wireguard", wgOut.getString("protocol"))
+        val wgSettings = wgOut.getJSONObject("settings")
+        assertTrue(wgSettings.getBoolean("noKernelTun"))
+        assertEquals(1280, wgSettings.getInt("mtu"))
+        assertEquals(2, wgSettings.getJSONArray("address").length())
+        assertEquals("wg.example.com:51820", wgSettings.getJSONArray("peers").getJSONObject(0).getString("endpoint"))
+
+        val socksJson = XrayConfigBuilder.buildFullXrayJson(socks, socksPort = 10808)
+        assertFalse(socksJson.contains("allowInsecure"))
+        val socksOut = JSONObject(socksJson).getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("socks", socksOut.getString("protocol"))
+
+        val httpsJson = XrayConfigBuilder.buildFullXrayJson(https, socksPort = 10808)
+        assertFalse(httpsJson.contains("allowInsecure"))
+        val httpsOut = JSONObject(httpsJson).getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("http", httpsOut.getString("protocol"))
+        assertEquals("tls", httpsOut.getJSONObject("streamSettings").getString("security"))
+        assertEquals(
+            "edge.example.com",
+            httpsOut.getJSONObject("streamSettings").getJSONObject("tlsSettings").getString("serverName")
+        )
+
+        val batchJson = XrayConfigBuilder.buildBatchUrlTestXrayJson(
+            result.servers.mapIndexed { idx, s -> s to (20100 + idx) }
+        )
+        assertFalse(batchJson.contains("allowInsecure"))
+        val batchRoot = JSONObject(batchJson)
+        assertEquals(6, batchRoot.getJSONArray("inbounds").length())
+        assertEquals(7, batchRoot.getJSONArray("outbounds").length())
+    }
+}

@@ -1,0 +1,1276 @@
+package com.example.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircleOutline
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.model.LatencyResult
+import com.example.model.ParseError
+import com.example.model.ServerConfig
+import com.example.model.VpnConnectionState
+import com.example.model.VpnProtocol
+import com.example.ui.theme.GhTheme
+
+@Composable
+internal fun ServerFilterBar(
+    uiState: MainUiState,
+    filteredCount: Int,
+    onSearchQueryChange: (String) -> Unit,
+    onProtocolFilterClick: (VpnProtocol?) -> Unit,
+    onCountryFilterClick: (String?) -> Unit,
+    onTestAllClick: () -> Unit
+) {
+    val colors = GhTheme.colors
+    val visibleServers = remember(uiState.servers, uiState.excludedCountryCodes) { uiState.visibleServers }
+    val protocolCounts = remember(uiState.servers, uiState.excludedCountryCodes) { uiState.protocolCounts }
+    val countryCounts = remember(
+        uiState.servers,
+        uiState.excludedCountryCodes,
+        uiState.protocolFilter
+    ) { uiState.countryCounts }
+    val nonZeroProtocols = remember(protocolCounts) {
+        VpnProtocol.entries.filter { (protocolCounts[it] ?: 0) > 0 }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = uiState.searchQuery,
+                onValueChange = onSearchQueryChange,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("server_search_input"),
+                singleLine = true,
+                placeholder = {
+                    Text(
+                        text = stringResource(R.string.search_placeholder),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = null,
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                trailingIcon = {
+                    if (uiState.searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { onSearchQueryChange("") }) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = stringResource(R.string.cd_clear_search),
+                                tint = colors.textSecondary
+                            )
+                        }
+                    }
+                },
+                shape = RoundedCornerShape(8.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = colors.blueAccent,
+                    unfocusedBorderColor = colors.border,
+                    focusedContainerColor = colors.surface,
+                    unfocusedContainerColor = colors.surface,
+                    focusedTextColor = colors.textPrimary,
+                    unfocusedTextColor = colors.textPrimary
+                )
+            )
+
+            OutlinedButton(
+                onClick = onTestAllClick,
+                enabled = filteredCount > 0 || uiState.isTestingAll,
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (uiState.isTestingAll) colors.red else colors.border
+                ),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = if (uiState.isTestingAll) colors.redSubtle else colors.surfaceElevated,
+                    contentColor = if (uiState.isTestingAll) colors.red else colors.textPrimary
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                modifier = Modifier
+                    .height(54.dp)
+                    .testTag("test_all_button")
+            ) {
+                if (uiState.isTestingAll) {
+                    Icon(
+                        imageVector = Icons.Default.Stop,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.action_stop_test),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.Speed,
+                        contentDescription = null,
+                        tint = colors.greenText,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.action_test_all),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+        }
+
+        if (visibleServers.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .testTag("protocol_filter_row"),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = uiState.protocolFilter == null,
+                    onClick = { onProtocolFilterClick(null) },
+                    modifier = Modifier.testTag("protocol_chip_all"),
+                    label = {
+                        Text(
+                            text = "${stringResource(R.string.filter_all)} (${visibleServers.size})",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    },
+                    shape = RoundedCornerShape(8.dp),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = colors.greenSubtle,
+                        selectedLabelColor = colors.greenText,
+                        containerColor = colors.surface,
+                        labelColor = colors.textSecondary
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = uiState.protocolFilter == null,
+                        borderColor = colors.border,
+                        selectedBorderColor = colors.greenPrimary
+                    )
+                )
+                nonZeroProtocols.forEach { protocol ->
+                    val count = protocolCounts[protocol] ?: 0
+                    val selected = uiState.protocolFilter == protocol
+                    val protoColor = protocolAccentColor(protocol)
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onProtocolFilterClick(protocol) },
+                        modifier = Modifier.testTag("protocol_chip_${protocol.name}"),
+                        label = {
+                            Text(
+                                text = "${protocol.displayName} ($count)",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                )
+                            )
+                        },
+                        shape = RoundedCornerShape(8.dp),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = protoColor.copy(alpha = 0.20f),
+                            selectedLabelColor = protoColor,
+                            containerColor = colors.surface,
+                            labelColor = protoColor.copy(alpha = 0.88f)
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = selected,
+                            borderColor = protoColor.copy(alpha = 0.35f),
+                            selectedBorderColor = protoColor
+                        )
+                    )
+                }
+            }
+        }
+
+        if (countryCounts.isNotEmpty()) {
+            val scopedTotal = countryCounts.values.sum()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .testTag("country_filter_row"),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = uiState.countryFilter == null,
+                    onClick = { onCountryFilterClick(null) },
+                    modifier = Modifier.testTag("country_chip_all"),
+                    label = {
+                        Text(
+                            text = "${stringResource(R.string.filter_all_countries)} ($scopedTotal)",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    },
+                    shape = RoundedCornerShape(8.dp),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = colors.blueAccent.copy(alpha = 0.16f),
+                        selectedLabelColor = colors.blueAccent,
+                        containerColor = colors.surface,
+                        labelColor = colors.textSecondary
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = uiState.countryFilter == null,
+                        borderColor = colors.border,
+                        selectedBorderColor = colors.blueAccent
+                    )
+                )
+                countryCounts.forEach { (countryName, count) ->
+                    if (count > 0) {
+                        val selected = uiState.countryFilter == countryName
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onCountryFilterClick(countryName) },
+                            modifier = Modifier.testTag("country_chip_$countryName"),
+                            label = {
+                                Text(
+                                    text = "$countryName ($count)",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                    )
+                                )
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = colors.blueAccent.copy(alpha = 0.16f),
+                                selectedLabelColor = colors.blueAccent,
+                                containerColor = colors.surface,
+                                labelColor = colors.textPrimary
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = colors.border,
+                                selectedBorderColor = colors.blueAccent
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TestAllProgressBanner(
+    completed: Int,
+    total: Int
+) {
+    val colors = GhTheme.colors
+    val progress = if (total > 0) (completed.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.border),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.label_testing_progress, completed, total),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.textPrimary
+                )
+                Text(
+                    text = "${(progress * 100).toInt()}%",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.greenText
+                )
+            }
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp)),
+                color = colors.greenActive,
+                trackColor = colors.surfaceElevated
+            )
+        }
+    }
+}
+
+internal fun shouldShowRepoListHeader(uiState: MainUiState, brokenServerCount: Int): Boolean {
+    return uiState.isSortedByLatency || (brokenServerCount > 0 && !uiState.isTestingAll)
+}
+
+@Composable
+internal fun RepoListHeaderBar(
+    isSortedByLatency: Boolean,
+    brokenServerCount: Int,
+    isTestingAll: Boolean,
+    onRemoveBrokenClick: () -> Unit
+) {
+    val colors = GhTheme.colors
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.border)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            if (isSortedByLatency) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Sort,
+                        contentDescription = null,
+                        tint = colors.greenText,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.label_sorted_by_ping),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.greenText
+                    )
+                }
+            } else {
+                Spacer(modifier = Modifier.width(1.dp))
+            }
+
+            if (brokenServerCount > 0 && !isTestingAll) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = colors.redSubtle,
+                    border = BorderStroke(1.dp, colors.red.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onRemoveBrokenClick)
+                        .testTag("remove_broken_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteSweep,
+                            contentDescription = null,
+                            tint = colors.red,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.action_remove_broken, brokenServerCount),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.red
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun CountryResolutionBanner(uiState: MainUiState) {
+    val colors = GhTheme.colors
+    val isResolving = uiState.isResolvingCountries
+    val total = uiState.countryResolutionTotal
+    val completed = uiState.countryResolutionProgress
+    val hasProgress = isResolving && total > 0
+    val progress = if (hasProgress) (completed.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.border),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("country_resolving_banner")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = colors.greenText
+                    )
+                    Text(
+                        text = if (isResolving && total > 0 && completed > 0) {
+                            stringResource(R.string.label_resolving_countries_progress, completed, total)
+                        } else if (isResolving) {
+                            stringResource(R.string.label_resolving_countries)
+                        } else {
+                            stringResource(R.string.label_loading_configs)
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.textEmphasis
+                    )
+                }
+                if (hasProgress) {
+                    Text(
+                        text = "${(progress * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.greenText
+                    )
+                }
+            }
+            if (hasProgress) {
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp)),
+                    color = colors.greenActive,
+                    trackColor = colors.surfaceElevated
+                )
+            } else {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp)),
+                    color = colors.greenActive,
+                    trackColor = colors.surfaceElevated
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ServerListCollapseHeader(
+    count: Int,
+    expanded: Boolean,
+    onToggle: () -> Unit
+) {
+    val colors = GhTheme.colors
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.border),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onToggle)
+            .minimumInteractiveComponentSize()
+            .testTag("server_list_collapse_header")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Dns,
+                    contentDescription = null,
+                    tint = colors.blueAccent,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = stringResource(R.string.label_servers_list_header),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.textEmphasis
+                )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = colors.surfaceElevated,
+                    border = BorderStroke(1.dp, colors.border)
+                ) {
+                    Text(
+                        text = count.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.textSecondary,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                    )
+                }
+            }
+            Icon(
+                imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                contentDescription = stringResource(
+                    if (expanded) R.string.cd_collapse_section else R.string.cd_expand_section
+                ),
+                tint = colors.textSecondary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+internal fun RepoServerRow(
+    server: ServerConfig,
+    isSelected: Boolean,
+    isActiveTunnel: Boolean,
+    isPinned: Boolean,
+    isFastest: Boolean,
+    latencyResult: LatencyResult,
+    onSelectClick: () -> Unit,
+    onTestClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = GhTheme.colors
+    val isTimeout = latencyResult is LatencyResult.Timeout
+    val rowBg = when {
+        isActiveTunnel -> colors.greenSubtle
+        isSelected -> colors.surfaceHover
+        else -> colors.surface
+    }
+    val borderColor = when {
+        isActiveTunnel -> colors.greenPrimary
+        isSelected -> colors.blueAccent.copy(alpha = 0.7f)
+        isTimeout -> colors.red.copy(alpha = 0.45f)
+        else -> colors.border
+    }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onSelectClick)
+            .testTag("server_card_${server.id}"),
+        shape = RoundedCornerShape(10.dp),
+        color = rowBg,
+        border = BorderStroke(1.dp, borderColor)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(
+                        when {
+                            isActiveTunnel -> colors.greenActive
+                            isSelected -> colors.greenPrimary.copy(alpha = 0.25f)
+                            else -> colors.surfaceElevated
+                        }
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = when {
+                            isActiveTunnel || isSelected -> colors.greenText
+                            else -> colors.border
+                        },
+                        shape = CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isSelected || isActiveTunnel) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = stringResource(R.string.label_selected_server),
+                        tint = if (isActiveTunnel) colors.onAccent else colors.greenText,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (isPinned) {
+                        Icon(
+                            imageVector = Icons.Default.PushPin,
+                            contentDescription = null,
+                            tint = if (isActiveTunnel) colors.greenText else colors.blueAccent,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                    Text(
+                        text = server.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (isSelected || isActiveTunnel) colors.textEmphasis else colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (isActiveTunnel) {
+                        InfoTagChip(
+                            text = stringResource(R.string.badge_connected),
+                            fg = colors.greenText,
+                            bg = colors.greenSubtle
+                        )
+                    } else if (isPinned) {
+                        InfoTagChip(
+                            text = stringResource(R.string.badge_last_connected),
+                            fg = colors.blueAccent,
+                            bg = colors.blueAccent.copy(alpha = 0.14f)
+                        )
+                    }
+                    if (isFastest && !isTimeout) {
+                        InfoTagChip(
+                            text = stringResource(R.string.badge_fastest),
+                            fg = colors.greenText,
+                            bg = colors.greenSubtle
+                        )
+                    }
+                    if (isTimeout) {
+                        InfoTagChip(
+                            text = stringResource(R.string.badge_broken_server),
+                            fg = colors.red,
+                            bg = colors.redSubtle
+                        )
+                    }
+                    ProtocolBadge(protocol = server.protocol)
+                }
+            }
+
+            LatencyBadge(latencyResult = latencyResult)
+
+            IconButton(
+                onClick = onTestClick,
+                enabled = latencyResult !is LatencyResult.Testing,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("test_server_button_${server.id}")
+            ) {
+                if (latencyResult is LatencyResult.Testing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = colors.greenText
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.Speed,
+                        contentDescription = stringResource(R.string.cd_test_server, server.name),
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun InfoTagChip(
+    text: String,
+    fg: Color,
+    bg: Color
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = bg,
+        border = BorderStroke(1.dp, fg.copy(alpha = 0.55f))
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = fg,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+        )
+    }
+}
+
+@Composable
+internal fun protocolAccentColor(protocol: VpnProtocol): Color {
+    val colors = GhTheme.colors
+    return when (protocol) {
+        VpnProtocol.VLESS -> colors.protoVless
+        VpnProtocol.VMESS -> colors.protoVmess
+        VpnProtocol.TROJAN -> colors.protoTrojan
+        VpnProtocol.HYSTERIA2 -> colors.protoHysteria
+        VpnProtocol.SHADOWSOCKS -> colors.protoShadowsocks
+        VpnProtocol.WIREGUARD -> colors.protoWireGuard
+        VpnProtocol.SOCKS -> colors.protoSocks
+        VpnProtocol.HTTP -> colors.protoHttp
+    }
+}
+
+@Composable
+internal fun ProtocolBadge(protocol: VpnProtocol) {
+    val label = when (protocol) {
+        VpnProtocol.VLESS -> "VLESS"
+        VpnProtocol.VMESS -> "VMESS"
+        VpnProtocol.TROJAN -> "TROJAN"
+        VpnProtocol.HYSTERIA2 -> "HY2"
+        VpnProtocol.SHADOWSOCKS -> "SS"
+        VpnProtocol.WIREGUARD -> "WG"
+        VpnProtocol.SOCKS -> "SOCKS5"
+        VpnProtocol.HTTP -> "HTTP"
+    }
+    val accent = protocolAccentColor(protocol)
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = accent.copy(alpha = 0.16f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.6f))
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = accent,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+        )
+    }
+}
+
+@Composable
+internal fun LatencyBadge(latencyResult: LatencyResult) {
+    val colors = GhTheme.colors
+    when (latencyResult) {
+        is LatencyResult.Idle, is LatencyResult.Testing -> Unit
+        is LatencyResult.Success -> {
+            val isFast = latencyResult.latencyMs < 500L
+            val fg = if (isFast) colors.greenText else colors.yellow
+            val bg = if (isFast) colors.greenSubtle else colors.yellowSubtle
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = bg,
+                border = BorderStroke(1.dp, fg.copy(alpha = 0.6f)),
+                modifier = Modifier.testTag("latency_badge")
+            ) {
+                Text(
+                    text = stringResource(R.string.label_latency_ms, latencyResult.latencyMs),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = fg,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                )
+            }
+        }
+        is LatencyResult.Timeout -> {
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = colors.redSubtle,
+                border = BorderStroke(1.dp, colors.red.copy(alpha = 0.6f)),
+                modifier = Modifier.testTag("latency_timeout_badge")
+            ) {
+                Text(
+                    text = stringResource(R.string.status_timeout),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.red,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun StatusBanners(
+    uiState: MainUiState,
+    showInvalidDetails: Boolean,
+    onToggleInvalidDetails: () -> Unit,
+    onRefresh: () -> Unit,
+    onDismissFetchError: () -> Unit,
+    onClearActionMessage: () -> Unit
+) {
+    val colors = GhTheme.colors
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (uiState.connectionState is VpnConnectionState.KillSwitchActive) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = colors.redSubtle,
+                border = BorderStroke(1.dp, colors.red.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("kill_switch_status_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Shield,
+                        contentDescription = null,
+                        tint = colors.red,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.warning_kill_switch_title),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.red,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
+        if (uiState.actionMessage != null) {
+            val fg = if (uiState.isActionSuccess) colors.greenText else colors.red
+            val bg = if (uiState.isActionSuccess) colors.greenSubtle else colors.redSubtle
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = bg,
+                border = BorderStroke(1.dp, fg.copy(alpha = 0.55f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = if (uiState.isActionSuccess) {
+                            Icons.Default.CheckCircleOutline
+                        } else {
+                            Icons.Default.ErrorOutline
+                        },
+                        contentDescription = null,
+                        tint = fg,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = uiState.actionMessage,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = fg,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onClearActionMessage) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = stringResource(R.string.action_dismiss),
+                            tint = fg
+                        )
+                    }
+                }
+            }
+        }
+
+        if (uiState.fetchError != null) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = colors.redSubtle,
+                border = BorderStroke(1.dp, colors.red.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("fetch_error_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CloudOff,
+                        contentDescription = null,
+                        tint = colors.red,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = uiState.fetchError,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.red,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onRefresh) {
+                        Text(
+                            text = stringResource(R.string.action_retry),
+                            color = colors.textEmphasis
+                        )
+                    }
+                    IconButton(onClick = onDismissFetchError) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = stringResource(R.string.action_dismiss),
+                            tint = colors.red
+                        )
+                    }
+                }
+            }
+        }
+
+        if (uiState.parseErrors.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = colors.yellowSubtle,
+                border = BorderStroke(1.dp, colors.yellow.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("invalid_configs_banner")
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.WarningAmber,
+                            contentDescription = null,
+                            tint = colors.yellow,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.label_invalid_configs_warning,
+                                uiState.parseErrors.size
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.yellow,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = onToggleInvalidDetails,
+                            modifier = Modifier.testTag("toggle_invalid_details_button")
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (showInvalidDetails) R.string.label_hide_details
+                                    else R.string.label_show_details
+                                ),
+                                color = colors.textEmphasis
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = if (showInvalidDetails) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = null,
+                                tint = colors.textEmphasis,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = showInvalidDetails,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(top = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            uiState.parseErrors.take(15).forEach { error ->
+                                ParseErrorRow(error = error)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ParseErrorRow(error: ParseError) {
+    val colors = GhTheme.colors
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(6.dp))
+            .background(colors.background)
+            .border(1.dp, colors.border, RoundedCornerShape(6.dp))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = stringResource(R.string.label_line_number, error.lineNumber),
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.yellow
+            )
+            Text(
+                text = error.reason,
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.textPrimary
+            )
+        }
+        Text(
+            text = error.rawPreview,
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+internal fun EmptyServerState(
+    hasAnyServers: Boolean,
+    onRefresh: () -> Unit
+) {
+    val colors = GhTheme.colors
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.border)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Dns,
+                contentDescription = null,
+                tint = colors.textSecondary,
+                modifier = Modifier.size(34.dp)
+            )
+            Text(
+                text = stringResource(
+                    if (hasAnyServers) R.string.empty_filter_title else R.string.empty_state_title
+                ),
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.textPrimary
+            )
+            Text(
+                text = stringResource(
+                    if (hasAnyServers) R.string.empty_filter_subtitle else R.string.empty_state_subtitle
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.textSecondary
+            )
+            if (!hasAnyServers) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Button(
+                    onClick = onRefresh,
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.greenPrimary,
+                        contentColor = colors.onAccent
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(stringResource(R.string.action_refresh))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TopHeaderActionsBlock(
+    uiState: MainUiState,
+    onRefresh: () -> Unit,
+    onOpenTelegramBot: () -> Unit
+) {
+    val colors = GhTheme.colors
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(
+            onClick = onRefresh,
+            enabled = !uiState.isLoading,
+            shape = RoundedCornerShape(10.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = colors.surfaceElevated,
+                contentColor = colors.textEmphasis,
+                disabledContainerColor = colors.surface,
+                disabledContentColor = colors.textSecondary
+            ),
+            border = BorderStroke(1.dp, colors.border),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("refresh_button")
+        ) {
+            Text(
+                text = stringResource(R.string.action_refresh),
+                style = MaterialTheme.typography.labelLarge
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            if (uiState.isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = colors.greenText
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = stringResource(R.string.cd_refresh_button),
+                    tint = colors.greenText,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = colors.surface,
+                border = BorderStroke(1.dp, colors.border),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("repo_update_info_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Schedule,
+                        contentDescription = null,
+                        tint = colors.greenText,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = if (!uiState.repoUpdatedAtText.isNullOrBlank()) {
+                            stringResource(R.string.label_repo_updated_at, uiState.repoUpdatedAtText)
+                        } else {
+                            stringResource(R.string.label_repo_updated_unknown)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.textPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            OutlinedButton(
+                onClick = onOpenTelegramBot,
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, colors.blueAccent.copy(alpha = 0.55f)),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = colors.blueAccent.copy(alpha = 0.12f),
+                    contentColor = colors.blueAccent
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("telegram_bot_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Send,
+                    contentDescription = stringResource(R.string.cd_telegram_bot),
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.action_telegram_bot),
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
+        }
+    }
+}

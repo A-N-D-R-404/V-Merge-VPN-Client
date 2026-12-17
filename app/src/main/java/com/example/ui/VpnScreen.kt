@@ -1,0 +1,505 @@
+package com.example.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.model.LatencyResult
+import com.example.model.ServerConfig
+import com.example.model.VpnConnectionState
+import com.example.model.VpnProtocol
+import com.example.model.VpnTrafficSnapshot
+import com.example.ui.theme.GhTheme
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun VpnScreen(
+    uiState: MainUiState,
+    onRefresh: () -> Unit,
+    onSelectServer: (ServerConfig) -> Unit,
+    onConnectClick: (ServerConfig?) -> Unit,
+    onDisconnectClick: () -> Unit,
+    onTestServerClick: (ServerConfig) -> Unit,
+    onTestAllClick: () -> Unit,
+    onRemoveBrokenClick: () -> Unit = {},
+    onOpenSettingsClick: () -> Unit = {},
+    onOpenTelegramBot: () -> Unit = {},
+    onSearchQueryChange: (String) -> Unit,
+    onProtocolFilterClick: (VpnProtocol?) -> Unit,
+    onCountryFilterClick: (String?) -> Unit = {},
+    onDismissFetchError: () -> Unit,
+    onClearActionMessage: () -> Unit,
+    trafficFlow: StateFlow<VpnTrafficSnapshot>? = null,
+    modifier: Modifier = Modifier
+) {
+    var showInvalidDetails by rememberSaveable { mutableStateOf(false) }
+    var isServerListExpanded by rememberSaveable { mutableStateOf(true) }
+    val colors = GhTheme.colors
+    val coroutineScope = rememberCoroutineScope()
+    val narrowListState = rememberLazyListState()
+
+    val filteredServers = remember(
+        uiState.servers,
+        uiState.excludedCountryCodes,
+        uiState.searchQuery,
+        uiState.protocolFilter,
+        uiState.countryFilter
+    ) {
+        uiState.filteredServers
+    }
+    val brokenServerCount = remember(uiState.servers, uiState.excludedCountryCodes, uiState.latencies) {
+        uiState.brokenServerCount
+    }
+    val fastestServerId = remember(filteredServers, uiState.latencies, uiState.isSortedByLatency) {
+        if (!uiState.isSortedByLatency) {
+            null
+        } else {
+            filteredServers
+                .mapNotNull { srv ->
+                    (uiState.latencies[srv.id] as? LatencyResult.Success)?.let { srv.id to it.latencyMs }
+                }
+                .minByOrNull { it.second }
+                ?.first
+        }
+    }
+    val animateRows = filteredServers.size <= 60
+
+    BackHandler(enabled = showInvalidDetails) {
+        showInvalidDetails = false
+    }
+
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        contentWindowInsets = WindowInsets.safeDrawing,
+        containerColor = colors.background,
+        topBar = {
+            Column {
+                CenterAlignedTopAppBar(
+                    title = {
+                        Text(
+                            text = stringResource(R.string.app_name_display),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = colors.textEmphasis,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = onOpenSettingsClick,
+                            modifier = Modifier
+                                .padding(end = 4.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Settings,
+                                contentDescription = stringResource(R.string.cd_settings),
+                                tint = colors.textPrimary
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                        containerColor = colors.surface
+                    )
+                )
+                HorizontalDivider(thickness = 1.dp, color = colors.border)
+            }
+        },
+        bottomBar = {
+            BottomConnectBar(
+                uiState = uiState,
+                onConnectClick = { onConnectClick(uiState.selectedServer) },
+                onDisconnectClick = onDisconnectClick
+            )
+        }
+    ) { innerPadding ->
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            val isWide = maxWidth >= 720.dp
+            if (isWide) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(0.42f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        TopHeaderActionsBlock(
+                            uiState = uiState,
+                            onRefresh = onRefresh,
+                            onOpenTelegramBot = onOpenTelegramBot
+                        )
+                        GitHubConnectionPanel(
+                            uiState = uiState,
+                            trafficFlow = trafficFlow,
+                            onTestServerClick = onTestServerClick,
+                            onTestAllClick = onTestAllClick,
+                            onSwitchServerClick = { isServerListExpanded = true },
+                            onDisconnectClick = onDisconnectClick
+                        )
+                        StatusBanners(
+                            uiState = uiState,
+                            showInvalidDetails = showInvalidDetails,
+                            onToggleInvalidDetails = { showInvalidDetails = !showInvalidDetails },
+                            onRefresh = onRefresh,
+                            onDismissFetchError = onDismissFetchError,
+                            onClearActionMessage = onClearActionMessage
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(0.58f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (uiState.isLoading || uiState.isResolvingCountries) {
+                            CountryResolutionBanner(uiState = uiState)
+                        } else {
+                            ServerFilterBar(
+                                uiState = uiState,
+                                filteredCount = filteredServers.size,
+                                onSearchQueryChange = onSearchQueryChange,
+                                onProtocolFilterClick = onProtocolFilterClick,
+                                onCountryFilterClick = onCountryFilterClick,
+                                onTestAllClick = onTestAllClick
+                            )
+                            if (uiState.isTestingAll && uiState.testingTotalCount > 0) {
+                                TestAllProgressBanner(
+                                    completed = uiState.testingProgressCount,
+                                    total = uiState.testingTotalCount
+                                )
+                            }
+                            WideServerListContainer(
+                                uiState = uiState,
+                                filteredServers = filteredServers,
+                                fastestServerId = fastestServerId,
+                                brokenServerCount = brokenServerCount,
+                                animateRows = animateRows,
+                                isExpanded = isServerListExpanded,
+                                onToggleExpanded = { isServerListExpanded = !isServerListExpanded },
+                                onSelectServer = onSelectServer,
+                                onTestServerClick = onTestServerClick,
+                                onRemoveBrokenClick = onRemoveBrokenClick,
+                                onRefresh = onRefresh,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            } else {
+                LazyColumn(
+                    state = narrowListState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("server_list"),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    item(key = "top_actions") {
+                        TopHeaderActionsBlock(
+                            uiState = uiState,
+                            onRefresh = onRefresh,
+                            onOpenTelegramBot = onOpenTelegramBot
+                        )
+                    }
+
+                    if (uiState.isLoading) {
+                        item(key = "loading_bar") {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(2.dp)),
+                                color = colors.greenActive,
+                                trackColor = colors.surfaceElevated
+                            )
+                        }
+                    }
+
+                    item(key = "connection_panel") {
+                        GitHubConnectionPanel(
+                            uiState = uiState,
+                            trafficFlow = trafficFlow,
+                            onTestServerClick = onTestServerClick,
+                            onTestAllClick = onTestAllClick,
+                            onSwitchServerClick = {
+                                isServerListExpanded = true
+                                coroutineScope.launch {
+                                    val targetIndex = narrowListState.layoutInfo.visibleItemsInfo
+                                        .firstOrNull { it.key == "filter_bar" }
+                                        ?.index
+                                        ?: 3
+                                    narrowListState.animateScrollToItem(targetIndex)
+                                }
+                            },
+                            onDisconnectClick = onDisconnectClick
+                        )
+                    }
+
+                    item(key = "banners") {
+                        StatusBanners(
+                            uiState = uiState,
+                            showInvalidDetails = showInvalidDetails,
+                            onToggleInvalidDetails = { showInvalidDetails = !showInvalidDetails },
+                            onRefresh = onRefresh,
+                            onDismissFetchError = onDismissFetchError,
+                            onClearActionMessage = onClearActionMessage
+                        )
+                    }
+
+                    if (uiState.isLoading || uiState.isResolvingCountries) {
+                        item(key = "country_resolving") {
+                            CountryResolutionBanner(uiState = uiState)
+                        }
+                    } else {
+                        item(key = "filter_bar") {
+                            ServerFilterBar(
+                                uiState = uiState,
+                                filteredCount = filteredServers.size,
+                                onSearchQueryChange = onSearchQueryChange,
+                                onProtocolFilterClick = onProtocolFilterClick,
+                                onCountryFilterClick = onCountryFilterClick,
+                                onTestAllClick = onTestAllClick
+                            )
+                        }
+
+                        if (uiState.isTestingAll && uiState.testingTotalCount > 0) {
+                            item(key = "test_progress_banner") {
+                                TestAllProgressBanner(
+                                    completed = uiState.testingProgressCount,
+                                    total = uiState.testingTotalCount
+                                )
+                            }
+                        }
+
+                        item(key = "server_list_collapse") {
+                            ServerListCollapseHeader(
+                                count = filteredServers.size,
+                                expanded = isServerListExpanded,
+                                onToggle = { isServerListExpanded = !isServerListExpanded }
+                            )
+                        }
+
+                        if (isServerListExpanded) {
+                            if (filteredServers.isEmpty()) {
+                                item(key = "empty_state") {
+                                    EmptyServerState(
+                                        hasAnyServers = uiState.visibleServers.isNotEmpty(),
+                                        onRefresh = onRefresh
+                                    )
+                                }
+                            } else {
+                                if (shouldShowRepoListHeader(uiState, brokenServerCount)) {
+                                    item(key = "repo_list_header") {
+                                        RepoListHeaderBar(
+                                            isSortedByLatency = uiState.isSortedByLatency,
+                                            brokenServerCount = brokenServerCount,
+                                            isTestingAll = uiState.isTestingAll,
+                                            onRemoveBrokenClick = onRemoveBrokenClick
+                                        )
+                                    }
+                                }
+
+                                itemsIndexed(
+                                    items = filteredServers,
+                                    key = { _, item -> item.id },
+                                    contentType = { _, _ -> "server_row" }
+                                ) { _, server ->
+                                    val isActiveServer = when (val cs = uiState.connectionState) {
+                                        is VpnConnectionState.Connected -> cs.server.id == server.id
+                                        is VpnConnectionState.Connecting -> cs.server.id == server.id
+                                        else -> false
+                                    }
+                                    val isPinned = server.id == uiState.pinnedServerId
+                                    val latencyResult = uiState.latencies[server.id] ?: LatencyResult.Idle
+                                    val isFastestBadge = server.id == fastestServerId
+                                    RepoServerRow(
+                                        server = server,
+                                        isSelected = server.id == uiState.selectedServerId,
+                                        isActiveTunnel = isActiveServer,
+                                        isPinned = isPinned,
+                                        isFastest = isFastestBadge,
+                                        latencyResult = latencyResult,
+                                        onSelectClick = { onSelectServer(server) },
+                                        onTestClick = { onTestServerClick(server) },
+                                        modifier = if (animateRows) {
+                                            Modifier.animateItem(
+                                                fadeInSpec = tween(180),
+                                                fadeOutSpec = tween(180),
+                                                placementSpec = spring(stiffness = 380f)
+                                            )
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    item(key = "bottom_spacer") {
+                        Spacer(modifier = Modifier.height(12.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WideServerListContainer(
+    uiState: MainUiState,
+    filteredServers: List<ServerConfig>,
+    fastestServerId: String?,
+    brokenServerCount: Int,
+    animateRows: Boolean,
+    isExpanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    onSelectServer: (ServerConfig) -> Unit,
+    onTestServerClick: (ServerConfig) -> Unit,
+    onRemoveBrokenClick: () -> Unit,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        ServerListCollapseHeader(
+            count = filteredServers.size,
+            expanded = isExpanded,
+            onToggle = onToggleExpanded
+        )
+
+        AnimatedVisibility(
+            visible = isExpanded,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            if (filteredServers.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    EmptyServerState(
+                        hasAnyServers = uiState.visibleServers.isNotEmpty(),
+                        onRefresh = onRefresh
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (shouldShowRepoListHeader(uiState, brokenServerCount)) {
+                        RepoListHeaderBar(
+                            isSortedByLatency = uiState.isSortedByLatency,
+                            brokenServerCount = brokenServerCount,
+                            isTestingAll = uiState.isTestingAll,
+                            onRemoveBrokenClick = onRemoveBrokenClick
+                        )
+                    }
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("server_list"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(bottom = 12.dp)
+                    ) {
+                        itemsIndexed(
+                            items = filteredServers,
+                            key = { _, item -> item.id },
+                            contentType = { _, _ -> "server_row" }
+                        ) { _, server ->
+                            val isActiveServer = when (val cs = uiState.connectionState) {
+                                is VpnConnectionState.Connected -> cs.server.id == server.id
+                                is VpnConnectionState.Connecting -> cs.server.id == server.id
+                                else -> false
+                            }
+                            val isPinned = server.id == uiState.pinnedServerId
+                            val latencyResult = uiState.latencies[server.id] ?: LatencyResult.Idle
+                            val isFastestBadge = server.id == fastestServerId
+                            RepoServerRow(
+                                server = server,
+                                isSelected = server.id == uiState.selectedServerId,
+                                isActiveTunnel = isActiveServer,
+                                isPinned = isPinned,
+                                isFastest = isFastestBadge,
+                                latencyResult = latencyResult,
+                                onSelectClick = { onSelectServer(server) },
+                                onTestClick = { onTestServerClick(server) },
+                                modifier = if (animateRows) {
+                                    Modifier.animateItem(
+                                        fadeInSpec = tween(180),
+                                        fadeOutSpec = tween(180),
+                                        placementSpec = spring(stiffness = 380f)
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

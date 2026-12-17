@@ -1,0 +1,967 @@
+package com.example.vpn
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.TrafficStats
+import android.net.VpnService
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.os.Process
+import android.os.SystemClock
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import com.example.MainActivity
+import com.example.R
+import com.example.data.CountryResolver
+import com.example.data.SubscriptionRepository
+import com.example.model.AppLanguage
+import com.example.model.LatencyResult
+import com.example.model.ServerConfig
+import com.example.model.TrafficFormatter
+import com.example.model.VpnAppRoutingMode
+import com.example.model.VpnConnectionState
+import com.example.parser.ShareLinkParser
+import com.example.xray.LibXrayBridge
+import com.example.xray.ServerLatencyTester
+import com.example.xray.XrayConfigBuilder
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import org.amnezia.awg.hevtunnel.TProxyService
+import java.io.File
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.concurrent.atomic.AtomicBoolean
+
+internal data class TrafficSample(
+    val rxBytes: Long = 0L,
+    val txBytes: Long = 0L,
+    val rxSpeedBps: Long = 0L,
+    val txSpeedBps: Long = 0L
+)
+
+internal class DualTrafficTracker(
+    private val initialUidRx: Long,
+    private val initialUidTx: Long
+) {
+    private var prevHevRx = 0L
+    private var prevHevTx = 0L
+    private var prevUidRx = 0L
+    private var prevUidTx = 0L
+
+    fun sample(
+        hevStats: LongArray?,
+        uidRxNow: Long,
+        uidTxNow: Long,
+        elapsedMs: Long
+    ): TrafficSample {
+        val safeElapsedMs = elapsedMs.coerceAtLeast(1L)
+
+        val rawHevTx = if (hevStats != null && hevStats.size >= 4) hevStats[1].coerceAtLeast(0L) else 0L
+        val rawHevRx = if (hevStats != null && hevStats.size >= 4) hevStats[3].coerceAtLeast(0L) else 0L
+
+        val curUidRx = if (initialUidRx >= 0L && uidRxNow >= initialUidRx) uidRxNow - initialUidRx else 0L
+        val curUidTx = if (initialUidTx >= 0L && uidTxNow >= initialUidTx) uidTxNow - initialUidTx else 0L
+
+        val deltaHevRx = (rawHevRx - prevHevRx).coerceAtLeast(0L)
+        val deltaHevTx = (rawHevTx - prevHevTx).coerceAtLeast(0L)
+        prevHevRx = rawHevRx
+        prevHevTx = rawHevTx
+
+        val deltaUidRx = (curUidRx - prevUidRx).coerceAtLeast(0L)
+        val deltaUidTx = (curUidTx - prevUidTx).coerceAtLeast(0L)
+        prevUidRx = curUidRx
+        prevUidTx = curUidTx
+
+        val useHev = rawHevRx > 0L || rawHevTx > 0L
+        val totalRx = if (useHev) rawHevRx else curUidRx
+        val totalTx = if (useHev) rawHevTx else curUidTx
+        val deltaRx = if (useHev) deltaHevRx else deltaUidRx
+        val deltaTx = if (useHev) deltaHevTx else deltaUidTx
+
+        return TrafficSample(
+            rxBytes = totalRx,
+            txBytes = totalTx,
+            rxSpeedBps = (deltaRx * 1000L) / safeElapsedMs,
+            txSpeedBps = (deltaTx * 1000L) / safeElapsedMs
+        )
+    }
+}
+
+class VpnTunnelService : VpnService() {
+
+    companion object {
+        const val ACTION_CONNECT = "com.example.vpn.ACTION_CONNECT"
+        const val ACTION_DISCONNECT = "com.example.vpn.ACTION_DISCONNECT"
+        const val ACTION_PING = "com.example.vpn.ACTION_PING"
+        const val EXTRA_RAW_URI = "extra_raw_uri"
+        const val EXTRA_SERVER_NAME = "extra_server_name"
+        const val CONNECTED_PING_INTERVAL_MS = 5_000L
+
+        private const val NOTIFICATION_CHANNEL_ID = "vmerge_vpn_tunnel"
+        private const val NOTIFICATION_ID = 4041
+        private const val TUN_MTU = 1500
+        private const val TUN_IPV4 = "10.0.0.2"
+        private const val TUN_IPV6 = "fd00::2"
+        private const val HEV_START_TIMEOUT_MS = 2_000L
+
+        fun createConnectIntent(
+            context: Context,
+            server: ServerConfig
+        ): Intent {
+            return Intent(context, VpnTunnelService::class.java).apply {
+                action = ACTION_CONNECT
+                putExtra(EXTRA_RAW_URI, server.rawUri)
+                putExtra(EXTRA_SERVER_NAME, server.name)
+            }
+        }
+
+        fun createDisconnectIntent(context: Context): Intent {
+            return Intent(context, VpnTunnelService::class.java).apply {
+                action = ACTION_DISCONNECT
+            }
+        }
+
+        fun createPingIntent(context: Context): Intent {
+            return Intent(context, VpnTunnelService::class.java).apply {
+                action = ACTION_PING
+            }
+        }
+
+        internal fun formatConnectedNotificationContent(
+            localizedContext: Context,
+            language: AppLanguage,
+            server: ServerConfig,
+            sample: TrafficSample,
+            pingResult: LatencyResult?
+        ): Triple<String, String, String> {
+            val title = localizedContext.getString(R.string.notification_connected_title, server.name)
+            val rxSpeed = TrafficFormatter.formatSpeed(sample.rxSpeedBps, language)
+            val txSpeed = TrafficFormatter.formatSpeed(sample.txSpeedBps, language)
+            val speedLine = localizedContext.getString(R.string.notification_speed_summary, rxSpeed, txSpeed)
+
+            val subtitle = when (pingResult) {
+                is LatencyResult.Success -> localizedContext.getString(
+                    R.string.notification_speed_with_ping,
+                    rxSpeed,
+                    txSpeed,
+                    pingResult.latencyMs
+                )
+                is LatencyResult.Testing -> "$speedLine • ${localizedContext.getString(R.string.notification_ping_checking)}"
+                is LatencyResult.Timeout -> localizedContext.getString(R.string.notification_ping_timeout)
+                else -> speedLine
+            }
+
+            val pingLine = when (pingResult) {
+                is LatencyResult.Testing -> localizedContext.getString(R.string.notification_ping_checking)
+                is LatencyResult.Success -> localizedContext.getString(
+                    R.string.notification_ping_ms,
+                    pingResult.latencyMs
+                )
+                is LatencyResult.Timeout -> localizedContext.getString(R.string.notification_ping_timeout)
+                else -> server.protocol.displayName
+            }
+
+            val bigText = if (pingResult is LatencyResult.Timeout) {
+                "$pingLine\n$speedLine"
+            } else {
+                "$speedLine\n$pingLine"
+            }
+            return Triple(title, subtitle, bigText)
+        }
+    }
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var connectJob: Job? = null
+    private var tunnelLoopJob: Job? = null
+    private var statsJob: Job? = null
+    private var pingJob: Job? = null
+    private var tunInterface: ParcelFileDescriptor? = null
+    private var activeServer: ServerConfig? = null
+    private var activeSocksPort: Int = 0
+    private val isHevRunning = AtomicBoolean(false)
+    private val isTunnelActive = AtomicBoolean(false)
+    private val userInitiatedStop = AtomicBoolean(false)
+    private val wasConnectedInSession = AtomicBoolean(false)
+    private val isKillSwitchLockdown = AtomicBoolean(false)
+
+    @Volatile
+    private var latestConnectedPing: LatencyResult? = null
+
+    @Volatile
+    private var latestTrafficSample = TrafficSample()
+
+    @Volatile
+    private var latestRawHevRxBytes: Long = 0L
+
+    @Volatile
+    private var latestRawHevTxBytes: Long = 0L
+
+    @Volatile
+    private var lastNotificationSignature: String? = null
+
+    @Volatile
+    private var currentLanguage: AppLanguage = AppLanguage.systemDefault()
+
+    private val autoSwitchTriedIds = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+
+    private fun localizedCtx(): Context =
+        SubscriptionRepository.createLocalizedContext(this, currentLanguage)
+
+    override fun onCreate() {
+        super.onCreate()
+        serviceScope.launch {
+            SubscriptionRepository(applicationContext).appLanguageFlow.collect { lang ->
+                val changed = currentLanguage != lang
+                currentLanguage = lang
+                if (changed) {
+                    ensureNotificationChannel()
+                    refreshConnectedNotification()
+                }
+            }
+        }
+        ensureNotificationChannel()
+        LibXrayBridge.initContext(applicationContext)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_DISCONNECT -> {
+                userInitiatedStop.set(true)
+                stopTunnel(preserveError = false)
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_PING -> {
+                val primary = activeServer
+                if (primary != null) {
+                    startConnectedPingMonitor(primary, immediateTesting = true)
+                }
+                return START_STICKY
+            }
+            ACTION_CONNECT -> {
+                userInitiatedStop.set(false)
+                isKillSwitchLockdown.set(false)
+                val rawUri = intent.getStringExtra(EXTRA_RAW_URI).orEmpty()
+                val overrideName = intent.getStringExtra(EXTRA_SERVER_NAME)?.trim().orEmpty()
+                val parsed = runCatching { ShareLinkParser.parseLine(rawUri) }.getOrNull()
+                val server = if (parsed != null && overrideName.isNotEmpty()) {
+                    parsed.copy(name = overrideName)
+                } else {
+                    parsed
+                }
+
+                if (server == null) {
+                    VpnStateHolder.setError(localizedCtx().getString(R.string.error_invalid_selected_config))
+                    VpnQuickTileService.requestSync(applicationContext)
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                startForegroundWithStatus(
+                    title = localizedCtx().getString(R.string.notification_connecting_title, server.name),
+                    subtitle = server.protocol.displayName,
+                    bigText = null
+                )
+                startTunnel(
+                    server = server,
+                    resetAutoSwitchHistory = true
+                )
+                return START_STICKY
+            }
+            else -> {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+        }
+    }
+
+    private fun startTunnel(
+        server: ServerConfig,
+        resetAutoSwitchHistory: Boolean = true
+    ) {
+        if (resetAutoSwitchHistory) {
+            autoSwitchTriedIds.clear()
+        }
+        connectJob?.cancel()
+        pingJob?.cancel()
+        pingJob = null
+        statsJob?.cancel()
+        statsJob = null
+        tunnelLoopJob?.cancel()
+        tunnelLoopJob = null
+        connectJob = serviceScope.launch {
+            val repo = SubscriptionRepository(applicationContext)
+            runCatching { currentLanguage = repo.appLanguageFlow.first() }
+            ensureNotificationChannel()
+
+            teardownEnginesOnly()
+            activeServer = server
+            isKillSwitchLockdown.set(false)
+            VpnStateHolder.setConnecting(server)
+            VpnQuickTileService.requestSync(applicationContext)
+
+            runCatching {
+                repo.saveLastConnectedServer(server)
+            }
+
+            LibXrayBridge.registerSocketProtector { fd -> protect(fd) }
+
+            val socksPort = LibXrayBridge.allocateFreePort(10808)
+            val xrayJson = runCatching {
+                XrayConfigBuilder.buildFullXrayJson(
+                    server = server,
+                    socksPort = socksPort
+                )
+            }.getOrElse { e ->
+                failAndStop(e.message ?: localizedCtx().getString(R.string.error_xray_start_failed), server)
+                return@launch
+            }
+
+            val datDir = File(filesDir, "xray_dat").apply { mkdirs() }.absolutePath
+            val startResult = LibXrayBridge.startXrayFromJson(datDir, xrayJson)
+            if (!startResult.success || !LibXrayBridge.isRunning()) {
+                val msg = startResult.error.ifBlank {
+                    localizedCtx().getString(R.string.error_xray_start_failed)
+                }
+                failAndStop(msg, server)
+                return@launch
+            }
+
+            if (!waitForLocalSocksPort(socksPort)) {
+                failAndStop(
+                    localizedCtx().getString(R.string.error_xray_start_failed),
+                    server
+                )
+                return@launch
+            }
+
+            val routingPrefs = runCatching { repo.vpnRoutingFlow.first() }.getOrNull()
+            val pfd = runCatching {
+                Builder()
+                    .setSession(server.name)
+                    .setMtu(TUN_MTU)
+                    .addAddress(TUN_IPV4, 30)
+                    .addRoute("0.0.0.0", 0)
+                    .addAddress(TUN_IPV6, 128)
+                    .addRoute("::", 0)
+                    .addDnsServer("1.1.1.1")
+                    .addDnsServer("8.8.8.8")
+                    .apply {
+                        val useSelectedOnly = routingPrefs?.mode == VpnAppRoutingMode.SELECTED_APPS &&
+                            routingPrefs.allowedPackages.any { it != packageName }
+                        if (useSelectedOnly) {
+                            var addedCount = 0
+                            for (pkg in routingPrefs!!.allowedPackages) {
+                                if (pkg == packageName) continue
+                                val ok = runCatching {
+                                    addAllowedApplication(pkg)
+                                    true
+                                }.getOrDefault(false)
+                                if (ok) addedCount++
+                            }
+                            if (addedCount == 0) {
+                                runCatching { addDisallowedApplication(packageName) }
+                            }
+                        } else {
+                            runCatching { addDisallowedApplication(packageName) }
+                        }
+                    }
+                    .establish()
+            }.getOrNull()
+
+            if (pfd == null) {
+                failAndStop(localizedCtx().getString(R.string.error_tun_establish_failed), server)
+                return@launch
+            }
+            tunInterface = pfd
+
+            val hevConfigFile = runCatching {
+                File(cacheDir, "tproxy.conf").apply {
+                    writeText(
+                        """
+                        misc:
+                          task-stack-size: 24576
+                        tunnel:
+                          mtu: $TUN_MTU
+                          ipv4: '$TUN_IPV4'
+                          ipv6: '$TUN_IPV6'
+                        socks5:
+                          address: '127.0.0.1'
+                          port: $socksPort
+                          udp: 'udp'
+                        """.trimIndent()
+                    )
+                }
+            }.getOrElse { e ->
+                failAndStop(e.message ?: localizedCtx().getString(R.string.error_tunnel_config_failed), server)
+                return@launch
+            }
+
+            activeSocksPort = socksPort
+            latestConnectedPing = null
+            latestTrafficSample = TrafficSample()
+            latestRawHevRxBytes = 0L
+            latestRawHevTxBytes = 0L
+            isTunnelActive.set(true)
+
+            // Start hevtunnel first and wait for it to actually come up.
+            isHevRunning.set(true)
+            var hevStartError: String? = null
+            val hevStarted = runCatching {
+                TProxyService.TProxyStartService(hevConfigFile.absolutePath, pfd.fd)
+                true
+            }.getOrElse { e ->
+                hevStartError = e.message
+                false
+            }
+            if (!hevStarted) {
+                isHevRunning.set(false)
+                failAndStop(
+                    hevStartError ?: localizedCtx().getString(R.string.error_tunnel_config_failed),
+                    server
+                )
+                return@launch
+            }
+
+            // Give hevtunnel a moment to bind its TUN loop before declaring "Connected".
+            delay(HEV_START_TIMEOUT_MS)
+
+            if (!isTunnelActive.get()) {
+                isHevRunning.set(false)
+                return@launch
+            }
+
+            val connectedSince = System.currentTimeMillis()
+            wasConnectedInSession.set(true)
+            VpnStateHolder.setConnected(server, connectedSince, socksPort)
+            VpnQuickTileService.requestSync(applicationContext)
+
+            val (initialTitle, initialSubtitle, initialBigText) = formatConnectedNotificationContent(
+                localizedContext = localizedCtx(),
+                language = currentLanguage,
+                server = server,
+                sample = latestTrafficSample,
+                pingResult = latestConnectedPing
+            )
+            startForegroundWithStatus(
+                title = initialTitle,
+                subtitle = initialSubtitle,
+                bigText = initialBigText
+            )
+
+            tunnelLoopJob = serviceScope.launch {
+                // hevtunnel already started above; this job just watches it.
+                while (isActive && isTunnelActive.get()) {
+                    delay(500L)
+                    if (!isActive || !isTunnelActive.get()) break
+                    if (!isHevRunning.get()) {
+                        if (!userInitiatedStop.get()) {
+                            handleUnexpectedTunnelDrop(
+                                server = server,
+                                reason = localizedCtx().getString(R.string.error_tunnel_config_failed)
+                            )
+                        }
+                        break
+                    }
+                    if (!LibXrayBridge.isRunning() && !userInitiatedStop.get()) {
+                        handleUnexpectedTunnelDrop(
+                            server = server,
+                            reason = localizedCtx().getString(R.string.error_xray_start_failed)
+                        )
+                        break
+                    }
+                }
+            }
+
+            val myUid = Process.myUid()
+            val tracker = DualTrafficTracker(
+                initialUidRx = runCatching { TrafficStats.getUidRxBytes(myUid) }.getOrDefault(-1L),
+                initialUidTx = runCatching { TrafficStats.getUidTxBytes(myUid) }.getOrDefault(-1L)
+            )
+            statsJob = serviceScope.launch {
+                var lastSampleAt = SystemClock.elapsedRealtime()
+                while (isActive && isTunnelActive.get()) {
+                    delay(1000L)
+                    if (!isActive || !isTunnelActive.get()) break
+
+                    if (!LibXrayBridge.isRunning() && !userInitiatedStop.get()) {
+                        handleUnexpectedTunnelDrop(
+                            server = server,
+                            reason = localizedCtx().getString(R.string.error_xray_start_failed)
+                        )
+                        break
+                    }
+
+                    val now = SystemClock.elapsedRealtime()
+                    val elapsedMs = (now - lastSampleAt).coerceAtLeast(1L)
+                    lastSampleAt = now
+
+                    val sample = runCatching {
+                        val hevStats = runCatching { TProxyService.TProxyGetStats() }.getOrNull()
+                        if (hevStats != null && hevStats.size >= 4) {
+                            latestRawHevTxBytes = hevStats[1].coerceAtLeast(0L)
+                            latestRawHevRxBytes = hevStats[3].coerceAtLeast(0L)
+                        }
+                        val uidRxNow = runCatching { TrafficStats.getUidRxBytes(myUid) }.getOrDefault(-1L)
+                        val uidTxNow = runCatching { TrafficStats.getUidTxBytes(myUid) }.getOrDefault(-1L)
+                        tracker.sample(
+                            hevStats = hevStats,
+                            uidRxNow = uidRxNow,
+                            uidTxNow = uidTxNow,
+                            elapsedMs = elapsedMs
+                        )
+                    }.getOrNull()
+
+                    if (sample != null) {
+                        latestTrafficSample = sample
+                        VpnStateHolder.updateTraffic(
+                            rxBytes = sample.rxBytes,
+                            txBytes = sample.txBytes,
+                            rxSpeedBps = sample.rxSpeedBps,
+                            txSpeedBps = sample.txSpeedBps
+                        )
+                        refreshConnectedNotification()
+                    }
+                }
+            }
+
+            startConnectedPingMonitor(server, immediateTesting = true)
+        }
+    }
+
+    private suspend fun handleUnexpectedTunnelDrop(
+        server: ServerConfig,
+        reason: String
+    ) {
+        val repo = SubscriptionRepository(applicationContext)
+        val killSwitch = runCatching { repo.killSwitchEnabledFlow.first() }.getOrDefault(false)
+        val autoSwitch = runCatching { repo.autoSwitchOnFailureFlow.first() }.getOrDefault(false)
+        if (killSwitch && !autoSwitch) {
+            activateKillSwitchLockdown(server, reason)
+        } else {
+            failAndStop(
+                message = reason.ifBlank { localizedCtx().getString(R.string.error_xray_start_failed) },
+                server = server
+            )
+        }
+    }
+
+    private fun activateKillSwitchLockdown(
+        server: ServerConfig?,
+        reason: String
+    ) {
+        if (userInitiatedStop.get()) return
+        isTunnelActive.set(false)
+        isKillSwitchLockdown.set(true)
+        pingJob?.cancel()
+        pingJob = null
+        statsJob?.cancel()
+        statsJob = null
+
+        runCatching {
+            if (isHevRunning.getAndSet(false)) {
+                TProxyService.TProxyStopService()
+            }
+        }
+        tunnelLoopJob?.cancel()
+        tunnelLoopJob = null
+
+        runCatching {
+            if (LibXrayBridge.isRunning()) {
+                LibXrayBridge.stopXray()
+            }
+        }
+
+        val previousTun = tunInterface
+        val lockdownTun = runCatching {
+            Builder()
+                .setSession("V-Merge Kill Switch")
+                .setMtu(TUN_MTU)
+                .addAddress(TUN_IPV4, 30)
+                .addRoute("0.0.0.0", 0)
+                .addAddress(TUN_IPV6, 128)
+                .addRoute("::", 0)
+                .addDnsServer("1.1.1.1")
+                .establish()
+        }.getOrNull()
+
+        if (lockdownTun != null) {
+            tunInterface = lockdownTun
+            runCatching { previousTun?.close() }
+        } else {
+            tunInterface = previousTun
+        }
+
+        VpnStateHolder.setKillSwitchActive(
+            server = server,
+            reason = reason
+        )
+        VpnQuickTileService.requestSync(applicationContext)
+        updateNotification(
+            title = localizedCtx().getString(R.string.notification_kill_switch_title),
+            subtitle = localizedCtx().getString(R.string.notification_kill_switch_subtitle),
+            bigText = null
+        )
+    }
+
+    private fun startConnectedPingMonitor(server: ServerConfig, immediateTesting: Boolean) {
+        val socksPort = activeSocksPort
+        if (socksPort <= 0) return
+
+        pingJob?.cancel()
+        pingJob = serviceScope.launch {
+            val tester = ServerLatencyTester(applicationContext)
+            val repo = SubscriptionRepository(applicationContext)
+            var showTestingIndicator = immediateTesting && latestConnectedPing == null
+            var consecutiveDeadChecks = 0
+            while (isActive && isTunnelActive.get() && activeServer?.id == server.id) {
+                if (showTestingIndicator) {
+                    latestConnectedPing = LatencyResult.Testing
+                    VpnStateHolder.updateConnectedPing(server.id, LatencyResult.Testing)
+                    refreshConnectedNotification()
+                    showTestingIndicator = false
+                }
+
+                val checkUrl = runCatching { repo.pingCheckUrlFlow.first() }
+                    .getOrDefault(ServerLatencyTester.DEFAULT_TEST_URL)
+                val probeResult = tester.testThroughSocks5Port(socksPort, server.name, checkUrl)
+                if (!isActive || !isTunnelActive.get() || activeServer?.id != server.id) break
+
+                val latestStats = runCatching { TProxyService.TProxyGetStats() }.getOrNull()
+                if (latestStats != null && latestStats.size >= 4) {
+                    latestRawHevTxBytes = latestStats[1].coerceAtLeast(0L)
+                    latestRawHevRxBytes = latestStats[3].coerceAtLeast(0L)
+                }
+
+                val removeDeadConnected = runCatching { repo.removeDeadConnectedFlow.first() }
+                    .getOrDefault(true)
+                val decision = ConnectedHealthEvaluator.evaluate(
+                    ConnectedHealthSnapshot(
+                        pingResult = probeResult,
+                        hevRxBytes = latestRawHevRxBytes,
+                        hevTxBytes = latestRawHevTxBytes,
+                        prevConsecutiveDeadChecks = consecutiveDeadChecks,
+                        isHevRunning = isHevRunning.get()
+                    )
+                )
+                consecutiveDeadChecks = decision.consecutiveDeadChecks
+
+                val effectiveResult = if (decision.tunBlackholed) {
+                    LatencyResult.Timeout
+                } else {
+                    probeResult
+                }
+
+                latestConnectedPing = effectiveResult
+                VpnStateHolder.updateConnectedPing(server.id, effectiveResult)
+                refreshConnectedNotification()
+
+                if (decision.isCycleHealthy) {
+                    autoSwitchTriedIds.clear()
+                    delay(CONNECTED_PING_INTERVAL_MS)
+                } else if (removeDeadConnected) {
+                    if (!decision.shouldTreatAsDead) {
+                        delay(ConnectedHealthEvaluator.DEAD_CHECK_RETRY_DELAY_MS)
+                    } else {
+                        autoSwitchTriedIds.add(server.id)
+                        VpnStateHolder.reportDeadConnectedServer(server)
+                        runCatching { repo.removeServerFromCache(server) }
+
+                        val autoSwitch = runCatching { repo.autoSwitchOnFailureFlow.first() }.getOrDefault(false)
+                        val killSwitch = runCatching { repo.killSwitchEnabledFlow.first() }.getOrDefault(false)
+                        if (autoSwitch) {
+                            val nextServer = selectNextReplacementServer(
+                                repo = repo,
+                                failedServerId = server.id,
+                                excludeIds = autoSwitchTriedIds.toSet()
+                            )
+                            if (nextServer != null && isActive && isTunnelActive.get() && activeServer?.id == server.id) {
+                                updateNotification(
+                                    title = localizedCtx().getString(R.string.notification_switching_title, nextServer.name),
+                                    subtitle = nextServer.protocol.displayName,
+                                    bigText = null
+                                )
+                                startTunnel(nextServer, resetAutoSwitchHistory = false)
+                                return@launch
+                            }
+                        }
+
+                        val deadReason = localizedCtx().getString(R.string.error_connected_dead_removed, server.name)
+                        if (killSwitch) {
+                            activateKillSwitchLockdown(
+                                server = server,
+                                reason = deadReason
+                            )
+                        } else {
+                            failAndStop(deadReason, server)
+                        }
+                        return@launch
+                    }
+                } else if (effectiveResult is LatencyResult.Timeout) {
+                    val autoSwitch = runCatching { repo.autoSwitchOnFailureFlow.first() }.getOrDefault(false)
+                    val killSwitch = runCatching { repo.killSwitchEnabledFlow.first() }.getOrDefault(false)
+                    if (autoSwitch) {
+                        val nextServer = selectNextReplacementServer(
+                            repo = repo,
+                            failedServerId = server.id,
+                            excludeIds = autoSwitchTriedIds.toSet()
+                        )
+                        if (nextServer != null && isActive && isTunnelActive.get() && activeServer?.id == server.id) {
+                            autoSwitchTriedIds.add(server.id)
+                            updateNotification(
+                                title = localizedCtx().getString(R.string.notification_switching_title, nextServer.name),
+                                subtitle = nextServer.protocol.displayName,
+                                bigText = null
+                            )
+                            startTunnel(nextServer, resetAutoSwitchHistory = false)
+                            return@launch
+                        }
+                    } else if (killSwitch) {
+                        activateKillSwitchLockdown(
+                            server = server,
+                            reason = localizedCtx().getString(R.string.warning_connected_dead_title)
+                        )
+                        return@launch
+                    }
+                    delay(CONNECTED_PING_INTERVAL_MS)
+                } else {
+                    delay(CONNECTED_PING_INTERVAL_MS)
+                }
+            }
+        }
+    }
+
+    private suspend fun selectNextReplacementServer(
+        repo: SubscriptionRepository,
+        failedServerId: String,
+        excludeIds: Set<String>
+    ): ServerConfig? {
+        return runCatching {
+            val cached = repo.cachedSubscriptionFlow.first()
+            if (cached.rawText.isBlank()) {
+                null
+            } else {
+                val excludedCountries = repo.excludedCountriesFlow.first()
+                val parsedServers = ShareLinkParser.parseSubscriptionText(cached.rawText).servers
+                val namedServers = CountryResolver.applyCachedCountries(
+                    servers = parsedServers,
+                    hostCountryCache = cached.countryCache,
+                    language = currentLanguage
+                )
+                val latenciesMap = VpnStateHolder.latenciesSnapshot.value + (failedServerId to LatencyResult.Timeout)
+                AutoSwitchSelector.selectNextServer(
+                    currentServerId = failedServerId,
+                    servers = namedServers,
+                    latencies = latenciesMap,
+                    hostCountryCache = cached.countryCache,
+                    excludedCountryCodes = excludedCountries,
+                    alreadyTriedIds = excludeIds
+                )
+            }
+        }.getOrNull()
+    }
+
+    private fun refreshConnectedNotification() {
+        if (isKillSwitchLockdown.get()) return
+        val server = activeServer ?: return
+        if (!isTunnelActive.get()) return
+        val (title, subtitle, bigText) = formatConnectedNotificationContent(
+            localizedContext = localizedCtx(),
+            language = currentLanguage,
+            server = server,
+            sample = latestTrafficSample,
+            pingResult = latestConnectedPing
+        )
+        updateNotification(
+            title = title,
+            subtitle = subtitle,
+            bigText = bigText
+        )
+    }
+
+    private suspend fun waitForLocalSocksPort(port: Int): Boolean {
+        repeat(100) {
+            val open = runCatching {
+                Socket().use { socket ->
+                    socket.connect(InetSocketAddress("127.0.0.1", port), 150)
+                }
+                true
+            }.getOrDefault(false)
+            if (open) return true
+            delay(50L)
+        }
+        return false
+    }
+
+    private suspend fun failAndStop(
+        message: String,
+        server: ServerConfig
+    ) {
+        if (wasConnectedInSession.get() && !userInitiatedStop.get()) {
+            val repo = SubscriptionRepository(applicationContext)
+            val killSwitch = runCatching { repo.killSwitchEnabledFlow.first() }.getOrDefault(false)
+            val autoSwitch = runCatching { repo.autoSwitchOnFailureFlow.first() }.getOrDefault(false)
+            if (killSwitch && !autoSwitch) {
+                activateKillSwitchLockdown(server, message)
+                return
+            }
+        }
+        teardownEnginesOnly()
+        VpnStateHolder.setError(message, server)
+        VpnQuickTileService.requestSync(applicationContext)
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun stopTunnel(preserveError: Boolean) {
+        autoSwitchTriedIds.clear()
+        wasConnectedInSession.set(false)
+        isKillSwitchLockdown.set(false)
+        connectJob?.cancel()
+        connectJob = null
+        teardownEnginesOnly()
+        if (!preserveError) {
+            VpnStateHolder.setDisconnected()
+        }
+        VpnQuickTileService.requestSync(applicationContext)
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+    }
+
+    private fun teardownEnginesOnly() {
+        isTunnelActive.set(false)
+        pingJob?.cancel()
+        pingJob = null
+        statsJob?.cancel()
+        statsJob = null
+
+        runCatching {
+            if (isHevRunning.getAndSet(false)) {
+                TProxyService.TProxyStopService()
+            }
+        }
+        tunnelLoopJob?.cancel()
+        tunnelLoopJob = null
+
+        runCatching {
+            if (LibXrayBridge.isRunning()) {
+                LibXrayBridge.stopXray()
+            }
+        }
+
+        runCatching { tunInterface?.close() }
+        tunInterface = null
+        activeServer = null
+        activeSocksPort = 0
+        latestConnectedPing = null
+        latestTrafficSample = TrafficSample()
+        latestRawHevRxBytes = 0L
+        latestRawHevTxBytes = 0L
+        lastNotificationSignature = null
+    }
+
+    override fun onRevoke() {
+        userInitiatedStop.set(true)
+        stopTunnel(preserveError = false)
+        stopSelf()
+        super.onRevoke()
+    }
+
+    override fun onDestroy() {
+        val currentState = VpnStateHolder.connectionState.value
+        stopTunnel(preserveError = currentState is VpnConnectionState.Error)
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    private fun ensureNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val lCtx = localizedCtx()
+            val manager = getSystemService(NotificationManager::class.java)
+            val channel = NotificationChannel(
+                NOTIFICATION_CHANNEL_ID,
+                lCtx.getString(R.string.notification_channel_name),
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = lCtx.getString(R.string.notification_channel_desc)
+            }
+            manager?.createNotificationChannel(channel)
+        }
+    }
+
+    private fun startForegroundWithStatus(
+        title: String,
+        subtitle: String,
+        bigText: String?
+    ) {
+        lastNotificationSignature = "$title|$subtitle|${bigText.orEmpty()}"
+        val notification = buildNotification(title, subtitle, bigText)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun updateNotification(
+        title: String,
+        subtitle: String,
+        bigText: String?
+    ) {
+        val signature = "$title|$subtitle|${bigText.orEmpty()}"
+        if (signature == lastNotificationSignature) return
+        lastNotificationSignature = signature
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        manager.notify(NOTIFICATION_ID, buildNotification(title, subtitle, bigText))
+    }
+
+    private fun buildNotification(
+        title: String,
+        subtitle: String,
+        bigText: String?
+    ): Notification {
+        val lCtx = localizedCtx()
+        val openAppIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val disconnectIntent = PendingIntent.getService(
+            this,
+            1,
+            createDisconnectIntent(this),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        return NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_vpn_notification)
+            .setContentTitle(title)
+            .setContentText(subtitle)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openAppIntent)
+            .apply {
+                if (!bigText.isNullOrBlank()) {
+                    setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
+                }
+            }
+            .addAction(0, lCtx.getString(R.string.action_disconnect), disconnectIntent)
+            .build()
+    }
+}
