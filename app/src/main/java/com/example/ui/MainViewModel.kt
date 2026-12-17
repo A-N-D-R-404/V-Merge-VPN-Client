@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.app.Application
 import android.content.Context
+import android.content.res.Configuration
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -30,7 +31,6 @@ import com.example.vpn.VpnStateHolder
 import com.example.xray.ServerLatencyTester
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -79,8 +79,7 @@ data class MainUiState(
     val autoSwitchOnFailure: Boolean = false,
     val excludedCountryCodes: Set<String> = emptySet(),
     val availableExclusionCountries: List<Pair<String, String>> = emptyList(),
-    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
-    val customMaterialYouColorInt: Int? = null,
+    val themeMode: AppThemeMode = AppThemeMode.DARK,
     val appLanguage: AppLanguage = AppLanguage.systemDefault(),
     val killSwitchEnabled: Boolean = false,
     val killSwitchConflictMessage: String? = null,
@@ -223,16 +222,20 @@ class MainViewModel(
         countryResolver = CountryResolver()
     )
 
-    private val _uiState = MutableStateFlow(MainUiState())
+    private val _uiState = MutableStateFlow(
+        MainUiState(
+            themeMode = AppThemeMode.systemDefault(
+                (application.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                    Configuration.UI_MODE_NIGHT_YES
+            )
+        )
+    )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
     val trafficSnapshot: StateFlow<VpnTrafficSnapshot> = VpnStateHolder.trafficSnapshot
 
     private var testAllJob: Job? = null
     private var priorityCheckJob: Job? = null
-    private var colorSaveJob: Job? = null
-    @Volatile
-    private var pendingCustomColorSync: Boolean = false
     private val singleTestJobs = mutableMapOf<String, Job>()
     private var lastConnectedRawUri: String? = null
     private var lastRefreshStartedMs: Long = 0L
@@ -550,13 +553,6 @@ class MainViewModel(
         viewModelScope.launch {
             repository.themeModeFlow.collect { mode ->
                 _uiState.update { it.copy(themeMode = mode) }
-            }
-        }
-        viewModelScope.launch {
-            repository.customMaterialYouColorFlow.collect { color ->
-                if (!pendingCustomColorSync) {
-                    _uiState.update { it.copy(customMaterialYouColorInt = color) }
-                }
             }
         }
     }
@@ -1609,26 +1605,6 @@ class MainViewModel(
         viewModelScope.launch {
             repository.saveThemeMode(mode)
         }
-    }
-
-    fun setCustomMaterialYouColor(colorInt: Int?) {
-        _uiState.update { it.copy(customMaterialYouColorInt = colorInt) }
-        colorSaveJob?.cancel()
-        pendingCustomColorSync = true
-        colorSaveJob = viewModelScope.launch {
-            try {
-                if (colorInt != null) {
-                    delay(150L)
-                }
-                repository.saveCustomMaterialYouColor(colorInt)
-            } finally {
-                pendingCustomColorSync = false
-            }
-        }
-    }
-
-    fun resetMaterialYouColorToSystem() {
-        setCustomMaterialYouColor(null)
     }
 
     fun setAppLanguage(language: AppLanguage) {

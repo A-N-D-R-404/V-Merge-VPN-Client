@@ -108,8 +108,7 @@ class MainActivity : ComponentActivity() {
                 LocalOnBackPressedDispatcherOwner provides this@MainActivity
             ) {
                 VMergeVpnTheme(
-                    themeMode = uiState.themeMode,
-                    customColorInt = uiState.customMaterialYouColorInt
+                    themeMode = uiState.themeMode
                 ) {
                     var showSettings by rememberSaveable { mutableStateOf(false) }
 
@@ -268,8 +267,6 @@ class MainActivity : ComponentActivity() {
                             onSelectConcurrentTestsCount = viewModel::setConcurrentTestsCount,
                             onToggleRemoveDeadConnected = viewModel::setRemoveDeadConnectedConfig,
                             onSelectThemeMode = viewModel::setThemeMode,
-                            onSelectCustomColor = viewModel::setCustomMaterialYouColor,
-                            onResetToSystemColor = viewModel::resetMaterialYouColorToSystem,
                             onSelectAppLanguage = viewModel::setAppLanguage,
                             onToggleAutoSwitchOnFailure = viewModel::setAutoSwitchOnFailure,
                             onToggleExcludedCountry = viewModel::toggleExcludedCountry,

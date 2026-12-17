@@ -13,7 +13,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,11 +40,9 @@ import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -152,19 +149,23 @@ internal fun GitHubConnectionPanel(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("connection_hero_card"),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(24.dp),
         color = colors.surface,
-        border = BorderStroke(1.dp, borderColor)
+        border = if (isKillSwitch || isError) {
+            BorderStroke(1.dp, borderColor.copy(alpha = 0.65f))
+        } else {
+            null
+        }
     ) {
         Column(
             modifier = Modifier
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(glowColor, colors.surface)
+                        colors = listOf(glowColor.copy(alpha = 0.65f), colors.surface)
                     )
                 )
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -172,14 +173,13 @@ internal fun GitHubConnectionPanel(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = colors.background.copy(alpha = 0.65f),
-                    border = BorderStroke(1.dp, borderColor.copy(alpha = 0.65f))
+                    shape = CircleShape,
+                    color = colors.surfaceElevated
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Box(
                             modifier = Modifier
@@ -251,9 +251,8 @@ internal fun GitHubConnectionPanel(
                         LatencyBadge(latencyResult = targetLatency)
                         if (!isConnected && !isConnecting && !isKillSwitch) {
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = colors.background.copy(alpha = 0.75f),
-                                border = BorderStroke(1.dp, colors.border)
+                                shape = CircleShape,
+                                color = colors.surfaceElevated
                             ) {
                                 IconButton(
                                     onClick = { onTestServerClick(targetServer) },
@@ -291,15 +290,14 @@ internal fun GitHubConnectionPanel(
 
             if (tunnelNotReady) {
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = colors.redSubtle,
-                    border = BorderStroke(1.dp, colors.red.copy(alpha = 0.7f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("tunnel_not_ready_banner")
                 ) {
                     Column(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Row(
@@ -329,16 +327,15 @@ internal fun GitHubConnectionPanel(
 
             if (isKillSwitch) {
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = colors.redSubtle,
-                    border = BorderStroke(1.dp, colors.red.copy(alpha = 0.7f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("kill_switch_active_banner")
                 ) {
                     Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -361,11 +358,10 @@ internal fun GitHubConnectionPanel(
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.textPrimary
                         )
-                        OutlinedButton(
+                        Button(
                             onClick = onDisconnectClick,
-                            shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(1.dp, colors.red.copy(alpha = 0.65f)),
-                            colors = ButtonDefaults.outlinedButtonColors(
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
                                 containerColor = colors.surface,
                                 contentColor = colors.red
                             ),
@@ -405,16 +401,15 @@ internal fun GitHubConnectionPanel(
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = colors.redSubtle,
-                    border = BorderStroke(1.dp, colors.red.copy(alpha = 0.65f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("broken_server_warning")
                 ) {
                     Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -438,15 +433,14 @@ internal fun GitHubConnectionPanel(
                             color = colors.textPrimary
                         )
                         if (!hasConnectivityIssue && isConnected && uiState.visibleServers.size > 1) {
-                            OutlinedButton(
+                            Button(
                                 onClick = onSwitchServerClick,
-                                shape = RoundedCornerShape(6.dp),
-                                border = BorderStroke(1.dp, colors.red.copy(alpha = 0.6f)),
-                                colors = ButtonDefaults.outlinedButtonColors(
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
                                     containerColor = colors.surface,
                                     contentColor = colors.textEmphasis
                                 ),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.SwapHoriz,
@@ -461,16 +455,15 @@ internal fun GitHubConnectionPanel(
                                 )
                             }
                         } else if (!hasConnectivityIssue && !isConnected && !isConnecting && uiState.visibleServers.size > 1) {
-                            OutlinedButton(
+                            Button(
                                 onClick = onTestAllClick,
                                 enabled = !uiState.isTestingAll,
-                                shape = RoundedCornerShape(6.dp),
-                                border = BorderStroke(1.dp, colors.red.copy(alpha = 0.6f)),
-                                colors = ButtonDefaults.outlinedButtonColors(
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
                                     containerColor = colors.surface,
                                     contentColor = colors.textEmphasis
                                 ),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Speed,
@@ -491,16 +484,15 @@ internal fun GitHubConnectionPanel(
 
             if (connectionState is VpnConnectionState.Error) {
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = colors.redSubtle,
-                    border = BorderStroke(1.dp, colors.red.copy(alpha = 0.5f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = connectionState.message,
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.red,
-                        modifier = Modifier.padding(10.dp)
+                        modifier = Modifier.padding(12.dp)
                     )
                 }
             }
@@ -539,10 +531,9 @@ private fun ConnectedTrafficSection(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .background(colors.background.copy(alpha = 0.78f))
-                .border(1.dp, colors.border, RoundedCornerShape(8.dp))
-                .padding(horizontal = 12.dp, vertical = 9.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(colors.surfaceElevated)
+                .padding(horizontal = 14.dp, vertical = 10.dp)
                 .testTag("traffic_totals_section"),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -606,10 +597,9 @@ private fun ConnectedTrafficSection(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .background(colors.background.copy(alpha = 0.78f))
-                .border(1.dp, colors.border, RoundedCornerShape(8.dp))
-                .padding(horizontal = 12.dp, vertical = 9.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(colors.surfaceElevated)
+                .padding(horizontal = 14.dp, vertical = 10.dp)
                 .testTag("traffic_live_section"),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -698,6 +688,7 @@ internal fun BottomConnectBar(
 
     Surface(
         color = colors.surface,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         tonalElevation = 0.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -705,88 +696,82 @@ internal fun BottomConnectBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            HorizontalDivider(thickness = 1.dp, color = colors.border)
-            Column(
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = when {
+                        isKillSwitch -> stringResource(R.string.status_kill_switch_active)
+                        tunnelNotReady -> stringResource(R.string.status_error)
+                        targetServer != null -> targetServer.name
+                        else -> stringResource(R.string.label_select_server)
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = when {
+                        isKillSwitch -> colors.red
+                        tunnelNotReady -> colors.red
+                        targetServer != null -> colors.textEmphasis
+                        else -> colors.textSecondary
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (targetServer != null && !isKillSwitch && !tunnelNotReady) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    ProtocolBadge(protocol = targetServer.protocol)
+                }
+            }
+
+            Button(
+                onClick = {
+                    if (isStoppable) onDisconnectClick() else onConnectClick()
+                },
+                enabled = isStoppable || uiState.selectedServer != null,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .height(52.dp)
+                    .testTag("connect_disconnect_button"),
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = buttonContainerColor,
+                    contentColor = if (isStoppable) colors.onError else colors.onAccent,
+                    disabledContainerColor = colors.surfaceElevated,
+                    disabledContentColor = colors.textSecondary
+                )
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                if (isConnecting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = colors.onAccent
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "${stringResource(R.string.action_connecting)} (${stringResource(R.string.action_disconnect)})",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (isKillSwitch) Icons.Default.Shield else Icons.Default.PowerSettingsNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = when {
-                            isKillSwitch -> stringResource(R.string.status_kill_switch_active)
-                            tunnelNotReady -> stringResource(R.string.status_error)
-                            targetServer != null -> targetServer.name
-                            else -> stringResource(R.string.label_select_server)
+                            isKillSwitch -> stringResource(R.string.action_disable_kill_switch)
+                            tunnelNotReady -> stringResource(R.string.action_disconnect)
+                            isConnected -> stringResource(R.string.action_disconnect)
+                            else -> stringResource(R.string.action_connect)
                         },
-                        style = MaterialTheme.typography.labelLarge,
-                        color = when {
-                            isKillSwitch -> colors.red
-                            tunnelNotReady -> colors.red
-                            targetServer != null -> colors.textEmphasis
-                            else -> colors.textSecondary
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
+                        style = MaterialTheme.typography.labelLarge
                     )
-                    if (targetServer != null && !isKillSwitch && !tunnelNotReady) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        ProtocolBadge(protocol = targetServer.protocol)
-                    }
-                }
-
-                Button(
-                    onClick = {
-                        if (isStoppable) onDisconnectClick() else onConnectClick()
-                    },
-                    enabled = isStoppable || uiState.selectedServer != null,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("connect_disconnect_button"),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = buttonContainerColor,
-                        contentColor = if (isStoppable) colors.onError else colors.onAccent,
-                        disabledContainerColor = colors.surfaceElevated,
-                        disabledContentColor = colors.textSecondary
-                    )
-                ) {
-                    if (isConnecting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = colors.onAccent
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "${stringResource(R.string.action_connecting)} (${stringResource(R.string.action_disconnect)})",
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    } else {
-                        Icon(
-                            imageVector = if (isKillSwitch) Icons.Default.Shield else Icons.Default.PowerSettingsNew,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = when {
-                                isKillSwitch -> stringResource(R.string.action_disable_kill_switch)
-                                tunnelNotReady -> stringResource(R.string.action_disconnect)
-                                isConnected -> stringResource(R.string.action_disconnect)
-                                else -> stringResource(R.string.action_connect)
-                            },
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
                 }
             }
         }

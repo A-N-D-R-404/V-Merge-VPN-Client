@@ -105,9 +105,14 @@ enum class VpnAppRoutingMode {
 }
 
 enum class AppThemeMode {
-    SYSTEM,
     LIGHT,
-    DARK
+    DARK;
+
+    companion object {
+        fun systemDefault(isDarkSystem: Boolean): AppThemeMode {
+            return if (isDarkSystem) DARK else LIGHT
+        }
+    }
 }
 
 enum class ConnectivityIssue {

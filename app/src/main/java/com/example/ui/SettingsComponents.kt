@@ -1,33 +1,28 @@
 package com.example.ui
 
-import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Android
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -39,13 +34,8 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.RadioButtonDefaults
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -53,28 +43,18 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -86,12 +66,38 @@ import com.example.data.InstalledAppInfo
 import com.example.data.PinSecurityManager
 import com.example.ui.theme.GhTheme
 import com.example.xray.ServerLatencyTester
-import kotlin.math.PI
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.hypot
-import kotlin.math.min
-import kotlin.math.sin
+
+@Composable
+internal fun HyperOsGroupedCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val colors = GhTheme.colors
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = colors.surface,
+        tonalElevation = 0.dp,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            content = content
+        )
+    }
+}
+
+@Composable
+internal fun HyperOsSubSectionLabel(
+    text: String,
+    modifier: Modifier = Modifier
+) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleSmall,
+        color = GhTheme.colors.textSecondary,
+        modifier = modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+    )
+}
 
 @Composable
 internal fun SectionHeaderRow(
@@ -100,39 +106,52 @@ internal fun SectionHeaderRow(
     subtitle: String,
     expanded: Boolean,
     onToggle: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    iconTint: Color = GhTheme.colors.greenPrimary
 ) {
     val colors = GhTheme.colors
+    val cardShape = RoundedCornerShape(22.dp)
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = cardShape,
         color = colors.surface,
-        border = BorderStroke(1.dp, if (expanded) colors.blueAccent.copy(alpha = 0.65f) else colors.border),
+        tonalElevation = 0.dp,
         modifier = modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(cardShape)
             .clickable(onClick = onToggle)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (expanded) colors.blueAccent else colors.textSecondary,
-                modifier = Modifier.size(20.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(
+                        if (expanded) iconTint.copy(alpha = 0.18f)
+                        else colors.surfaceElevated
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (expanded) iconTint else colors.textSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = colors.textEmphasis,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -145,14 +164,22 @@ internal fun SectionHeaderRow(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Icon(
-                imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                contentDescription = stringResource(
-                    if (expanded) R.string.cd_collapse_section else R.string.cd_expand_section
-                ),
-                tint = colors.textSecondary,
-                modifier = Modifier.size(22.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(colors.surfaceElevated),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = stringResource(
+                        if (expanded) R.string.cd_collapse_section else R.string.cd_expand_section
+                    ),
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
     }
 }
@@ -166,45 +193,58 @@ internal fun RadioOptionCard(
     modifier: Modifier = Modifier
 ) {
     val colors = GhTheme.colors
+    val cardShape = RoundedCornerShape(18.dp)
     Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = if (selected) colors.greenSubtle else colors.surface,
-        border = BorderStroke(1.dp, if (selected) colors.greenPrimary else colors.border),
+        shape = cardShape,
+        color = if (selected) colors.greenSubtle.copy(alpha = 0.65f) else colors.surface,
+        tonalElevation = 0.dp,
         modifier = modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(cardShape)
             .clickable(onClick = onClick)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            RadioButton(
-                selected = selected,
-                onClick = null,
-                colors = RadioButtonDefaults.colors(
-                    selectedColor = colors.greenPrimary,
-                    unselectedColor = colors.textSecondary
-                )
-            )
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.textEmphasis
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                    ),
+                    color = if (selected) colors.greenText else colors.textEmphasis
                 )
                 Text(
                     text = description,
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.textSecondary
                 )
+            }
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (selected) colors.greenPrimary else colors.surfaceElevated
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                if (selected) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = null,
+                        tint = colors.onAccent,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
             }
         }
     }
@@ -220,20 +260,21 @@ internal fun SwitchOptionCard(
     switchTag: String? = null
 ) {
     val colors = GhTheme.colors
+    val cardShape = RoundedCornerShape(18.dp)
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = cardShape,
         color = colors.surface,
-        border = BorderStroke(1.dp, if (checked) colors.blueAccent.copy(alpha = 0.65f) else colors.border),
+        tonalElevation = 0.dp,
         modifier = modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(cardShape)
             .clickable { onCheckedChange(!checked) }
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -259,332 +300,11 @@ internal fun SwitchOptionCard(
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = colors.onAccent,
                     checkedTrackColor = colors.greenPrimary,
-                    uncheckedThumbColor = colors.textSecondary,
-                    uncheckedTrackColor = colors.surfaceElevated,
-                    uncheckedBorderColor = colors.border
+                    uncheckedThumbColor = colors.surface,
+                    uncheckedTrackColor = colors.surfaceHover,
+                    uncheckedBorderColor = Color.Transparent
                 )
             )
-        }
-    }
-}
-
-@Composable
-internal fun MaterialYouColorWheelCard(
-    customColorInt: Int?,
-    onSelectColor: (Int) -> Unit,
-    onResetToSystem: () -> Unit
-) {
-    val colors = GhTheme.colors
-    val defaultSeedArgb = colors.greenPrimary.toArgb()
-
-    var hue by remember {
-        val hsv = FloatArray(3).also { AndroidColor.colorToHSV(customColorInt ?: defaultSeedArgb, it) }
-        mutableFloatStateOf(hsv[0])
-    }
-    var saturation by remember {
-        val hsv = FloatArray(3).also { AndroidColor.colorToHSV(customColorInt ?: defaultSeedArgb, it) }
-        mutableFloatStateOf(if (customColorInt != null) hsv[1] else 0.7f)
-    }
-    var brightness by remember {
-        val hsv = FloatArray(3).also { AndroidColor.colorToHSV(customColorInt ?: defaultSeedArgb, it) }
-        mutableFloatStateOf(if (customColorInt != null) hsv[2].coerceIn(0.25f, 1f) else 0.92f)
-    }
-    var isInteracting by remember { mutableStateOf(false) }
-    var lastEmittedArgb by remember { mutableStateOf<Int?>(customColorInt) }
-
-    LaunchedEffect(customColorInt, defaultSeedArgb) {
-        if (isInteracting) return@LaunchedEffect
-        if (customColorInt == null) {
-            val hsv = FloatArray(3).also { AndroidColor.colorToHSV(defaultSeedArgb, it) }
-            hue = hsv[0]
-            saturation = 0.7f
-            brightness = 0.92f
-            lastEmittedArgb = null
-        } else if (customColorInt != lastEmittedArgb) {
-            val hsv = FloatArray(3).also { AndroidColor.colorToHSV(customColorInt, it) }
-            hue = hsv[0]
-            saturation = hsv[1]
-            brightness = hsv[2].coerceIn(0.25f, 1f)
-            lastEmittedArgb = customColorInt
-        }
-    }
-
-    val activePickedArgb = AndroidColor.HSVToColor(floatArrayOf(hue, saturation, brightness))
-    val currentPreviewColor = if (isInteracting || customColorInt != null) {
-        Color(activePickedArgb)
-    } else {
-        MaterialTheme.colorScheme.primary
-    }
-    val hexText = remember(currentPreviewColor) {
-        String.format("#%06X", currentPreviewColor.toArgb() and 0xFFFFFF)
-    }
-
-    val latestBrightness by rememberUpdatedState(brightness)
-    val latestOnSelectColor by rememberUpdatedState(onSelectColor)
-    val wheelCd = stringResource(R.string.color_wheel_title)
-
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = colors.surface,
-        border = BorderStroke(1.dp, colors.border),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("theme_color_picker_card")
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = stringResource(R.string.settings_theme_colors_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.textEmphasis
-                )
-                Text(
-                    text = stringResource(R.string.settings_theme_colors_desc),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Canvas(
-                    modifier = Modifier
-                        .size(140.dp)
-                        .semantics { contentDescription = wheelCd }
-                        .testTag("color_wheel_canvas")
-                        .pointerInput(Unit) {
-                            fun updateHsvFromOffset(pos: Offset): Int {
-                                val radius = min(size.width, size.height) / 2f
-                                if (radius <= 0f) {
-                                    return AndroidColor.HSVToColor(
-                                        floatArrayOf(hue, saturation, latestBrightness)
-                                    )
-                                }
-                                val cx = size.width / 2f
-                                val cy = size.height / 2f
-                                val dx = pos.x - cx
-                                val dy = pos.y - cy
-                                val dist = hypot(dx, dy).coerceAtMost(radius)
-                                val sat = (dist / radius).coerceIn(0f, 1f)
-                                val rawAngle = (atan2(dy.toDouble(), dx.toDouble()) * 180.0 / PI).toFloat()
-                                val h = (rawAngle + 360f) % 360f
-                                hue = h
-                                saturation = sat
-                                return AndroidColor.HSVToColor(floatArrayOf(h, sat, latestBrightness))
-                            }
-
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                down.consume()
-                                isInteracting = true
-                                var lastNotifyTimeMs = android.os.SystemClock.uptimeMillis()
-                                val startArgb = updateHsvFromOffset(down.position)
-                                lastEmittedArgb = startArgb
-                                latestOnSelectColor(startArgb)
-                                var latestDragArgb = startArgb
-
-                                try {
-                                    while (true) {
-                                        val event = awaitPointerEvent()
-                                        val change = event.changes.firstOrNull { it.id == down.id }
-                                            ?: event.changes.firstOrNull()
-                                            ?: break
-                                        if (!change.pressed) {
-                                            change.consume()
-                                            break
-                                        }
-                                        change.consume()
-                                        latestDragArgb = updateHsvFromOffset(change.position)
-                                        val nowMs = android.os.SystemClock.uptimeMillis()
-                                        if (latestDragArgb != lastEmittedArgb && nowMs - lastNotifyTimeMs >= 32L) {
-                                            lastNotifyTimeMs = nowMs
-                                            lastEmittedArgb = latestDragArgb
-                                            latestOnSelectColor(latestDragArgb)
-                                        }
-                                    }
-                                    if (latestDragArgb != lastEmittedArgb) {
-                                        lastEmittedArgb = latestDragArgb
-                                        latestOnSelectColor(latestDragArgb)
-                                    }
-                                } finally {
-                                    isInteracting = false
-                                }
-                            }
-                        }
-                ) {
-                    val radius = min(size.width, size.height) / 2f
-                    val center = Offset(size.width / 2f, size.height / 2f)
-
-                    val hueColors = listOf(
-                        Color.Red,
-                        Color.Yellow,
-                        Color.Green,
-                        Color.Cyan,
-                        Color.Blue,
-                        Color.Magenta,
-                        Color.Red
-                    )
-                    drawCircle(
-                        brush = Brush.sweepGradient(hueColors, center = center),
-                        radius = radius,
-                        center = center
-                    )
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(Color.White, Color.Transparent),
-                            center = center,
-                            radius = radius
-                        ),
-                        radius = radius,
-                        center = center
-                    )
-                    if (brightness < 1f) {
-                        drawCircle(
-                            color = Color.Black.copy(alpha = (1f - brightness).coerceIn(0f, 0.75f)),
-                            radius = radius,
-                            center = center
-                        )
-                    }
-                    drawCircle(
-                        color = colors.border,
-                        radius = radius,
-                        center = center,
-                        style = Stroke(width = 2.dp.toPx())
-                    )
-
-                    val angleRad = hue * (PI / 180.0)
-                    val selectorDist = saturation * radius
-                    val knobCenter = Offset(
-                        x = center.x + (cos(angleRad) * selectorDist).toFloat(),
-                        y = center.y + (sin(angleRad) * selectorDist).toFloat()
-                    )
-                    val knobColor = Color(
-                        AndroidColor.HSVToColor(floatArrayOf(hue, saturation, brightness))
-                    )
-                    drawCircle(
-                        color = Color.White,
-                        radius = 9.dp.toPx(),
-                        center = knobCenter
-                    )
-                    drawCircle(
-                        color = knobColor,
-                        radius = 6.dp.toPx(),
-                        center = knobCenter
-                    )
-                    drawCircle(
-                        color = Color.Black.copy(alpha = 0.45f),
-                        radius = 9.dp.toPx(),
-                        center = knobCenter,
-                        style = Stroke(width = 1.5.dp.toPx())
-                    )
-                }
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .background(currentPreviewColor)
-                        )
-                        Text(
-                            text = if (isInteracting || customColorInt != null) {
-                                hexText
-                            } else {
-                                stringResource(R.string.theme_status_system)
-                            },
-                            style = MaterialTheme.typography.labelLarge,
-                            color = colors.textEmphasis,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "${stringResource(R.string.color_wheel_brightness)}: ${(brightness * 100).toInt()}%",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.textSecondary
-                        )
-                        var lastSliderEmitMs by remember { mutableStateOf(0L) }
-                        Slider(
-                            value = brightness,
-                            onValueChange = { newVal ->
-                                isInteracting = true
-                                brightness = newVal
-                                val argb = AndroidColor.HSVToColor(floatArrayOf(hue, saturation, newVal))
-                                val nowMs = android.os.SystemClock.uptimeMillis()
-                                if (argb != lastEmittedArgb && nowMs - lastSliderEmitMs >= 32L) {
-                                    lastSliderEmitMs = nowMs
-                                    lastEmittedArgb = argb
-                                    latestOnSelectColor(argb)
-                                }
-                            },
-                            onValueChangeFinished = {
-                                val argb = AndroidColor.HSVToColor(floatArrayOf(hue, saturation, brightness))
-                                if (argb != lastEmittedArgb) {
-                                    lastEmittedArgb = argb
-                                    latestOnSelectColor(argb)
-                                }
-                                isInteracting = false
-                            },
-                            valueRange = 0.25f..1f,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("color_wheel_brightness_slider"),
-                            colors = SliderDefaults.colors(
-                                thumbColor = colors.greenPrimary,
-                                activeTrackColor = colors.greenPrimary,
-                                inactiveTrackColor = colors.surfaceElevated
-                            )
-                        )
-                    }
-                }
-            }
-
-            OutlinedButton(
-                onClick = onResetToSystem,
-                enabled = customColorInt != null,
-                shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(
-                    1.dp,
-                    if (customColorInt != null) colors.greenPrimary else colors.border
-                ),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = colors.surfaceElevated,
-                    contentColor = colors.textEmphasis,
-                    disabledContentColor = colors.textSecondary
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .minimumInteractiveComponentSize()
-                    .testTag("reset_system_color_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Refresh,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = stringResource(R.string.theme_reset_system_color),
-                    style = MaterialTheme.typography.labelLarge
-                )
-            }
         }
     }
 }
@@ -602,7 +322,7 @@ internal fun ExcludedCountryRow(
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
             .clickable(onClick = onToggle)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(horizontal = 14.dp, vertical = 8.dp)
             .testTag("excluded_country_$countryCode"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -625,15 +345,14 @@ internal fun ExcludedCountryRow(
             overflow = TextOverflow.Ellipsis
         )
         Surface(
-            shape = RoundedCornerShape(6.dp),
-            color = colors.surfaceElevated,
-            border = BorderStroke(1.dp, colors.border)
+            shape = CircleShape,
+            color = colors.surfaceElevated
         ) {
             Text(
                 text = countryCode,
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.textSecondary,
-                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
             )
         }
     }
@@ -647,15 +366,13 @@ internal fun ConcurrentTestingCard(
 ) {
     val colors = GhTheme.colors
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(18.dp),
         color = colors.surface,
-        border = BorderStroke(1.dp, colors.border),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 4.dp)
+        tonalElevation = 0.dp,
+        modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -677,9 +394,8 @@ internal fun ConcurrentTestingCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = colors.surfaceElevated,
-                    border = BorderStroke(1.dp, colors.border)
+                    shape = CircleShape,
+                    color = colors.surfaceElevated
                 ) {
                     IconButton(
                         onClick = {
@@ -714,9 +430,8 @@ internal fun ConcurrentTestingCard(
                 )
 
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = colors.surfaceElevated,
-                    border = BorderStroke(1.dp, colors.border)
+                    shape = CircleShape,
+                    color = colors.surfaceElevated
                 ) {
                     IconButton(
                         onClick = {
@@ -758,7 +473,7 @@ internal fun ConcurrentTestingCard(
                                 style = MaterialTheme.typography.labelLarge
                             )
                         },
-                        shape = RoundedCornerShape(8.dp),
+                        shape = CircleShape,
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = colors.greenSubtle,
                             selectedLabelColor = colors.greenText,
@@ -768,8 +483,8 @@ internal fun ConcurrentTestingCard(
                         border = FilterChipDefaults.filterChipBorder(
                             enabled = true,
                             selected = selected,
-                            borderColor = colors.border,
-                            selectedBorderColor = colors.greenPrimary
+                            borderColor = Color.Transparent,
+                            selectedBorderColor = Color.Transparent
                         )
                     )
                 }
@@ -790,39 +505,40 @@ internal fun InstalledAppRow(
             runCatching { drawable.toBitmap(width = 72, height = 72).asImageBitmap() }.getOrNull()
         }
     }
+    val rowShape = RoundedCornerShape(18.dp)
 
     Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = if (checked) colors.greenSubtle.copy(alpha = 0.55f) else colors.surface,
-        border = BorderStroke(1.dp, if (checked) colors.greenPrimary.copy(alpha = 0.7f) else colors.border),
+        shape = rowShape,
+        color = if (checked) colors.greenSubtle.copy(alpha = 0.6f) else colors.surface,
+        tonalElevation = 0.dp,
         modifier = Modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(rowShape)
             .clickable(onClick = onToggle)
             .testTag("app_item_${app.packageName}")
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (iconBitmap != null) {
                 Image(
                     bitmap = iconBitmap,
                     contentDescription = null,
                     modifier = Modifier
-                        .size(32.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
                 )
             } else {
                 Icon(
                     imageVector = Icons.Default.Android,
                     contentDescription = null,
                     tint = colors.textSecondary,
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(36.dp)
                 )
             }
             Column(
@@ -870,14 +586,17 @@ internal fun PinSetupOrChangeDialog(
     var errorRes by remember { mutableStateOf<Int?>(null) }
 
     val textFieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = colors.blueAccent,
-        unfocusedBorderColor = colors.border,
+        focusedBorderColor = colors.greenPrimary,
+        unfocusedBorderColor = Color.Transparent,
+        focusedContainerColor = colors.surfaceElevated,
+        unfocusedContainerColor = colors.surfaceElevated,
         focusedTextColor = colors.textPrimary,
         unfocusedTextColor = colors.textPrimary
     )
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(26.dp),
         containerColor = colors.surface,
         title = {
             Text(
@@ -899,6 +618,7 @@ internal fun PinSetupOrChangeDialog(
                         },
                         label = { Text(text = stringResource(R.string.pin_field_current)) },
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         colors = textFieldColors,
@@ -916,6 +636,7 @@ internal fun PinSetupOrChangeDialog(
                     },
                     label = { Text(text = stringResource(R.string.pin_field_new)) },
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     colors = textFieldColors,
@@ -932,6 +653,7 @@ internal fun PinSetupOrChangeDialog(
                     },
                     label = { Text(text = stringResource(R.string.pin_field_confirm)) },
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     colors = textFieldColors,
@@ -968,6 +690,7 @@ internal fun PinSetupOrChangeDialog(
                         }
                     }
                 },
+                shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = colors.greenPrimary,
                     contentColor = colors.onAccent
@@ -995,14 +718,17 @@ internal fun PinRemoveDialog(
     var showError by remember { mutableStateOf(false) }
 
     val textFieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = colors.blueAccent,
-        unfocusedBorderColor = colors.border,
+        focusedBorderColor = colors.greenPrimary,
+        unfocusedBorderColor = Color.Transparent,
+        focusedContainerColor = colors.surfaceElevated,
+        unfocusedContainerColor = colors.surfaceElevated,
         focusedTextColor = colors.textPrimary,
         unfocusedTextColor = colors.textPrimary
     )
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(26.dp),
         containerColor = colors.surface,
         title = {
             Text(
@@ -1021,6 +747,7 @@ internal fun PinRemoveDialog(
                     },
                     label = { Text(text = stringResource(R.string.pin_field_current)) },
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     colors = textFieldColors,
@@ -1047,6 +774,7 @@ internal fun PinRemoveDialog(
                         showError = true
                     }
                 },
+                shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = colors.redButton,
                     contentColor = colors.onError

@@ -1,9 +1,7 @@
 package com.example.ui
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,7 +28,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -97,9 +94,8 @@ fun PinLockScreen(
                 verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 10.dp else 18.dp)
             ) {
                 Surface(
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(22.dp),
                     color = colors.blueAccent.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, colors.blueAccent.copy(alpha = 0.45f)),
                     modifier = Modifier.size(if (isCompactHeight) 48.dp else 64.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -192,7 +188,7 @@ fun PinLockScreen(
                             compact = isCompactHeight,
                             modifier = Modifier.testTag("pin_key_0")
                         )
-                        OutlinedButton(
+                        Button(
                             onClick = {
                                 if (enteredPin.isNotEmpty()) {
                                     enteredPin = enteredPin.dropLast(1)
@@ -201,11 +197,10 @@ fun PinLockScreen(
                             },
                             enabled = enteredPin.isNotEmpty(),
                             shape = CircleShape,
-                            border = BorderStroke(1.dp, colors.border),
-                            colors = ButtonDefaults.outlinedButtonColors(
+                            colors = ButtonDefaults.buttonColors(
                                 containerColor = colors.surface,
                                 contentColor = colors.textEmphasis,
-                                disabledContainerColor = colors.surface.copy(alpha = 0.5f),
+                                disabledContainerColor = colors.surface.copy(alpha = 0.55f),
                                 disabledContentColor = colors.textSecondary
                             ),
                             modifier = Modifier
@@ -225,7 +220,7 @@ fun PinLockScreen(
                 Button(
                     onClick = attemptUnlock,
                     enabled = PinSecurityManager.isValidPinFormat(enteredPin),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.greenPrimary,
                         contentColor = colors.onAccent,
@@ -234,7 +229,7 @@ fun PinLockScreen(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .height(52.dp)
                         .testTag("pin_unlock_button")
                 ) {
                     Text(
@@ -268,17 +263,11 @@ private fun PinDotsRow(
                 filled -> colors.greenPrimary
                 else -> colors.surfaceElevated
             }
-            val borderColor = when {
-                isError -> colors.red
-                filled -> colors.greenPrimary
-                else -> colors.border
-            }
             Box(
                 modifier = Modifier
-                    .size(16.dp)
+                    .size(14.dp)
                     .clip(CircleShape)
                     .background(fillColor)
-                    .border(1.5.dp, borderColor, CircleShape)
             )
         }
     }
@@ -292,11 +281,10 @@ private fun PinDigitKey(
     modifier: Modifier = Modifier
 ) {
     val colors = GhTheme.colors
-    OutlinedButton(
+    Button(
         onClick = onClick,
         shape = CircleShape,
-        border = BorderStroke(1.dp, colors.border),
-        colors = ButtonDefaults.outlinedButtonColors(
+        colors = ButtonDefaults.buttonColors(
             containerColor = colors.surface,
             contentColor = colors.textEmphasis
         ),

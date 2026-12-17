@@ -471,10 +471,10 @@ class ExampleRobolectricTest {
 
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("settings_list")
-      .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_section_update_header"))
-    composeTestRule.onNodeWithTag("settings_section_update_header").assertIsDisplayed()
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_section_testing_header"))
+    composeTestRule.onNodeWithTag("settings_section_testing_header").assertIsDisplayed()
     composeTestRule.onNodeWithTag("update_freq_manual").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("settings_section_update_header").performClick()
+    composeTestRule.onNodeWithTag("settings_section_testing_header").performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("settings_list")
       .performScrollToNode(androidx.compose.ui.test.hasTestTag("update_freq_manual"))
@@ -584,60 +584,65 @@ class ExampleRobolectricTest {
       )
     )
 
-    composeTestRule.setContent {
-      VMergeVpnTheme {
-        VpnScreen(
-          uiState = state,
-          onRefresh = {},
-          onSelectServer = {},
-          onConnectClick = {},
-          onDisconnectClick = {},
-          onTestServerClick = {},
-          onTestAllClick = {},
-          onSearchQueryChange = {},
-          onProtocolFilterClick = {},
-          onDismissFetchError = {},
-          onClearActionMessage = {}
-        )
+    try {
+      com.example.vpn.VpnStateHolder.setConnected(server, sinceMs = 1000L, socksPort = 10808)
+      composeTestRule.setContent {
+        VMergeVpnTheme {
+          VpnScreen(
+            uiState = state,
+            onRefresh = {},
+            onSelectServer = {},
+            onConnectClick = {},
+            onDisconnectClick = {},
+            onTestServerClick = {},
+            onTestAllClick = {},
+            onSearchQueryChange = {},
+            onProtocolFilterClick = {},
+            onDismissFetchError = {},
+            onClearActionMessage = {}
+          )
+        }
       }
+
+      composeTestRule.waitForIdle()
+      val expectedTotalRx = "${context.getString(R.string.label_traffic_incoming)}: ${
+        com.example.model.TrafficFormatter.formatByteCount(2048L, lang)
+      }"
+      val expectedTotalTx = "${context.getString(R.string.label_traffic_outgoing)}: ${
+        com.example.model.TrafficFormatter.formatByteCount(1024L, lang)
+      }"
+      val expectedLiveRx = "${context.getString(R.string.label_traffic_speed_in)}: ${
+        com.example.model.TrafficFormatter.formatSpeed(1536L, lang)
+      }"
+      val expectedLiveTx = "${context.getString(R.string.label_traffic_speed_out)}: ${
+        com.example.model.TrafficFormatter.formatSpeed(512L, lang)
+      }"
+
+      composeTestRule.onNodeWithTag("server_list")
+        .performScrollToNode(androidx.compose.ui.test.hasTestTag("traffic_totals_section"))
+      composeTestRule.onNodeWithTag("traffic_totals_section").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("traffic_total_rx_text").assertIsDisplayed()
+      composeTestRule.onNodeWithText(expectedTotalRx).assertIsDisplayed()
+      composeTestRule.onNodeWithTag("traffic_total_tx_text").assertIsDisplayed()
+      composeTestRule.onNodeWithText(expectedTotalTx).assertIsDisplayed()
+      composeTestRule.onNodeWithTag("traffic_live_section")
+        .performScrollTo()
+        .assertIsDisplayed()
+      composeTestRule.onNodeWithTag("traffic_rx_text")
+        .performScrollTo()
+        .assertIsDisplayed()
+      composeTestRule.onNodeWithText(expectedLiveRx).assertIsDisplayed()
+      composeTestRule.onNodeWithTag("traffic_tx_text")
+        .performScrollTo()
+        .assertIsDisplayed()
+      composeTestRule.onNodeWithText(expectedLiveTx).assertIsDisplayed()
+
+      composeTestRule.onNodeWithTag("hero_ping_button").assertDoesNotExist()
+      composeTestRule.onNodeWithText("v26.6.27", substring = true).assertDoesNotExist()
+      composeTestRule.onNodeWithText("Xray-core", substring = true).assertDoesNotExist()
+    } finally {
+      com.example.vpn.VpnStateHolder.setDisconnected()
     }
-
-    composeTestRule.waitForIdle()
-    val expectedTotalRx = "${context.getString(R.string.label_traffic_incoming)}: ${
-      com.example.model.TrafficFormatter.formatByteCount(2048L, lang)
-    }"
-    val expectedTotalTx = "${context.getString(R.string.label_traffic_outgoing)}: ${
-      com.example.model.TrafficFormatter.formatByteCount(1024L, lang)
-    }"
-    val expectedLiveRx = "${context.getString(R.string.label_traffic_speed_in)}: ${
-      com.example.model.TrafficFormatter.formatSpeed(1536L, lang)
-    }"
-    val expectedLiveTx = "${context.getString(R.string.label_traffic_speed_out)}: ${
-      com.example.model.TrafficFormatter.formatSpeed(512L, lang)
-    }"
-
-    composeTestRule.onNodeWithTag("server_list")
-      .performScrollToNode(androidx.compose.ui.test.hasTestTag("traffic_totals_section"))
-    composeTestRule.onNodeWithTag("traffic_totals_section").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("traffic_total_rx_text").assertIsDisplayed()
-    composeTestRule.onNodeWithText(expectedTotalRx).assertIsDisplayed()
-    composeTestRule.onNodeWithTag("traffic_total_tx_text").assertIsDisplayed()
-    composeTestRule.onNodeWithText(expectedTotalTx).assertIsDisplayed()
-    composeTestRule.onNodeWithTag("traffic_live_section")
-      .performScrollTo()
-      .assertIsDisplayed()
-    composeTestRule.onNodeWithTag("traffic_rx_text")
-      .performScrollTo()
-      .assertIsDisplayed()
-    composeTestRule.onNodeWithText(expectedLiveRx).assertIsDisplayed()
-    composeTestRule.onNodeWithTag("traffic_tx_text")
-      .performScrollTo()
-      .assertIsDisplayed()
-    composeTestRule.onNodeWithText(expectedLiveTx).assertIsDisplayed()
-
-    composeTestRule.onNodeWithTag("hero_ping_button").assertDoesNotExist()
-    composeTestRule.onNodeWithText("v26.6.27", substring = true).assertDoesNotExist()
-    composeTestRule.onNodeWithText("Xray-core", substring = true).assertDoesNotExist()
   }
 
   @Test
@@ -730,10 +735,10 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `SettingsScreen renders collapsed theme section and switches light, dark, and system themes`() {
+  fun `SettingsScreen renders collapsed appearance section and switches light and dark themes only`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val selectedModes = mutableListOf<com.example.model.AppThemeMode>()
-    val state = MainUiState(themeMode = com.example.model.AppThemeMode.SYSTEM)
+    val state = MainUiState(themeMode = com.example.model.AppThemeMode.DARK)
 
     composeTestRule.setContent {
       VMergeVpnTheme(themeMode = state.themeMode) {
@@ -753,13 +758,17 @@ class ExampleRobolectricTest {
     }
 
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("settings_section_theme_header").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings_section_appearance_header").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("theme_mode_light").assertDoesNotExist()
     composeTestRule.onNodeWithTag("theme_mode_system").assertDoesNotExist()
 
-    composeTestRule.onNodeWithTag("settings_section_theme_header").performClick()
+    composeTestRule.onNodeWithTag("settings_section_appearance_header").performClick()
     composeTestRule.waitForIdle()
 
-    composeTestRule.onNodeWithTag("theme_mode_system").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("theme_mode_system").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("theme_color_picker_card").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("color_wheel_canvas").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("reset_system_color_button").assertDoesNotExist()
     composeTestRule.onNodeWithTag("theme_mode_light").assertIsDisplayed()
     composeTestRule.onNodeWithTag("theme_mode_dark").assertIsDisplayed()
     composeTestRule.onNodeWithText(context.getString(R.string.settings_theme_light_title)).assertIsDisplayed()
@@ -768,13 +777,11 @@ class ExampleRobolectricTest {
 
     composeTestRule.onNodeWithTag("theme_mode_light").performClick()
     composeTestRule.onNodeWithTag("theme_mode_dark").performClick()
-    composeTestRule.onNodeWithTag("theme_mode_system").performClick()
 
     assertEquals(
       listOf(
         com.example.model.AppThemeMode.LIGHT,
-        com.example.model.AppThemeMode.DARK,
-        com.example.model.AppThemeMode.SYSTEM
+        com.example.model.AppThemeMode.DARK
       ),
       selectedModes
     )
@@ -872,6 +879,8 @@ class ExampleRobolectricTest {
     }
 
     composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("server_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("country_resolving_banner"))
     composeTestRule.onNodeWithTag("country_resolving_banner").assertIsDisplayed()
     composeTestRule.onNodeWithTag("server_card_s1").assertDoesNotExist()
     composeTestRule.onNodeWithTag("server_list_collapse_header").assertDoesNotExist()
@@ -1078,31 +1087,36 @@ class ExampleRobolectricTest {
       latencies = mapOf("s1" to LatencyResult.Timeout)
     )
 
-    composeTestRule.setContent {
-      VMergeVpnTheme {
-        VpnScreen(
-          uiState = state,
-          onRefresh = {},
-          onSelectServer = {},
-          onConnectClick = {},
-          onDisconnectClick = {},
-          onTestServerClick = {},
-          onTestAllClick = {},
-          onSearchQueryChange = {},
-          onProtocolFilterClick = {},
-          onDismissFetchError = {},
-          onClearActionMessage = {}
-        )
+    try {
+      com.example.vpn.VpnStateHolder.setConnected(deadServer, sinceMs = 1000L, socksPort = 10808)
+      composeTestRule.setContent {
+        VMergeVpnTheme {
+          VpnScreen(
+            uiState = state,
+            onRefresh = {},
+            onSelectServer = {},
+            onConnectClick = {},
+            onDisconnectClick = {},
+            onTestServerClick = {},
+            onTestAllClick = {},
+            onSearchQueryChange = {},
+            onProtocolFilterClick = {},
+            onDismissFetchError = {},
+            onClearActionMessage = {}
+          )
+        }
       }
-    }
 
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("connect_disconnect_button").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("server_list")
-      .performScrollToNode(androidx.compose.ui.test.hasTestTag("broken_server_warning"))
-    composeTestRule.onNodeWithTag("broken_server_warning").assertIsDisplayed()
-    composeTestRule.onNodeWithText(context.getString(R.string.warning_connected_dead_title)).assertIsDisplayed()
-    composeTestRule.onNodeWithText(context.getString(R.string.action_switch_server)).assertIsDisplayed()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("connect_disconnect_button").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("server_list")
+        .performScrollToNode(androidx.compose.ui.test.hasTestTag("broken_server_warning"))
+      composeTestRule.onNodeWithTag("broken_server_warning").assertIsDisplayed()
+      composeTestRule.onNodeWithText(context.getString(R.string.warning_connected_dead_title)).assertIsDisplayed()
+      composeTestRule.onNodeWithText(context.getString(R.string.action_switch_server)).assertIsDisplayed()
+    } finally {
+      com.example.vpn.VpnStateHolder.setDisconnected()
+    }
   }
 
   @Test
@@ -1183,10 +1197,14 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("settings_section_xray_header").assertDoesNotExist()
     composeTestRule.onNodeWithTag("settings_list")
-      .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_section_language_header"))
-    composeTestRule.onNodeWithTag("settings_section_language_header").performClick()
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_section_appearance_header"))
+    composeTestRule.onNodeWithTag("settings_section_appearance_header").performClick()
     composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("lang_ru"))
     composeTestRule.onNodeWithTag("lang_ru").performClick()
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("lang_en"))
     composeTestRule.onNodeWithTag("lang_en").performClick()
     assertEquals(
       listOf(com.example.model.AppLanguage.RUSSIAN, com.example.model.AppLanguage.ENGLISH),
@@ -1419,8 +1437,8 @@ class ExampleRobolectricTest {
 
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("settings_list")
-      .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_section_autoswitch_header"))
-    composeTestRule.onNodeWithTag("settings_section_autoswitch_header").performClick()
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_section_routing_header"))
+    composeTestRule.onNodeWithTag("settings_section_routing_header").performClick()
     composeTestRule.waitForIdle()
 
     composeTestRule.onNodeWithTag("settings_list")
@@ -1462,25 +1480,18 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `SettingsScreen renders Material You Color Wheel and Reset to System Color button and generates seed scheme`() {
-    val selectedColors = mutableListOf<Int>()
-    var resetCount = 0
-    val customSeed = android.graphics.Color.rgb(220, 90, 40)
-    val stateWithCustomColor = MainUiState(
-      themeMode = com.example.model.AppThemeMode.DARK,
-      customMaterialYouColorInt = customSeed
-    )
+  fun `SettingsScreen consolidates settings into 4 groups without custom color picker`() {
+    val state = MainUiState(themeMode = com.example.model.AppThemeMode.DARK)
     var primaryColor: androidx.compose.ui.graphics.Color? = null
 
     composeTestRule.setContent {
       VMergeVpnTheme(
-        themeMode = stateWithCustomColor.themeMode,
-        dynamicColor = false,
-        customColorInt = stateWithCustomColor.customMaterialYouColorInt
+        themeMode = state.themeMode,
+        dynamicColor = false
       ) {
         primaryColor = androidx.compose.material3.MaterialTheme.colorScheme.primary
         com.example.ui.SettingsScreen(
-          uiState = stateWithCustomColor,
+          uiState = state,
           onBack = {},
           onLoadInstalledApps = {},
           onSelectRoutingMode = {},
@@ -1488,35 +1499,31 @@ class ExampleRobolectricTest {
           onSelectAllApps = {},
           onClearSelectedApps = {},
           onAppSearchQueryChange = {},
-          onReconnectVpn = {},
-          onSelectCustomColor = { selectedColors.add(it) },
-          onResetToSystemColor = { resetCount++ }
+          onReconnectVpn = {}
         )
       }
     }
 
     composeTestRule.waitForIdle()
-    assertEquals(
-      com.example.ui.theme.createColorSchemeFromSeed(
-        androidx.compose.ui.graphics.Color(customSeed),
-        isDark = true
-      ).primary,
-      primaryColor
-    )
+    assertEquals(com.example.ui.theme.MaterialYouDarkColorScheme.primary, primaryColor)
 
-    composeTestRule.onNodeWithTag("settings_section_theme_header").performClick()
+    composeTestRule.onNodeWithTag("settings_section_appearance_header").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings_section_routing_header").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings_section_testing_header").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings_section_security_header").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings_section_theme_header").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("settings_section_language_header").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("settings_section_update_header").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("settings_section_autoswitch_header").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("settings_section_kill_switch_header").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("settings_section_pin_header").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("settings_section_ping_url_header").assertDoesNotExist()
+
+    composeTestRule.onNodeWithTag("settings_section_appearance_header").performClick()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("settings_list")
-      .performScrollToNode(androidx.compose.ui.test.hasTestTag("color_wheel_canvas"))
-    composeTestRule.onNodeWithTag("theme_color_picker_card").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("color_wheel_canvas").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("color_wheel_canvas").performClick()
-    assertEquals(true, selectedColors.isNotEmpty())
-
-    composeTestRule.onNodeWithTag("settings_list")
-      .performScrollToNode(androidx.compose.ui.test.hasTestTag("reset_system_color_button"))
-    composeTestRule.onNodeWithTag("reset_system_color_button").assertIsDisplayed().performClick()
-    assertEquals(1, resetCount)
+    composeTestRule.onNodeWithTag("theme_color_picker_card").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("color_wheel_canvas").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("reset_system_color_button").assertDoesNotExist()
   }
 
   @Test
@@ -1759,7 +1766,7 @@ class ExampleRobolectricTest {
     }
 
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("settings_section_autoswitch_header").performClick()
+    composeTestRule.onNodeWithTag("settings_section_routing_header").performClick()
     composeTestRule.waitForIdle()
 
     composeTestRule.onNodeWithTag("settings_list")
@@ -1768,11 +1775,11 @@ class ExampleRobolectricTest {
       .fetchSemanticsNode().boundsInRoot
 
     composeTestRule.onNodeWithTag("settings_list")
-      .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_section_kill_switch_header"))
-    val killSwitchBounds = composeTestRule.onNodeWithTag("settings_section_kill_switch_header")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_section_security_header"))
+    val securityBounds = composeTestRule.onNodeWithTag("settings_section_security_header")
       .fetchSemanticsNode().boundsInRoot
 
-    assertEquals(true, killSwitchBounds.top >= country12Bounds.bottom - 1f || killSwitchBounds.top > 0f)
+    assertEquals(true, securityBounds.top >= country12Bounds.bottom - 1f || securityBounds.top > 0f)
   }
 
   @Test
@@ -1921,8 +1928,8 @@ class ExampleRobolectricTest {
 
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("settings_list")
-      .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_section_ping_url_header"))
-    composeTestRule.onNodeWithTag("settings_section_ping_url_header").performClick()
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_section_testing_header"))
+    composeTestRule.onNodeWithTag("settings_section_testing_header").performClick()
     composeTestRule.waitForIdle()
 
     composeTestRule.onNodeWithTag("settings_list")

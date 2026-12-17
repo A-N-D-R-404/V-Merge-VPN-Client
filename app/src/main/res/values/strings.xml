@@ -80,18 +80,21 @@
     <string name="msg_removed_broken">Removed broken profiles: %1$d.</string>
     <string name="msg_single_server_removed">Server "%1$s" is unreachable (Timeout) and was removed.</string>
     <string name="settings_title">Settings</string>
-    <string name="settings_section_theme">Appearance</string>
-    <string name="settings_theme_system_title">Automatic</string>
-    <string name="settings_theme_system_desc">Follows your device light or dark theme.</string>
+    <string name="settings_section_appearance">Appearance &amp; Language</string>
+    <string name="settings_theme_label">Theme</string>
     <string name="settings_theme_light_title">Light</string>
-    <string name="settings_theme_light_desc">Always use the light theme.</string>
+    <string name="settings_theme_light_desc">Clean light HyperOS surface.</string>
     <string name="settings_theme_dark_title">Dark</string>
-    <string name="settings_theme_dark_desc">Always use the dark theme.</string>
+    <string name="settings_theme_dark_desc">Deep dark HyperOS surface.</string>
+    <string name="settings_theme_system_colors_hint">Accent colors follow your system Material You palette.</string>
     <string name="settings_section_language">Language</string>
     <string name="settings_lang_russian_title">Русский</string>
     <string name="settings_lang_russian_desc">Russian interface and country names.</string>
     <string name="settings_lang_english_title">English</string>
     <string name="settings_lang_english_desc">English interface and country names.</string>
+    <string name="settings_section_routing_and_autoswitch">Routing &amp; Servers</string>
+    <string name="settings_section_configs_and_testing">Configs &amp; Testing</string>
+    <string name="settings_section_security">Security</string>
     <string name="settings_section_autoswitch">Auto-Switch &amp; Excluded Countries</string>
     <string name="settings_autoswitch_on_short">Auto-switch on</string>
     <string name="settings_autoswitch_off_short">Auto-switch off</string>
@@ -173,8 +176,6 @@
     <string name="warning_airplane_mode_advice">Turn off Airplane mode or enable Wi‑Fi before connecting to VPN.</string>
     <string name="warning_no_internet_title">No internet connection</string>
     <string name="warning_no_internet_advice">Wi‑Fi and mobile data are turned off or unavailable. Enable internet and try again.</string>
-    <string name="settings_theme_colors_title">Material You accent color</string>
-    <string name="settings_theme_colors_desc">Pick any accent color on the wheel or reset back to your system wallpaper color.</string>
     <string name="settings_section_kill_switch">Kill Switch</string>
     <string name="settings_kill_switch_on_short">Kill Switch on</string>
     <string name="settings_kill_switch_off_short">Kill Switch off</string>
@@ -213,10 +214,4 @@
     <string name="action_cancel">Cancel</string>
     <string name="action_save">Save</string>
     <string name="cd_backspace">Delete digit</string>
-    <string name="theme_custom_color_title">Custom Accent Color</string>
-    <string name="theme_status_system">System Color (Material You)</string>
-    <string name="theme_status_custom">Custom Picked Color</string>
-    <string name="color_wheel_title">Accent Color Wheel</string>
-    <string name="color_wheel_brightness">Brightness</string>
-    <string name="theme_reset_system_color">Reset to System Color</string>
 </resources>

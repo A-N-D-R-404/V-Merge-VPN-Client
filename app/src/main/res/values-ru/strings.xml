@@ -80,18 +80,21 @@
     <string name="msg_removed_broken">Удалено нерабочих профилей: %1$d.</string>
     <string name="msg_single_server_removed">Сервер «%1$s» не отвечает (Таймаут) и удалён.</string>
     <string name="settings_title">Настройки</string>
-    <string name="settings_section_theme">Тема оформления</string>
-    <string name="settings_theme_system_title">Автоматически</string>
-    <string name="settings_theme_system_desc">Подстраивается под светлую или тёмную тему устройства.</string>
+    <string name="settings_section_appearance">Внешний вид и язык</string>
+    <string name="settings_theme_label">Тема оформления</string>
     <string name="settings_theme_light_title">Светлая</string>
-    <string name="settings_theme_light_desc">Всегда использовать светлую тему оформления.</string>
+    <string name="settings_theme_light_desc">Светлая тема в стиле HyperOS.</string>
     <string name="settings_theme_dark_title">Тёмная</string>
-    <string name="settings_theme_dark_desc">Всегда использовать тёмную тему оформления.</string>
+    <string name="settings_theme_dark_desc">Тёмная тема в стиле HyperOS.</string>
+    <string name="settings_theme_system_colors_hint">Акцентные цвета зависят от системной палитры Material You.</string>
     <string name="settings_section_language">Язык приложения</string>
     <string name="settings_lang_russian_title">Русский</string>
     <string name="settings_lang_russian_desc">Русский интерфейс и названия стран.</string>
     <string name="settings_lang_english_title">English</string>
     <string name="settings_lang_english_desc">Английский интерфейс и названия стран.</string>
+    <string name="settings_section_routing_and_autoswitch">Маршрутизация и серверы</string>
+    <string name="settings_section_configs_and_testing">Конфиги и проверка</string>
+    <string name="settings_section_security">Безопасность</string>
     <string name="settings_section_autoswitch">Автопереключение и исключения стран</string>
     <string name="settings_autoswitch_on_short">Автопереключение вкл.</string>
     <string name="settings_autoswitch_off_short">Автопереключение выкл.</string>
@@ -173,8 +176,6 @@
     <string name="warning_airplane_mode_advice">Выключите авиарежим или включите Wi‑Fi перед подключением к VPN.</string>
     <string name="warning_no_internet_title">Нет подключения к интернету</string>
     <string name="warning_no_internet_advice">Wi‑Fi и мобильный интернет выключены или недоступны. Включите интернет и попробуйте снова.</string>
-    <string name="settings_theme_colors_title">Цвета Material You</string>
-    <string name="settings_theme_colors_desc">Выберите любой цвет акцента на колесе или сбросьте к системному цвету темы.</string>
     <string name="settings_section_kill_switch">Kill Switch</string>
     <string name="settings_kill_switch_on_short">Kill Switch вкл.</string>
     <string name="settings_kill_switch_off_short">Kill Switch выкл.</string>
@@ -213,10 +214,4 @@
     <string name="action_cancel">Отмена</string>
     <string name="action_save">Сохранить</string>
     <string name="cd_backspace">Удалить цифру</string>
-    <string name="theme_custom_color_title">Пользовательский цвет акцента</string>
-    <string name="theme_status_system">Системный цвет (Material You)</string>
-    <string name="theme_status_custom">Выбранный цвет</string>
-    <string name="color_wheel_title">Колесо выбора цвета</string>
-    <string name="color_wheel_brightness">Яркость</string>
-    <string name="theme_reset_system_color">Сбросить к системному цвету</string>
 </resources>

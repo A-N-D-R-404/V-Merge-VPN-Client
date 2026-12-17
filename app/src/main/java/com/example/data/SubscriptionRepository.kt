@@ -79,7 +79,6 @@ class SubscriptionRepository(
         private val KEY_CONCURRENT_TESTS_COUNT = intPreferencesKey("concurrent_tests_count")
         private val KEY_EXCLUDED_COUNTRIES = stringSetPreferencesKey("excluded_country_codes")
         private val KEY_AUTO_SWITCH_ON_FAILURE = booleanPreferencesKey("auto_switch_on_failure")
-        private val KEY_CUSTOM_MATERIAL_YOU_COLOR_INT = intPreferencesKey("custom_material_you_color_int")
         private val KEY_KILL_SWITCH_ENABLED = booleanPreferencesKey("kill_switch_enabled")
         private val KEY_PIN_SALT_HASH = stringPreferencesKey("app_pin_salt_hash")
         private val KEY_PING_CHECK_URL = stringPreferencesKey("ping_check_url")
@@ -157,9 +156,15 @@ class SubscriptionRepository(
 
     val themeModeFlow: Flow<AppThemeMode> =
         context.vpnPrefsDataStore.data.map { prefs ->
-            prefs[KEY_THEME_MODE]?.let { raw ->
-                runCatching { AppThemeMode.valueOf(raw) }.getOrNull()
-            } ?: AppThemeMode.SYSTEM
+            when (prefs[KEY_THEME_MODE]) {
+                AppThemeMode.LIGHT.name -> AppThemeMode.LIGHT
+                AppThemeMode.DARK.name -> AppThemeMode.DARK
+                else -> {
+                    val isNight = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                        Configuration.UI_MODE_NIGHT_YES
+                    AppThemeMode.systemDefault(isNight)
+                }
+            }
         }.distinctUntilChanged()
 
     val appLanguageFlow: Flow<AppLanguage> =
@@ -186,11 +191,6 @@ class SubscriptionRepository(
     val autoSwitchOnFailureFlow: Flow<Boolean> =
         context.vpnPrefsDataStore.data.map { prefs ->
             prefs[KEY_AUTO_SWITCH_ON_FAILURE] ?: false
-        }.distinctUntilChanged()
-
-    val customMaterialYouColorFlow: Flow<Int?> =
-        context.vpnPrefsDataStore.data.map { prefs ->
-            prefs[KEY_CUSTOM_MATERIAL_YOU_COLOR_INT]
         }.distinctUntilChanged()
 
     val killSwitchEnabledFlow: Flow<Boolean> =
@@ -451,16 +451,6 @@ class SubscriptionRepository(
     suspend fun saveKillSwitchEnabled(enabled: Boolean) {
         context.vpnPrefsDataStore.edit { prefs ->
             prefs[KEY_KILL_SWITCH_ENABLED] = enabled
-        }
-    }
-
-    suspend fun saveCustomMaterialYouColor(colorInt: Int?) {
-        context.vpnPrefsDataStore.edit { prefs ->
-            if (colorInt == null) {
-                prefs.remove(KEY_CUSTOM_MATERIAL_YOU_COLOR_INT)
-            } else {
-                prefs[KEY_CUSTOM_MATERIAL_YOU_COLOR_INT] = colorInt
-            }
         }
     }
 

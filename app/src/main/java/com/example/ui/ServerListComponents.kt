@@ -5,9 +5,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -53,7 +51,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -100,10 +97,10 @@ internal fun ServerFilterBar(
         VpnProtocol.entries.filter { (protocolCounts[it] ?: 0) > 0 }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             OutlinedTextField(
@@ -141,10 +138,10 @@ internal fun ServerFilterBar(
                         }
                     }
                 },
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(22.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = colors.blueAccent,
-                    unfocusedBorderColor = colors.border,
+                    focusedBorderColor = colors.greenPrimary,
+                    unfocusedBorderColor = Color.Transparent,
                     focusedContainerColor = colors.surface,
                     unfocusedContainerColor = colors.surface,
                     focusedTextColor = colors.textPrimary,
@@ -152,21 +149,19 @@ internal fun ServerFilterBar(
                 )
             )
 
-            OutlinedButton(
+            Button(
                 onClick = onTestAllClick,
                 enabled = filteredCount > 0 || uiState.isTestingAll,
-                shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(
-                    1.dp,
-                    if (uiState.isTestingAll) colors.red else colors.border
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (uiState.isTestingAll) colors.redSubtle else colors.surface,
+                    contentColor = if (uiState.isTestingAll) colors.red else colors.textEmphasis,
+                    disabledContainerColor = colors.surface.copy(alpha = 0.6f),
+                    disabledContentColor = colors.textSecondary
                 ),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = if (uiState.isTestingAll) colors.redSubtle else colors.surfaceElevated,
-                    contentColor = if (uiState.isTestingAll) colors.red else colors.textPrimary
-                ),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                 modifier = Modifier
-                    .height(54.dp)
+                    .height(52.dp)
                     .testTag("test_all_button")
             ) {
                 if (uiState.isTestingAll) {
@@ -202,7 +197,7 @@ internal fun ServerFilterBar(
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
                     .testTag("protocol_filter_row"),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 FilterChip(
@@ -215,19 +210,14 @@ internal fun ServerFilterBar(
                             style = MaterialTheme.typography.labelSmall
                         )
                     },
-                    shape = RoundedCornerShape(8.dp),
+                    shape = CircleShape,
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = colors.greenSubtle,
                         selectedLabelColor = colors.greenText,
                         containerColor = colors.surface,
                         labelColor = colors.textSecondary
                     ),
-                    border = FilterChipDefaults.filterChipBorder(
-                        enabled = true,
-                        selected = uiState.protocolFilter == null,
-                        borderColor = colors.border,
-                        selectedBorderColor = colors.greenPrimary
-                    )
+                    border = null
                 )
                 nonZeroProtocols.forEach { protocol ->
                     val count = protocolCounts[protocol] ?: 0
@@ -245,19 +235,14 @@ internal fun ServerFilterBar(
                                 )
                             )
                         },
-                        shape = RoundedCornerShape(8.dp),
+                        shape = CircleShape,
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = protoColor.copy(alpha = 0.20f),
+                            selectedContainerColor = protoColor.copy(alpha = 0.22f),
                             selectedLabelColor = protoColor,
                             containerColor = colors.surface,
-                            labelColor = protoColor.copy(alpha = 0.88f)
+                            labelColor = protoColor.copy(alpha = 0.90f)
                         ),
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = selected,
-                            borderColor = protoColor.copy(alpha = 0.35f),
-                            selectedBorderColor = protoColor
-                        )
+                        border = null
                     )
                 }
             }
@@ -270,7 +255,7 @@ internal fun ServerFilterBar(
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
                     .testTag("country_filter_row"),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 FilterChip(
@@ -283,19 +268,14 @@ internal fun ServerFilterBar(
                             style = MaterialTheme.typography.labelSmall
                         )
                     },
-                    shape = RoundedCornerShape(8.dp),
+                    shape = CircleShape,
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = colors.blueAccent.copy(alpha = 0.16f),
+                        selectedContainerColor = colors.blueAccent.copy(alpha = 0.18f),
                         selectedLabelColor = colors.blueAccent,
                         containerColor = colors.surface,
                         labelColor = colors.textSecondary
                     ),
-                    border = FilterChipDefaults.filterChipBorder(
-                        enabled = true,
-                        selected = uiState.countryFilter == null,
-                        borderColor = colors.border,
-                        selectedBorderColor = colors.blueAccent
-                    )
+                    border = null
                 )
                 countryCounts.forEach { (countryName, count) ->
                     if (count > 0) {
@@ -312,19 +292,14 @@ internal fun ServerFilterBar(
                                     )
                                 )
                             },
-                            shape = RoundedCornerShape(8.dp),
+                            shape = CircleShape,
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = colors.blueAccent.copy(alpha = 0.16f),
+                                selectedContainerColor = colors.blueAccent.copy(alpha = 0.18f),
                                 selectedLabelColor = colors.blueAccent,
                                 containerColor = colors.surface,
                                 labelColor = colors.textPrimary
                             ),
-                            border = FilterChipDefaults.filterChipBorder(
-                                enabled = true,
-                                selected = selected,
-                                borderColor = colors.border,
-                                selectedBorderColor = colors.blueAccent
-                            )
+                            border = null
                         )
                     }
                 }
@@ -341,14 +316,13 @@ internal fun TestAllProgressBanner(
     val colors = GhTheme.colors
     val progress = if (total > 0) (completed.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
     Surface(
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(18.dp),
         color = colors.surface,
-        border = BorderStroke(1.dp, colors.border),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -371,7 +345,7 @@ internal fun TestAllProgressBanner(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp)),
+                    .clip(CircleShape),
                 color = colors.greenActive,
                 trackColor = colors.surfaceElevated
             )
@@ -393,27 +367,26 @@ internal fun RepoListHeaderBar(
     val colors = GhTheme.colors
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(10.dp),
-        color = colors.surface,
-        border = BorderStroke(1.dp, colors.border)
+        shape = RoundedCornerShape(18.dp),
+        color = colors.surface
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 9.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             if (isSortedByLatency) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Sort,
                         contentDescription = null,
                         tint = colors.greenText,
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier.size(15.dp)
                     )
                     Text(
                         text = stringResource(R.string.label_sorted_by_ping),
@@ -427,16 +400,15 @@ internal fun RepoListHeaderBar(
 
             if (brokenServerCount > 0 && !isTestingAll) {
                 Surface(
-                    shape = RoundedCornerShape(6.dp),
+                    shape = CircleShape,
                     color = colors.redSubtle,
-                    border = BorderStroke(1.dp, colors.red.copy(alpha = 0.45f)),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(CircleShape)
                         .clickable(onClick = onRemoveBrokenClick)
                         .testTag("remove_broken_button")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -468,15 +440,14 @@ internal fun CountryResolutionBanner(uiState: MainUiState) {
     val progress = if (hasProgress) (completed.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
 
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(20.dp),
         color = colors.surface,
-        border = BorderStroke(1.dp, colors.border),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("country_resolving_banner")
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -519,7 +490,7 @@ internal fun CountryResolutionBanner(uiState: MainUiState) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp)),
+                        .clip(CircleShape),
                     color = colors.greenActive,
                     trackColor = colors.surfaceElevated
                 )
@@ -528,7 +499,7 @@ internal fun CountryResolutionBanner(uiState: MainUiState) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp)),
+                        .clip(CircleShape),
                     color = colors.greenActive,
                     trackColor = colors.surfaceElevated
                 )
@@ -545,12 +516,11 @@ internal fun ServerListCollapseHeader(
 ) {
     val colors = GhTheme.colors
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(18.dp),
         color = colors.surface,
-        border = BorderStroke(1.dp, colors.border),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onToggle)
             .minimumInteractiveComponentSize()
             .testTag("server_list_collapse_header")
@@ -558,35 +528,42 @@ internal fun ServerListCollapseHeader(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.Dns,
-                    contentDescription = null,
-                    tint = colors.blueAccent,
-                    modifier = Modifier.size(18.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.blueAccent.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Dns,
+                        contentDescription = null,
+                        tint = colors.blueAccent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
                 Text(
                     text = stringResource(R.string.label_servers_list_header),
                     style = MaterialTheme.typography.titleSmall,
                     color = colors.textEmphasis
                 )
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = colors.surfaceElevated,
-                    border = BorderStroke(1.dp, colors.border)
+                    shape = CircleShape,
+                    color = colors.surfaceElevated
                 ) {
                     Text(
                         text = count.toString(),
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.textSecondary,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                     )
                 }
             }
@@ -621,48 +598,33 @@ internal fun RepoServerRow(
         isSelected -> colors.surfaceHover
         else -> colors.surface
     }
-    val borderColor = when {
-        isActiveTunnel -> colors.greenPrimary
-        isSelected -> colors.blueAccent.copy(alpha = 0.7f)
-        isTimeout -> colors.red.copy(alpha = 0.45f)
-        else -> colors.border
-    }
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onSelectClick)
             .testTag("server_card_${server.id}"),
-        shape = RoundedCornerShape(10.dp),
-        color = rowBg,
-        border = BorderStroke(1.dp, borderColor)
+        shape = RoundedCornerShape(20.dp),
+        color = rowBg
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
+                .padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(20.dp)
+                    .size(22.dp)
                     .clip(CircleShape)
                     .background(
                         when {
                             isActiveTunnel -> colors.greenActive
-                            isSelected -> colors.greenPrimary.copy(alpha = 0.25f)
+                            isSelected -> colors.greenPrimary.copy(alpha = 0.22f)
                             else -> colors.surfaceElevated
                         }
-                    )
-                    .border(
-                        width = 1.dp,
-                        color = when {
-                            isActiveTunnel || isSelected -> colors.greenText
-                            else -> colors.border
-                        },
-                        shape = CircleShape
                     ),
                 contentAlignment = Alignment.Center
             ) {
@@ -671,14 +633,14 @@ internal fun RepoServerRow(
                         imageVector = Icons.Default.Check,
                         contentDescription = stringResource(R.string.label_selected_server),
                         tint = if (isActiveTunnel) colors.onAccent else colors.greenText,
-                        modifier = Modifier.size(13.dp)
+                        modifier = Modifier.size(14.dp)
                     )
                 }
             }
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -709,7 +671,7 @@ internal fun RepoServerRow(
                         InfoTagChip(
                             text = stringResource(R.string.badge_connected),
                             fg = colors.greenText,
-                            bg = colors.greenSubtle
+                            bg = colors.greenPrimary.copy(alpha = 0.16f)
                         )
                     } else if (isPinned) {
                         InfoTagChip(
@@ -771,16 +733,15 @@ internal fun InfoTagChip(
     bg: Color
 ) {
     Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = bg,
-        border = BorderStroke(1.dp, fg.copy(alpha = 0.55f))
+        shape = CircleShape,
+        color = bg
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
             color = fg,
             maxLines = 1,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
         )
     }
 }
@@ -814,16 +775,15 @@ internal fun ProtocolBadge(protocol: VpnProtocol) {
     }
     val accent = protocolAccentColor(protocol)
     Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = accent.copy(alpha = 0.16f),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.6f))
+        shape = CircleShape,
+        color = accent.copy(alpha = 0.16f)
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
             color = accent,
             maxLines = 1,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
         )
     }
 }
@@ -838,31 +798,29 @@ internal fun LatencyBadge(latencyResult: LatencyResult) {
             val fg = if (isFast) colors.greenText else colors.yellow
             val bg = if (isFast) colors.greenSubtle else colors.yellowSubtle
             Surface(
-                shape = RoundedCornerShape(6.dp),
+                shape = CircleShape,
                 color = bg,
-                border = BorderStroke(1.dp, fg.copy(alpha = 0.6f)),
                 modifier = Modifier.testTag("latency_badge")
             ) {
                 Text(
                     text = stringResource(R.string.label_latency_ms, latencyResult.latencyMs),
                     style = MaterialTheme.typography.labelSmall,
                     color = fg,
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                 )
             }
         }
         is LatencyResult.Timeout -> {
             Surface(
-                shape = RoundedCornerShape(6.dp),
+                shape = CircleShape,
                 color = colors.redSubtle,
-                border = BorderStroke(1.dp, colors.red.copy(alpha = 0.6f)),
                 modifier = Modifier.testTag("latency_timeout_badge")
             ) {
                 Text(
                     text = stringResource(R.string.status_timeout),
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.red,
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                 )
             }
         }
@@ -882,15 +840,14 @@ internal fun StatusBanners(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (uiState.connectionState is VpnConnectionState.KillSwitchActive) {
             Surface(
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = colors.redSubtle,
-                border = BorderStroke(1.dp, colors.red.copy(alpha = 0.7f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("kill_switch_status_banner")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -914,13 +871,12 @@ internal fun StatusBanners(
             val fg = if (uiState.isActionSuccess) colors.greenText else colors.red
             val bg = if (uiState.isActionSuccess) colors.greenSubtle else colors.redSubtle
             Surface(
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = bg,
-                border = BorderStroke(1.dp, fg.copy(alpha = 0.55f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -953,15 +909,14 @@ internal fun StatusBanners(
 
         if (uiState.fetchError != null) {
             Surface(
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = colors.redSubtle,
-                border = BorderStroke(1.dp, colors.red.copy(alpha = 0.55f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("fetch_error_banner")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -996,14 +951,13 @@ internal fun StatusBanners(
 
         if (uiState.parseErrors.isNotEmpty()) {
             Surface(
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = colors.yellowSubtle,
-                border = BorderStroke(1.dp, colors.yellow.copy(alpha = 0.55f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("invalid_configs_banner")
             ) {
-                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1071,10 +1025,9 @@ private fun ParseErrorRow(error: ParseError) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(6.dp))
-            .background(colors.background)
-            .border(1.dp, colors.border, RoundedCornerShape(6.dp))
-            .padding(10.dp),
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.surface)
+            .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Row(
@@ -1110,9 +1063,8 @@ internal fun EmptyServerState(
     val colors = GhTheme.colors
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(10.dp),
-        color = colors.surface,
-        border = BorderStroke(1.dp, colors.border)
+        shape = RoundedCornerShape(22.dp),
+        color = colors.surface
     ) {
         Column(
             modifier = Modifier
@@ -1145,7 +1097,7 @@ internal fun EmptyServerState(
                 Spacer(modifier = Modifier.height(4.dp))
                 Button(
                     onClick = onRefresh,
-                    shape = RoundedCornerShape(8.dp),
+                    shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.greenPrimary,
                         contentColor = colors.onAccent
@@ -1171,21 +1123,20 @@ internal fun TopHeaderActionsBlock(
     onOpenTelegramBot: () -> Unit
 ) {
     val colors = GhTheme.colors
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Button(
             onClick = onRefresh,
             enabled = !uiState.isLoading,
-            shape = RoundedCornerShape(10.dp),
+            shape = CircleShape,
             colors = ButtonDefaults.buttonColors(
-                containerColor = colors.surfaceElevated,
+                containerColor = colors.surface,
                 contentColor = colors.textEmphasis,
-                disabledContainerColor = colors.surface,
+                disabledContainerColor = colors.surface.copy(alpha = 0.65f),
                 disabledContentColor = colors.textSecondary
             ),
-            border = BorderStroke(1.dp, colors.border),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
+                .height(50.dp)
                 .testTag("refresh_button")
         ) {
             Text(
@@ -1211,27 +1162,26 @@ internal fun TopHeaderActionsBlock(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = colors.surface,
-                border = BorderStroke(1.dp, colors.border),
                 modifier = Modifier
                     .weight(1f)
                     .testTag("repo_update_info_banner")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Schedule,
                         contentDescription = null,
                         tint = colors.greenText,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                     Text(
                         text = if (!uiState.repoUpdatedAtText.isNullOrBlank()) {
@@ -1247,15 +1197,14 @@ internal fun TopHeaderActionsBlock(
                 }
             }
 
-            OutlinedButton(
+            Button(
                 onClick = onOpenTelegramBot,
-                shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, colors.blueAccent.copy(alpha = 0.55f)),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = colors.blueAccent.copy(alpha = 0.12f),
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.blueAccent.copy(alpha = 0.14f),
                     contentColor = colors.blueAccent
                 ),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .testTag("telegram_bot_button")
