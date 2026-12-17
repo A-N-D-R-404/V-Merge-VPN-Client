@@ -83,9 +83,9 @@
     <string name="settings_section_appearance">Appearance &amp; Language</string>
     <string name="settings_theme_label">Theme</string>
     <string name="settings_theme_light_title">Light</string>
-    <string name="settings_theme_light_desc">Clean light HyperOS surface.</string>
+    <string name="settings_theme_light_desc">Clean light  surface.</string>
     <string name="settings_theme_dark_title">Dark</string>
-    <string name="settings_theme_dark_desc">Deep dark HyperOS surface.</string>
+    <string name="settings_theme_dark_desc">Deep dark surface.</string>
     <string name="settings_theme_system_colors_hint">Accent colors follow your system Material You palette.</string>
     <string name="settings_section_language">Language</string>
     <string name="settings_lang_russian_title">Русский</string>
