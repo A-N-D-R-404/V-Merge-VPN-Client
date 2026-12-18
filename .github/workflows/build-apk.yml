@@ -1,18 +1,26 @@
 name: Build APK
+
 on:
   workflow_dispatch:
+  push:
+    branches: [ main, master ]
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
           java-version: '17'
           distribution: 'temurin'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
       - name: Setup Go
         uses: actions/setup-go@v5
@@ -30,8 +38,9 @@ jobs:
           git clone https://github.com/XTLS/libXray.git
           cd libXray
           python3 build/main.py android
-          # Скопируйте сгенерированный AAR в каталог libs проекта
+          mkdir -p ../app/libs
           cp libXray.aar ../app/libs/
+          cp libXray-sources.jar ../app/libs/ 2>/dev/null || true
 
       - name: Build APK
         run: ./gradlew assembleDebug
