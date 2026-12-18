@@ -275,7 +275,8 @@ class MainActivity : ComponentActivity() {
                             onSetPin = viewModel::setPinCode,
                             onChangePin = viewModel::changePinCode,
                             onRemovePin = viewModel::removePinCode,
-                            onPingCheckUrlChange = viewModel::setPingCheckUrl
+                            onPingCheckUrlChange = viewModel::setPingCheckUrl,
+                            onOpenTelegramBot = { openExternalUrl(SubscriptionRepository.TELEGRAM_BOT_URL) }
                         )
                     } else {
                         VpnScreen(
@@ -294,7 +295,6 @@ class MainActivity : ComponentActivity() {
                                 viewModel.loadInstalledApps()
                                 showSettings = true
                             },
-                            onOpenTelegramBot = { openExternalUrl(SubscriptionRepository.TELEGRAM_BOT_URL) },
                             onSearchQueryChange = viewModel::updateSearchQuery,
                             onProtocolFilterClick = viewModel::selectProtocolFilter,
                             onCountryFilterClick = viewModel::selectCountryFilter,

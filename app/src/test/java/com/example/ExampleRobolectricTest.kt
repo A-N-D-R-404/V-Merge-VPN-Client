@@ -223,7 +223,7 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `VpnScreen renders Telegram bot button, repo update info, settings button, and omits GitHub subtitle`() {
+  fun `VpnScreen renders repo update info, settings button, and omits Telegram bot button and GitHub subtitle`() {
     val state = MainUiState(
       repoUpdatedAtText = "12.12.2026 18:00 UTC"
     )
@@ -248,7 +248,7 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithText("V-Merge VPN 🚀").assertIsDisplayed()
     composeTestRule.onNodeWithTag("refresh_button").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("telegram_bot_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("telegram_bot_button").assertDoesNotExist()
     composeTestRule.onNodeWithTag("repo_update_info_banner").assertIsDisplayed()
     composeTestRule.onNodeWithTag("settings_button").assertIsDisplayed()
     composeTestRule.onNodeWithText("A-N-D-R-404 / V-Merge").assertDoesNotExist()
@@ -2240,5 +2240,56 @@ class ExampleRobolectricTest {
     } finally {
       com.example.vpn.VpnStateHolder.setDisconnected()
     }
+  }
+
+  @Test
+  fun `SettingsScreen renders collapsible About section with versions and Telegram bot button at bottom`() {
+    var telegramClicks = 0
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        com.example.ui.SettingsScreen(
+          uiState = MainUiState(),
+          onBack = {},
+          onLoadInstalledApps = {},
+          onSelectRoutingMode = {},
+          onToggleAppPackage = {},
+          onSelectAllApps = {},
+          onClearSelectedApps = {},
+          onAppSearchQueryChange = {},
+          onReconnectVpn = {},
+          onOpenTelegramBot = { telegramClicks++ }
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_section_about_header"))
+    composeTestRule.onNodeWithTag("settings_section_about_header").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("about_card").assertDoesNotExist()
+
+    composeTestRule.onNodeWithTag("settings_section_about_header").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("about_card"))
+    composeTestRule.onNodeWithTag("about_card").assertIsDisplayed()
+    composeTestRule.onNodeWithText(context.getString(R.string.settings_about_app_desc)).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("about_app_version_value")
+      .assertIsDisplayed()
+      .assertTextEquals(com.example.BuildConfig.VERSION_NAME)
+    composeTestRule.onNodeWithTag("about_xray_version_value").assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("telegram_bot_button")
+      .assertIsDisplayed()
+      .performClick()
+    assertEquals(1, telegramClicks)
+
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_section_about_header"))
+    composeTestRule.onNodeWithTag("settings_section_about_header").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("about_card").assertDoesNotExist()
   }
 }

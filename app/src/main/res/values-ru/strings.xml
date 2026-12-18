@@ -214,4 +214,10 @@
     <string name="action_cancel">Отмена</string>
     <string name="action_save">Сохранить</string>
     <string name="cd_backspace">Удалить цифру</string>
+    <string name="settings_section_about">О приложении</string>
+    <string name="settings_about_app_name">V-Merge VPN</string>
+    <string name="settings_about_app_desc">Android-клиент VPN, который загружает конфиги VLESS, VMess, Trojan, Hysteria2, Shadowsocks, WireGuard и др. из GitHub и направляет трафик устройства через ядро Xray-core.</string>
+    <string name="settings_about_version_label">Версия приложения</string>
+    <string name="settings_about_xray_version_label">Версия Xray-core</string>
+    <string name="settings_about_xray_version_unknown">Недоступно</string>
 </resources>

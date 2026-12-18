@@ -195,8 +195,7 @@ fun VpnScreen(
                     ) {
                         TopHeaderActionsBlock(
                             uiState = uiState,
-                            onRefresh = onRefresh,
-                            onOpenTelegramBot = onOpenTelegramBot
+                            onRefresh = onRefresh
                         )
                         GitHubConnectionPanel(
                             uiState = uiState,
@@ -267,8 +266,7 @@ fun VpnScreen(
                     item(key = "top_actions") {
                         TopHeaderActionsBlock(
                             uiState = uiState,
-                            onRefresh = onRefresh,
-                            onOpenTelegramBot = onOpenTelegramBot
+                            onRefresh = onRefresh
                         )
                     }
 

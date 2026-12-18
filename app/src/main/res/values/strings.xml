@@ -214,4 +214,10 @@
     <string name="action_cancel">Cancel</string>
     <string name="action_save">Save</string>
     <string name="cd_backspace">Delete digit</string>
+    <string name="settings_section_about">About</string>
+    <string name="settings_about_app_name">V-Merge VPN</string>
+    <string name="settings_about_app_desc">Android VPN client that loads VLESS, VMess, Trojan, Hysteria2, Shadowsocks, WireGuard and other configs from GitHub and routes device traffic through Xray-core.</string>
+    <string name="settings_about_version_label">App version</string>
+    <string name="settings_about_xray_version_label">Xray-core version</string>
+    <string name="settings_about_xray_version_unknown">Unavailable</string>
 </resources>

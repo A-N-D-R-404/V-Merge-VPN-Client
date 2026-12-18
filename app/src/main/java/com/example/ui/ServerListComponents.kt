@@ -23,7 +23,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircleOutline
@@ -1119,8 +1118,7 @@ internal fun EmptyServerState(
 @Composable
 internal fun TopHeaderActionsBlock(
     uiState: MainUiState,
-    onRefresh: () -> Unit,
-    onOpenTelegramBot: () -> Unit
+    onRefresh: () -> Unit
 ) {
     val colors = GhTheme.colors
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1160,64 +1158,34 @@ internal fun TopHeaderActionsBlock(
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = colors.surface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("repo_update_info_banner")
         ) {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = colors.surface,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("repo_update_info_banner")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Schedule,
-                        contentDescription = null,
-                        tint = colors.greenText,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = if (!uiState.repoUpdatedAtText.isNullOrBlank()) {
-                            stringResource(R.string.label_repo_updated_at, uiState.repoUpdatedAtText)
-                        } else {
-                            stringResource(R.string.label_repo_updated_unknown)
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.textPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            Button(
-                onClick = onOpenTelegramBot,
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.blueAccent.copy(alpha = 0.14f),
-                    contentColor = colors.blueAccent
-                ),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("telegram_bot_button")
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Send,
-                    contentDescription = stringResource(R.string.cd_telegram_bot),
-                    modifier = Modifier.size(15.dp)
+                    imageVector = Icons.Default.Schedule,
+                    contentDescription = null,
+                    tint = colors.greenText,
+                    modifier = Modifier.size(16.dp)
                 )
-                Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = stringResource(R.string.action_telegram_bot),
-                    style = MaterialTheme.typography.labelLarge
+                    text = if (!uiState.repoUpdatedAtText.isNullOrBlank()) {
+                        stringResource(R.string.label_repo_updated_at, uiState.repoUpdatedAtText)
+                    } else {
+                        stringResource(R.string.label_repo_updated_unknown)
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

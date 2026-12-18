@@ -30,8 +30,10 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -43,6 +45,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -66,6 +69,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -74,6 +78,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.R
 import com.example.model.AppLanguage
 import com.example.model.AppThemeMode
@@ -81,7 +86,10 @@ import com.example.model.AutoUpdateFrequency
 import com.example.model.VpnAppRoutingMode
 import com.example.model.VpnConnectionState
 import com.example.ui.theme.GhTheme
+import com.example.xray.LibXrayBridge
 import com.example.xray.ServerLatencyTester
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -110,20 +118,36 @@ fun SettingsScreen(
     onChangePin: (String, String) -> Boolean = { _, _ -> true },
     onRemovePin: (String) -> Boolean = { true },
     onPingCheckUrlChange: (String) -> Unit = {},
+    onOpenTelegramBot: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
 
-    // Consolidated into 4 HyperOS preference groups
+    // Consolidated HyperOS preference groups
     var isAppearanceExpanded by rememberSaveable { mutableStateOf(false) }
     var isRoutingExpanded by rememberSaveable { mutableStateOf(false) }
     var isTestingExpanded by rememberSaveable { mutableStateOf(false) }
     var isSecurityExpanded by rememberSaveable { mutableStateOf(false) }
+    var isAboutExpanded by rememberSaveable { mutableStateOf(false) }
     var isAppsListExpanded by rememberSaveable { mutableStateOf(false) }
 
     var showSetPinDialog by rememberSaveable { mutableStateOf(false) }
     var showChangePinDialog by rememberSaveable { mutableStateOf(false) }
     var showRemovePinDialog by rememberSaveable { mutableStateOf(false) }
+
+    val context = LocalContext.current
+    var xrayVersion by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        val resolvedVersion = withContext(Dispatchers.IO) {
+            LibXrayBridge.initContext(context.applicationContext)
+            runCatching { LibXrayBridge.getVersion() }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+        }
+        if (!resolvedVersion.isNullOrBlank()) {
+            xrayVersion = resolvedVersion
+        }
+    }
 
     LaunchedEffect(uiState.routingMode) {
         if (uiState.routingMode == VpnAppRoutingMode.SELECTED_APPS) {
@@ -1104,6 +1128,87 @@ fun SettingsScreen(
                 }
             }
 
+            item(key = "about_header") {
+                SectionHeaderRow(
+                    icon = Icons.Default.Info,
+                    title = stringResource(R.string.settings_section_about),
+                    subtitle = stringResource(R.string.settings_about_app_name),
+                    expanded = isAboutExpanded,
+                    onToggle = { isAboutExpanded = !isAboutExpanded },
+                    iconTint = colors.blueAccent,
+                    modifier = Modifier.testTag("settings_section_about_header")
+                )
+            }
+
+            item(key = "about_card") {
+                AnimatedVisibility(
+                    visible = isAboutExpanded,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = colors.surface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 4.dp)
+                            .testTag("about_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_about_app_name),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = colors.textEmphasis
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_about_app_desc),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.textSecondary
+                            )
+                            HorizontalDivider(thickness = 1.dp, color = colors.border)
+                            AboutInfoRow(
+                                label = stringResource(R.string.settings_about_version_label),
+                                value = BuildConfig.VERSION_NAME,
+                                tag = "about_app_version_value"
+                            )
+                            AboutInfoRow(
+                                label = stringResource(R.string.settings_about_xray_version_label),
+                                value = xrayVersion ?: stringResource(R.string.settings_about_xray_version_unknown),
+                                tag = "about_xray_version_value"
+                            )
+                            HorizontalDivider(thickness = 1.dp, color = colors.border)
+                            Button(
+                                onClick = onOpenTelegramBot,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colors.blueAccent.copy(alpha = 0.14f),
+                                    contentColor = colors.blueAccent
+                                ),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("telegram_bot_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = stringResource(R.string.cd_telegram_bot),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = stringResource(R.string.action_telegram_bot),
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             item(key = "settings_bottom_spacer") {
                 Spacer(modifier = Modifier.height(16.dp))
             }
@@ -1130,6 +1235,36 @@ fun SettingsScreen(
         PinRemoveDialog(
             onDismiss = { showRemovePinDialog = false },
             onConfirmRemove = onRemovePin
+        )
+    }
+}
+
+@Composable
+private fun AboutInfoRow(
+    label: String,
+    value: String,
+    tag: String
+) {
+    val colors = GhTheme.colors
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.textSecondary,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.textEmphasis,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag(tag)
         )
     }
 }
