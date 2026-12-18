@@ -1,0 +1,42 @@
+name: Update libXray
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'   # каждый понедельник 06:00 UTC
+  workflow_dispatch:        # ручной запуск кнопкой
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Update libXray version
+        id: update
+        run: |
+          chmod +x scripts/update-libxray.sh
+          ./scripts/update-libxray.sh
+          if git diff --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create Pull Request
+        if: steps.update.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          commit-message: "chore: update libXray to latest"
+          title: "Update libXray to latest version"
+          body: |
+            Автоматическое обновление libXray.
+
+            Проверьте совместимость `LibXrayBridge.kt` и `XrayConfigBuilder.kt`
+            с новой версией (libXray не гарантирует стабильность API).
+          branch: update-libxray
+          delete-branch: true
