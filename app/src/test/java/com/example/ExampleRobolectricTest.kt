@@ -3,6 +3,8 @@ package com.example
 import android.app.Application
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -10,7 +12,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import kotlinx.coroutines.flow.first
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
@@ -307,10 +311,11 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `ServerLatencyTester defaults to 1 concurrent check and bounds 1 to 10`() {
+  fun `ServerLatencyTester defaults to 1 concurrent check and bounds 1 to 50 with recommended 5`() {
     assertEquals(1, com.example.xray.ServerLatencyTester.DEFAULT_CONCURRENT_TESTS)
     assertEquals(1, com.example.xray.ServerLatencyTester.MIN_CONCURRENT_TESTS)
-    assertEquals(10, com.example.xray.ServerLatencyTester.MAX_CONCURRENT_TESTS)
+    assertEquals(5, com.example.xray.ServerLatencyTester.RECOMMENDED_MAX_CONCURRENT_TESTS)
+    assertEquals(50, com.example.xray.ServerLatencyTester.MAX_CONCURRENT_TESTS)
     assertEquals(1, MainUiState().concurrentTestsCount)
   }
 
@@ -851,6 +856,41 @@ class ExampleRobolectricTest {
   }
 
   @Test
+  fun `LibXrayBridge builds v3 invoke requests and decodes raw JSON responses`() {
+    val req = org.json.JSONObject(
+      com.example.xray.LibXrayBridge.buildInvokeRequestJson(
+        method = "runXray",
+        payload = org.json.JSONObject().put("xrayJson", "{\"log\":{}}"),
+        apiVersion = 3
+      )
+    )
+    assertEquals(3, req.getInt("apiVersion"))
+    assertEquals("runXray", req.getString("method"))
+    assertEquals("{\"log\":{}}", req.getJSONObject("payload").getString("xrayJson"))
+
+    val noPayloadReq = org.json.JSONObject(
+      com.example.xray.LibXrayBridge.buildInvokeRequestJson(method = "xrayVersion", apiVersion = 3)
+    )
+    assertEquals(3, noPayloadReq.getInt("apiVersion"))
+    assertEquals("xrayVersion", noPayloadReq.getString("method"))
+    assertFalse(noPayloadReq.has("payload"))
+
+    val ok = com.example.xray.LibXrayBridge.decodeCallResponse(
+      """{"success":true,"data":{"version":"26.11.9"},"error":""}"""
+    )
+    assertEquals(true, ok.success)
+    assertEquals("26.11.9", org.json.JSONObject(ok.data).getString("version"))
+    assertEquals("", ok.error)
+
+    val fail = com.example.xray.LibXrayBridge.decodeCallResponse(
+      """{"success":false,"data":null,"error":"xray is already running"}"""
+    )
+    assertFalse(fail.success)
+    assertEquals("", fail.data)
+    assertEquals("xray is already running", fail.error)
+  }
+
+  @Test
   fun `VpnScreen hides configs during country resolution and collapses or expands server list on header tap`() {
     val s1 = ServerConfig("s1", "Германия", VpnProtocol.VLESS, "185.10.10.10", 443, "vless://1", "1")
     val s2 = ServerConfig("s2", "Финляндия", VpnProtocol.SHADOWSOCKS, "95.20.20.20", 8388, "ss://2", "2")
@@ -1254,13 +1294,20 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
 
     composeTestRule.onNodeWithTag("settings_list")
-      .performScrollToNode(androidx.compose.ui.test.hasTestTag("concurrency_preset_10"))
-    composeTestRule.onNodeWithTag("concurrency_value_text").assertIsDisplayed().assertTextEquals("1")
-    composeTestRule.onNodeWithTag("concurrency_preset_1").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("concurrency_increase_button").performClick()
-    composeTestRule.onNodeWithTag("concurrency_preset_5").performClick()
-    composeTestRule.onNodeWithTag("concurrency_preset_10").performClick()
-    assertEquals(listOf(2, 5, 10), selectedCounts)
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("concurrency_card"))
+    composeTestRule.onNodeWithTag("concurrency_input").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("concurrency_hint_text").assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("concurrency_input").performTextReplacement("99")
+    composeTestRule.onNodeWithTag("concurrency_save_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("concurrency_error_text").assertIsDisplayed()
+    assertEquals(emptyList<Int>(), selectedCounts)
+
+    composeTestRule.onNodeWithTag("concurrency_input").performTextReplacement("25")
+    composeTestRule.onNodeWithTag("concurrency_save_button").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(listOf(25), selectedCounts)
 
     val context = ApplicationProvider.getApplicationContext<Context>()
     val repo = com.example.data.SubscriptionRepository(context)
@@ -1268,7 +1315,7 @@ class ExampleRobolectricTest {
       repo.saveConcurrentTestsCount(4)
       assertEquals(4, repo.concurrentTestsFlow.first())
       repo.saveConcurrentTestsCount(99)
-      assertEquals(10, repo.concurrentTestsFlow.first())
+      assertEquals(50, repo.concurrentTestsFlow.first())
       repo.saveConcurrentTestsCount(1)
     }
   }
@@ -2291,5 +2338,324 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("settings_section_about_header").performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("about_card").assertDoesNotExist()
+  }
+
+  @Test
+  fun `GeoFilesRepository maps rules to minimal files, parses releases, and detects pack updates`() {
+    val adsOnly = com.example.model.GeoRoutingRules(blockAds = true)
+    assertEquals(setOf(com.example.model.GeoPack.GLOBAL), adsOnly.requiredPacks())
+    assertEquals(setOf("geosite_global.dat"), adsOnly.requiredFileNames())
+
+    val adsAndCn = com.example.model.GeoRoutingRules(blockAds = true, bypassCn = true)
+    assertEquals(setOf(com.example.model.GeoPack.GLOBAL), adsAndCn.requiredPacks())
+    assertEquals(setOf("geosite_global.dat", "geoip_cn.dat"), adsAndCn.requiredFileNames())
+
+    val ruAndIr = com.example.model.GeoRoutingRules(bypassRu = true, bypassIr = true)
+    assertEquals(setOf(com.example.model.GeoPack.RU, com.example.model.GeoPack.IR), ruAndIr.requiredPacks())
+    assertEquals(
+      setOf("geosite_ru.dat", "geoip_ru.dat", "geosite_ir.dat", "geoip_ir.dat"),
+      ruAndIr.requiredFileNames()
+    )
+
+    val json = """
+      {
+        "tag_name": "20261218",
+        "published_at": "2026-12-18T10:00:00Z",
+        "assets": [
+          {"name": "geoip.dat", "browser_download_url": "https://example.com/geoip.dat"},
+          {"name": "geosite.dat", "browser_download_url": "https://example.com/geosite.dat"}
+        ]
+      }
+    """.trimIndent()
+    val info = com.example.data.GeoFilesRepository.parseGitHubReleaseJson(json, "user/my-rules")
+    assertNotNull(info)
+    assertEquals("20261218", info?.tag)
+    assertEquals("https://example.com/geoip.dat", info?.geoipUrl)
+    assertEquals("https://example.com/geosite.dat", info?.geositeUrl)
+
+    assertEquals(true, com.example.data.GeoFilesRepository.isPackUpdateAvailable("20261210", "20261218"))
+    assertFalse(com.example.data.GeoFilesRepository.isPackUpdateAvailable("20261218", "20261218"))
+    assertFalse(com.example.data.GeoFilesRepository.isPackUpdateAvailable(null, "20261218"))
+  }
+
+  @Test
+  fun `GeoFilesRepository cleanupUnusedFiles deletes disabled rule files and legacy files`() {
+    val ctx = ApplicationProvider.getApplicationContext<Application>()
+    val repo = com.example.data.GeoFilesRepository(ctx)
+    val dir = repo.getGeoDatDir()
+    val keepRuSite = java.io.File(dir, com.example.model.GeoRoutingRules.FILE_GEOSITE_RU).apply { writeBytes(byteArrayOf(1, 2)) }
+    val keepRuIp = java.io.File(dir, com.example.model.GeoRoutingRules.FILE_GEOIP_RU).apply { writeBytes(byteArrayOf(1, 2)) }
+    val removeIr = java.io.File(dir, com.example.model.GeoRoutingRules.FILE_GEOIP_IR).apply { writeBytes(byteArrayOf(3, 4)) }
+    val removeLegacy = java.io.File(dir, "geoip.dat").apply { writeBytes(byteArrayOf(5, 6)) }
+    val removeTmp = java.io.File(dir, "geosite_cn.dat.tmp").apply { writeBytes(byteArrayOf(7)) }
+
+    repo.cleanupUnusedFiles(com.example.model.GeoRoutingRules(bypassRu = true))
+
+    assertEquals(true, keepRuSite.exists())
+    assertEquals(true, keepRuIp.exists())
+    assertFalse(removeIr.exists())
+    assertFalse(removeLegacy.exists())
+    assertFalse(removeTmp.exists())
+
+    // Disabling all rules deletes the remaining RU files too
+    repo.cleanupUnusedFiles(com.example.model.GeoRoutingRules())
+    assertFalse(keepRuSite.exists())
+    assertFalse(keepRuIp.exists())
+  }
+
+  @Test
+  fun `SettingsScreen hides geo source picker and disables update button when no updates`() {
+    val toggledRules = mutableListOf<Pair<com.example.model.GeoRoutingRule, Boolean>>()
+    val state = MainUiState(
+      geoPrefs = com.example.data.GeoPreferencesState(
+        routingRules = com.example.model.GeoRoutingRules(bypassRu = true),
+        packMeta = mapOf(
+          com.example.model.GeoPack.RU to com.example.data.GeoPackMeta(
+            downloadedTag = "20261218",
+            latestTag = "20261218",
+            repoUpdatedAtText = "18.12.2026 10:00",
+            lastLocalUpdateMs = 1_766_000_000_000L
+          )
+        ),
+        installedFileNames = setOf("geosite_ru.dat", "geoip_ru.dat"),
+        totalInstalledBytes = 2048L
+      )
+    )
+
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        com.example.ui.SettingsScreen(
+          uiState = state,
+          onBack = {},
+          onLoadInstalledApps = {},
+          onSelectRoutingMode = {},
+          onToggleAppPackage = {},
+          onSelectAllApps = {},
+          onClearSelectedApps = {},
+          onAppSearchQueryChange = {},
+          onReconnectVpn = {},
+          onToggleGeoRule = { rule, enabled -> toggledRules.add(rule to enabled) }
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_section_geo_header"))
+    composeTestRule.onNodeWithTag("settings_section_geo_header").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("geo_source_input").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("geo_add_card").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("geo_storage_usage_text").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("geo_update_button").performScrollTo().assertIsNotEnabled()
+    composeTestRule.onNodeWithTag("geo_rule_block_ads_card").performScrollTo().performClick()
+    assertEquals(listOf(com.example.model.GeoRoutingRule.BLOCK_ADS to true), toggledRules)
+  }
+
+  @Test
+  fun `VpnScreen shows geo update banner for outdated enabled pack and supports multi-select deletion`() {
+    val s1 = ServerConfig("s1", "Node One", VpnProtocol.VLESS, "1.1.1.1", 443, "vless://1", "1")
+    val s2 = ServerConfig("s2", "Node Two", VpnProtocol.TROJAN, "2.2.2.2", 443, "trojan://2", "2")
+    val deletedBatches = mutableListOf<Set<String>>()
+    var geoUpdateClicks = 0
+
+    val state = MainUiState(
+      servers = listOf(s1, s2),
+      selectedServerId = "s1",
+      geoPrefs = com.example.data.GeoPreferencesState(
+        routingRules = com.example.model.GeoRoutingRules(bypassRu = true),
+        packMeta = mapOf(
+          com.example.model.GeoPack.RU to com.example.data.GeoPackMeta(
+            downloadedTag = "20261210",
+            latestTag = "20261218",
+            repoUpdatedAtText = "18.12.2026 10:00",
+            lastLocalUpdateMs = 1_765_000_000_000L
+          )
+        ),
+        installedFileNames = setOf("geosite_ru.dat", "geoip_ru.dat"),
+        totalInstalledBytes = 4096L
+      )
+    )
+
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        VpnScreen(
+          uiState = state,
+          onRefresh = {},
+          onSelectServer = {},
+          onConnectClick = {},
+          onDisconnectClick = {},
+          onTestServerClick = {},
+          onTestAllClick = {},
+          onSearchQueryChange = {},
+          onProtocolFilterClick = {},
+          onDismissFetchError = {},
+          onClearActionMessage = {},
+          onDeleteServers = { deletedBatches.add(it) },
+          onUpdateGeoFiles = { geoUpdateClicks++ }
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("server_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("geo_update_banner"))
+    composeTestRule.onNodeWithTag("geo_update_banner").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("geo_update_banner_button").performClick()
+    assertEquals(1, geoUpdateClicks)
+
+    composeTestRule.onNodeWithTag("server_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("server_card_s1"))
+    composeTestRule.onNodeWithTag("server_card_s1").performTouchInput { longClick() }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("selection_action_bar").assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("server_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("server_card_s2"))
+    composeTestRule.onNodeWithTag("server_card_s2").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("selection_delete_button").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(listOf(setOf("s1", "s2")), deletedBatches)
+    composeTestRule.onNodeWithTag("selection_action_bar").assertDoesNotExist()
+  }
+
+  @Test
+  fun `XrayConfigBuilder emits ordered ext geo routing rules and filters missing tags`() {
+    val server = ServerConfig(
+      id = "s1",
+      name = "Test Node",
+      protocol = VpnProtocol.VLESS,
+      host = "1.2.3.4",
+      port = 443,
+      rawUri = "vless://uuid@1.2.3.4:443#Test",
+      credential = "uuid"
+    )
+    val rules = com.example.model.GeoRoutingRules(
+      blockAds = true,
+      bypassRu = true,
+      bypassIr = true,
+      bypassCn = true
+    )
+    val installedTags = com.example.model.GeoInstalledTags(
+      globalSiteTags = setOf("category-ads-all", "cn"),
+      cnIpTags = setOf("cn"),
+      ruSiteTags = setOf("category-ru", "ru-available-only-inside"),
+      ruIpTags = setOf("ru"),
+      irSiteTags = emptySet(),
+      irIpTags = emptySet()
+    )
+
+    val fullJson = XrayConfigBuilder.buildFullXrayJson(
+      server = server,
+      socksPort = 10808,
+      geoRoutingRules = rules,
+      installedGeoTags = installedTags
+    )
+    val routingRules = org.json.JSONObject(fullJson).getJSONObject("routing").getJSONArray("rules")
+    val tags = (0 until routingRules.length()).map { routingRules.getJSONObject(it).getString("outboundTag") }
+    assertEquals(listOf("dns-out", "direct", "block", "direct", "direct", "proxy"), tags)
+
+    val blockRule = routingRules.getJSONObject(2)
+    assertEquals("ext:geosite_global.dat:category-ads-all", blockRule.getJSONArray("domain").getString(0))
+
+    val directDomainRule = routingRules.getJSONObject(3)
+    val directDomains = (0 until directDomainRule.getJSONArray("domain").length())
+      .map { directDomainRule.getJSONArray("domain").getString(it) }
+    assertEquals(
+      listOf(
+        "ext:geosite_ru.dat:category-ru",
+        "ext:geosite_ru.dat:ru-available-only-inside",
+        "ext:geosite_global.dat:cn"
+      ),
+      directDomains
+    )
+    assertFalse(directDomainRule.has("ip"))
+
+    val directIpRule = routingRules.getJSONObject(4)
+    val directIps = (0 until directIpRule.getJSONArray("ip").length())
+      .map { directIpRule.getJSONArray("ip").getString(it) }
+    assertEquals(listOf("ext:geoip_ru.dat:ru", "ext:geoip_cn.dat:cn"), directIps)
+    assertFalse(directIpRule.has("domain"))
+  }
+
+  @Test
+  fun `GeoFilesRepository readAvailableGeoCategories parses protobuf dat entries`() {
+    fun encodeEntry(code: String, payloadBytes: ByteArray): ByteArray {
+      val codeBytes = code.toByteArray(Charsets.UTF_8)
+      val out = java.io.ByteArrayOutputStream()
+      val inner = java.io.ByteArrayOutputStream()
+      inner.write(0x0A) // field 1, wire type 2 (country_code)
+      inner.write(codeBytes.size)
+      inner.write(codeBytes)
+      inner.write(0x12) // field 2, wire type 2 (cidr/domain payload)
+      inner.write(payloadBytes.size)
+      inner.write(payloadBytes)
+      val innerBytes = inner.toByteArray()
+      out.write(0x0A) // outer field 1, wire type 2 (entry)
+      out.write(innerBytes.size)
+      out.write(innerBytes)
+      return out.toByteArray()
+    }
+
+    val tempFile = java.io.File.createTempFile("geo_test", ".dat")
+    try {
+      tempFile.outputStream().use { out ->
+        out.write(encodeEntry("RU", byteArrayOf(1, 2, 3, 4)))
+        out.write(encodeEntry("CATEGORY-ADS-ALL", byteArrayOf(5, 6, 7)))
+      }
+      val tags = com.example.data.GeoFilesRepository.readAvailableGeoCategories(tempFile)
+      assertEquals(setOf("ru", "category-ads-all"), tags)
+    } finally {
+      tempFile.delete()
+    }
+  }
+
+  @Test
+  fun `SettingsScreen enables update button when update available for enabled rule`() {
+    var updateClicks = 0
+    val state = MainUiState(
+      geoPrefs = com.example.data.GeoPreferencesState(
+        routingRules = com.example.model.GeoRoutingRules(bypassRu = true),
+        packMeta = mapOf(
+          com.example.model.GeoPack.RU to com.example.data.GeoPackMeta(
+            downloadedTag = "20261210",
+            latestTag = "20261218",
+            repoUpdatedAtText = "18.12.2026 10:00",
+            lastLocalUpdateMs = 1_765_000_000_000L
+          )
+        ),
+        installedFileNames = setOf("geosite_ru.dat", "geoip_ru.dat"),
+        totalInstalledBytes = 2048L
+      )
+    )
+
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        com.example.ui.SettingsScreen(
+          uiState = state,
+          onBack = {},
+          onLoadInstalledApps = {},
+          onSelectRoutingMode = {},
+          onToggleAppPackage = {},
+          onSelectAllApps = {},
+          onClearSelectedApps = {},
+          onAppSearchQueryChange = {},
+          onReconnectVpn = {},
+          onUpdateGeoFiles = { updateClicks++ }
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_section_geo_header"))
+    composeTestRule.onNodeWithTag("settings_section_geo_header").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("geo_update_button").performScrollTo().assertIsEnabled().performClick()
+    assertEquals(1, updateClicks)
   }
 }

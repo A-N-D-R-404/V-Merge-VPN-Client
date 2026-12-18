@@ -150,6 +150,99 @@ data class SubscriptionUpdatePreferences(
     val autoTestAfterUpdate: Boolean = false
 )
 
+data class GeoSource(
+    val repo: String,
+    val isBuiltIn: Boolean = false,
+    val customUrl: String? = null
+) {
+    val id: String
+        get() = customUrl?.trim()?.takeIf { it.isNotEmpty() } ?: repo.trim().lowercase(Locale.ROOT)
+
+    val displayName: String
+        get() = repo.ifBlank { customUrl.orEmpty() }
+}
+
+data class GeoReleaseInfo(
+    val tag: String,
+    val publishedAtRaw: String,
+    val publishedAtDisplay: String,
+    val geoipUrl: String,
+    val geositeUrl: String
+)
+
+enum class GeoPack(
+    val repo: String,
+    val shortLabel: String
+) {
+    GLOBAL(repo = "Loyalsoldier/v2ray-rules-dat", shortLabel = "Ads / CN"),
+    RU(repo = "runetfreedom/russia-v2ray-rules-dat", shortLabel = "RU"),
+    IR(repo = "Chocolate4U/Iran-v2ray-rules", shortLabel = "IR")
+}
+
+enum class GeoRoutingRule {
+    BLOCK_ADS,
+    BYPASS_RU,
+    BYPASS_IR,
+    BYPASS_CN
+}
+
+data class GeoRoutingRules(
+    val blockAds: Boolean = false,
+    val bypassRu: Boolean = false,
+    val bypassIr: Boolean = false,
+    val bypassCn: Boolean = false
+) {
+    val hasAnyEnabled: Boolean
+        get() = blockAds || bypassRu || bypassIr || bypassCn
+
+    val enabledCount: Int
+        get() = listOf(blockAds, bypassRu, bypassIr, bypassCn).count { it }
+
+    fun requiredPacks(): Set<GeoPack> = buildSet {
+        if (blockAds || bypassCn) add(GeoPack.GLOBAL)
+        if (bypassRu) add(GeoPack.RU)
+        if (bypassIr) add(GeoPack.IR)
+    }
+
+    fun requiredFileNames(): Set<String> = buildSet {
+        if (blockAds || bypassCn) add(FILE_GEOSITE_GLOBAL)
+        if (bypassCn) add(FILE_GEOIP_CN)
+        if (bypassRu) {
+            add(FILE_GEOSITE_RU)
+            add(FILE_GEOIP_RU)
+        }
+        if (bypassIr) {
+            add(FILE_GEOSITE_IR)
+            add(FILE_GEOIP_IR)
+        }
+    }
+
+    fun withRule(rule: GeoRoutingRule, enabled: Boolean): GeoRoutingRules = when (rule) {
+        GeoRoutingRule.BLOCK_ADS -> copy(blockAds = enabled)
+        GeoRoutingRule.BYPASS_RU -> copy(bypassRu = enabled)
+        GeoRoutingRule.BYPASS_IR -> copy(bypassIr = enabled)
+        GeoRoutingRule.BYPASS_CN -> copy(bypassCn = enabled)
+    }
+
+    companion object {
+        const val FILE_GEOSITE_GLOBAL = "geosite_global.dat"
+        const val FILE_GEOIP_CN = "geoip_cn.dat"
+        const val FILE_GEOSITE_RU = "geosite_ru.dat"
+        const val FILE_GEOIP_RU = "geoip_ru.dat"
+        const val FILE_GEOSITE_IR = "geosite_ir.dat"
+        const val FILE_GEOIP_IR = "geoip_ir.dat"
+    }
+}
+
+data class GeoInstalledTags(
+    val globalSiteTags: Set<String> = emptySet(),
+    val cnIpTags: Set<String> = emptySet(),
+    val ruSiteTags: Set<String> = emptySet(),
+    val ruIpTags: Set<String> = emptySet(),
+    val irSiteTags: Set<String> = emptySet(),
+    val irIpTags: Set<String> = emptySet()
+)
+
 sealed interface LatencyResult {
     data object Idle : LatencyResult
     data object Testing : LatencyResult

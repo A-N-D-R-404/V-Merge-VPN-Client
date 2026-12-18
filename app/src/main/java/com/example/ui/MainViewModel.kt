@@ -8,6 +8,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.example.data.CountryResolver
+import com.example.data.GeoFilesRepository
+import com.example.data.GeoPreferencesState
 import com.example.data.InstalledAppInfo
 import com.example.data.InstalledAppsRepository
 import com.example.data.NetworkStatusHelper
@@ -17,6 +19,7 @@ import com.example.model.AppLanguage
 import com.example.model.AppThemeMode
 import com.example.model.AutoUpdateFrequency
 import com.example.model.ConnectivityIssue
+import com.example.model.GeoRoutingRule
 import com.example.model.LatencyResult
 import com.example.model.ParseError
 import com.example.model.ServerConfig
@@ -91,7 +94,11 @@ data class MainUiState(
     val countryResolutionProgress: Int = 0,
     val countryResolutionTotal: Int = 0,
     val pendingConnectionServerUri: String? = null,
-    val awaitingSystemConsent: Boolean = false
+    val awaitingSystemConsent: Boolean = false,
+    val geoPrefs: GeoPreferencesState = GeoPreferencesState(),
+    val isUpdatingGeoFiles: Boolean = false,
+    val geoStatusMessage: String? = null,
+    val isGeoStatusError: Boolean = false
 ) {
     val visibleServers: List<ServerConfig>
         get() = if (excludedCountryCodes.isEmpty()) {
@@ -211,7 +218,9 @@ class MainViewModel(
     private val latencyTester: ServerLatencyTester,
     private val installedAppsRepository: InstalledAppsRepository =
         InstalledAppsRepository(application.applicationContext),
-    private val countryResolver: CountryResolver = CountryResolver()
+    private val countryResolver: CountryResolver = CountryResolver(),
+    private val geoFilesRepository: GeoFilesRepository =
+        GeoFilesRepository(application.applicationContext)
 ) : AndroidViewModel(application) {
 
     constructor(application: Application) : this(
@@ -219,7 +228,8 @@ class MainViewModel(
         repository = SubscriptionRepository(application.applicationContext),
         latencyTester = ServerLatencyTester(application.applicationContext),
         installedAppsRepository = InstalledAppsRepository(application.applicationContext),
-        countryResolver = CountryResolver()
+        countryResolver = CountryResolver(),
+        geoFilesRepository = GeoFilesRepository(application.applicationContext)
     )
 
     private val _uiState = MutableStateFlow(
@@ -457,7 +467,9 @@ class MainViewModel(
         observeThemeMode()
         observeAppLanguage()
         observePingCheckUrl()
+        observeGeoPrefs()
         loadCachedAndRefreshIfScheduled()
+        checkGeoFilesUpdate()
     }
 
     private fun localizedContext(language: AppLanguage = _uiState.value.appLanguage): Context {
@@ -1507,6 +1519,144 @@ class MainViewModel(
                     isActionSuccess = true
                 )
             )
+        }
+    }
+
+    fun deleteServers(serverIds: Set<String>) {
+        if (serverIds.isEmpty()) return
+        val lCtx = localizedContext()
+        val toRemove = (allLoadedServers.ifEmpty { _uiState.value.servers })
+            .filter { it.id in serverIds }
+        if (toRemove.isEmpty()) return
+        val removedIds = toRemove.map { it.id }.toSet()
+
+        _uiState.update { state ->
+            val remainingServers = state.servers.filterNot { it.id in removedIds }
+            val remainingLatencies = state.latencies.filterKeys { it !in removedIds }
+            val nextPinnedId = state.lastConnectedServerId
+                ?.takeIf { id -> remainingServers.any { it.id == id } }
+            val activeId = activeConnectionServer()?.id?.takeIf { it !in removedIds }
+            val nextSelectedId = state.selectedServerId
+                ?.takeIf { id -> remainingServers.any { it.id == id } }
+                ?: remainingServers.firstOrNull()?.id
+
+            if (allLoadedServers.isNotEmpty()) {
+                allLoadedServers = allLoadedServers.filterNot { it.id in removedIds }
+            }
+
+            sanitizeFilters(
+                state.copy(
+                    servers = remainingServers,
+                    latencies = remainingLatencies,
+                    selectedServerId = nextSelectedId,
+                    lastConnectedServerId = activeId ?: nextPinnedId,
+                    availableExclusionCountries = buildAvailableExclusionCountries(
+                        servers = allLoadedServers.ifEmpty { remainingServers },
+                        hostCountryCache = hostCountryCache,
+                        excludedCountryCodes = state.excludedCountryCodes,
+                        language = state.appLanguage
+                    ),
+                    actionMessage = lCtx.getString(R.string.msg_deleted_configs, removedIds.size),
+                    isActionSuccess = true
+                )
+            )
+        }
+
+        viewModelScope.launch {
+            repository.removeServersFromCache(toRemove)
+        }
+    }
+
+    private fun observeGeoPrefs() {
+        viewModelScope.launch {
+            geoFilesRepository.geoPreferencesFlow.collect { geoPrefs ->
+                _uiState.update { it.copy(geoPrefs = geoPrefs) }
+            }
+        }
+    }
+
+    fun setGeoRoutingRule(rule: GeoRoutingRule, enabled: Boolean) {
+        val optimisticRules = _uiState.value.geoPrefs.routingRules.withRule(rule, enabled)
+        _uiState.update { state ->
+            state.copy(
+                geoPrefs = state.geoPrefs.copy(routingRules = optimisticRules),
+                geoStatusMessage = null,
+                isGeoStatusError = false
+            )
+        }
+        viewModelScope.launch {
+            val savedRules = geoFilesRepository.setRoutingRule(rule, enabled)
+            if (enabled) {
+                syncGeoFilesInternal(rulesOverride = savedRules, onlyOutdatedOrMissing = true)
+            } else {
+                val lCtx = localizedContext()
+                _uiState.update {
+                    it.copy(
+                        geoStatusMessage = lCtx.getString(R.string.msg_geo_rule_removed),
+                        isGeoStatusError = false
+                    )
+                }
+            }
+        }
+    }
+
+    fun checkGeoFilesUpdate() {
+        viewModelScope.launch {
+            geoFilesRepository.checkUpdatesForActiveRules()
+        }
+    }
+
+    fun updateGeoFiles() {
+        syncGeoFilesInternal(rulesOverride = null, onlyOutdatedOrMissing = true)
+    }
+
+    private fun syncGeoFilesInternal(
+        rulesOverride: com.example.model.GeoRoutingRules?,
+        onlyOutdatedOrMissing: Boolean
+    ) {
+        if (_uiState.value.isUpdatingGeoFiles) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isUpdatingGeoFiles = true,
+                    geoStatusMessage = null,
+                    isGeoStatusError = false
+                )
+            }
+            val result = geoFilesRepository.syncAndUpdateActiveGeoFiles(
+                rulesOverride = rulesOverride,
+                onlyOutdatedOrMissing = onlyOutdatedOrMissing
+            )
+            val lCtx = localizedContext()
+            result.onSuccess { updatedInfos ->
+                val latestDisplay = updatedInfos.firstOrNull()?.publishedAtDisplay
+                val msg = if (latestDisplay != null) {
+                    lCtx.getString(R.string.msg_geo_updated, latestDisplay)
+                } else {
+                    lCtx.getString(R.string.settings_geo_update_button_none)
+                }
+                _uiState.update {
+                    it.copy(
+                        isUpdatingGeoFiles = false,
+                        geoStatusMessage = if (updatedInfos.isNotEmpty()) msg else null,
+                        isGeoStatusError = false,
+                        actionMessage = if (updatedInfos.isNotEmpty()) msg else it.actionMessage,
+                        isActionSuccess = if (updatedInfos.isNotEmpty()) true else it.isActionSuccess
+                    )
+                }
+            }.onFailure { err ->
+                val reason = err.message ?: "unknown error"
+                val msg = lCtx.getString(R.string.error_geo_update_failed, reason)
+                _uiState.update {
+                    it.copy(
+                        isUpdatingGeoFiles = false,
+                        geoStatusMessage = msg,
+                        isGeoStatusError = true,
+                        actionMessage = msg,
+                        isActionSuccess = false
+                    )
+                }
+            }
         }
     }
 

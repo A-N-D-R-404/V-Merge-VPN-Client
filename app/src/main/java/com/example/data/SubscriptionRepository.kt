@@ -480,26 +480,33 @@ class SubscriptionRepository(
     }
 
     suspend fun removeServerFromCache(server: ServerConfig) {
-        val targetBaseUri = server.rawUri.substringBefore('#').trim()
+        removeServersFromCache(listOf(server))
+    }
+
+    suspend fun removeServersFromCache(servers: List<ServerConfig>) {
+        if (servers.isEmpty()) return
+        val targetIds = servers.map { it.id }.toSet()
+        val targetRawUris = servers.map { it.rawUri.trim() }.filter { it.isNotEmpty() }.toSet()
+        val targetBaseUris = servers.map { it.rawUri.substringBefore('#').trim() }.filter { it.isNotEmpty() }.toSet()
         context.vpnPrefsDataStore.edit { prefs ->
             val currentRaw = prefs[KEY_CACHED_RAW_TEXT].orEmpty()
             if (currentRaw.isNotBlank()) {
                 val keptLines = currentRaw.lines().filter { line ->
                     val trimmed = line.trim()
                     if (trimmed.isEmpty()) return@filter false
-                    val matchesUri = trimmed == server.rawUri.trim() ||
-                        (targetBaseUri.isNotEmpty() && trimmed.substringBefore('#').trim() == targetBaseUri)
+                    val matchesUri = trimmed in targetRawUris ||
+                        trimmed.substringBefore('#').trim() in targetBaseUris
                     if (matchesUri) return@filter false
                     val parsedId = runCatching { ShareLinkParser.parseLine(trimmed)?.id }.getOrNull()
-                    parsedId != server.id
+                    parsedId !in targetIds
                 }
                 prefs[KEY_CACHED_RAW_TEXT] = keptLines.joinToString("\n")
             }
-            if (prefs[KEY_SELECTED_SERVER_ID] == server.id) {
+            if (prefs[KEY_SELECTED_SERVER_ID] in targetIds) {
                 prefs.remove(KEY_SELECTED_SERVER_ID)
             }
-            if (prefs[KEY_LAST_CONNECTED_SERVER_ID] == server.id ||
-                prefs[KEY_LAST_CONNECTED_RAW_URI] == server.rawUri
+            if (prefs[KEY_LAST_CONNECTED_SERVER_ID] in targetIds ||
+                prefs[KEY_LAST_CONNECTED_RAW_URI]?.trim() in targetRawUris
             ) {
                 prefs.remove(KEY_LAST_CONNECTED_SERVER_ID)
                 prefs.remove(KEY_LAST_CONNECTED_RAW_URI)

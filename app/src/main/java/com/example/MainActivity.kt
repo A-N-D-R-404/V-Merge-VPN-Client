@@ -276,7 +276,9 @@ class MainActivity : ComponentActivity() {
                             onChangePin = viewModel::changePinCode,
                             onRemovePin = viewModel::removePinCode,
                             onPingCheckUrlChange = viewModel::setPingCheckUrl,
-                            onOpenTelegramBot = { openExternalUrl(SubscriptionRepository.TELEGRAM_BOT_URL) }
+                            onOpenTelegramBot = { openExternalUrl(SubscriptionRepository.TELEGRAM_BOT_URL) },
+                            onToggleGeoRule = viewModel::setGeoRoutingRule,
+                            onUpdateGeoFiles = viewModel::updateGeoFiles
                         )
                     } else {
                         VpnScreen(
@@ -299,7 +301,16 @@ class MainActivity : ComponentActivity() {
                             onProtocolFilterClick = viewModel::selectProtocolFilter,
                             onCountryFilterClick = viewModel::selectCountryFilter,
                             onDismissFetchError = viewModel::dismissFetchError,
-                            onClearActionMessage = viewModel::clearActionMessage
+                            onClearActionMessage = viewModel::clearActionMessage,
+                            onDeleteServers = { deletedIds ->
+                                val activeId = (uiState.connectionState as? VpnConnectionState.Connected)?.server?.id
+                                    ?: (uiState.connectionState as? VpnConnectionState.Connecting)?.server?.id
+                                if (activeId != null && activeId in deletedIds) {
+                                    baseContext.startService(VpnTunnelService.createDisconnectIntent(baseContext))
+                                }
+                                viewModel.deleteServers(deletedIds)
+                            },
+                            onUpdateGeoFiles = viewModel::updateGeoFiles
                         )
                     }
                 }

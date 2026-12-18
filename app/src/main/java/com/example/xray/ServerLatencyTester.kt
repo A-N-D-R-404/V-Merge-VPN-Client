@@ -46,8 +46,8 @@ class ServerLatencyTester(private val context: Context) {
         const val TIMEOUT_MS = 8000L
         const val DEFAULT_CONCURRENT_TESTS = 1
         const val MIN_CONCURRENT_TESTS = 1
-        const val MAX_CONCURRENT_TESTS = 10
-        val CONCURRENT_TEST_PRESETS = listOf(1, 2, 3, 5, 10)
+        const val RECOMMENDED_MAX_CONCURRENT_TESTS = 5
+        const val MAX_CONCURRENT_TESTS = 50
         private const val BATCH_SIZE = MAX_CONCURRENT_TESTS
 
         private const val DNS_PROBE_HOST = "www.google.com"

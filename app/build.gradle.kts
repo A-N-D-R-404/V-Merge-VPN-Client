@@ -126,7 +126,8 @@ dependencies {
   implementation(libs.okhttp)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
-  implementation(libs.libxray)
+  // implementation(libs.libxray) // Replaced with official XTLS/libXray v26.11.9 AAR
+  implementation(files("libs/libXray-26.11.9.aar"))
   implementation(libs.hevtunnel)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)

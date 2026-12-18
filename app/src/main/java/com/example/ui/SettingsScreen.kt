@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
@@ -80,9 +81,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
+import com.example.data.GeoFilesRepository
 import com.example.model.AppLanguage
 import com.example.model.AppThemeMode
 import com.example.model.AutoUpdateFrequency
+import com.example.model.GeoRoutingRule
+import com.example.model.TrafficFormatter
 import com.example.model.VpnAppRoutingMode
 import com.example.model.VpnConnectionState
 import com.example.ui.theme.GhTheme
@@ -119,6 +123,8 @@ fun SettingsScreen(
     onRemovePin: (String) -> Boolean = { true },
     onPingCheckUrlChange: (String) -> Unit = {},
     onOpenTelegramBot: () -> Unit = {},
+    onToggleGeoRule: (GeoRoutingRule, Boolean) -> Unit = { _, _ -> },
+    onUpdateGeoFiles: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -128,6 +134,7 @@ fun SettingsScreen(
     var isRoutingExpanded by rememberSaveable { mutableStateOf(false) }
     var isTestingExpanded by rememberSaveable { mutableStateOf(false) }
     var isSecurityExpanded by rememberSaveable { mutableStateOf(false) }
+    var isGeoExpanded by rememberSaveable { mutableStateOf(false) }
     var isAboutExpanded by rememberSaveable { mutableStateOf(false) }
     var isAppsListExpanded by rememberSaveable { mutableStateOf(false) }
 
@@ -1125,6 +1132,50 @@ fun SettingsScreen(
                             }
                         }
                     }
+                }
+            }
+
+            item(key = "geo_header") {
+                val activeRulesCount = uiState.geoPrefs.routingRules.enabledCount
+                val storageText = TrafficFormatter.formatByteCount(
+                    uiState.geoPrefs.totalInstalledBytes,
+                    uiState.appLanguage
+                )
+                val geoSubtitle = buildString {
+                    if (activeRulesCount > 0) {
+                        append(stringResource(R.string.settings_geo_subtitle_rules_active, activeRulesCount))
+                    } else {
+                        append(stringResource(R.string.settings_geo_subtitle_off))
+                    }
+                    append(" • ")
+                    append(storageText)
+                    if (uiState.geoPrefs.hasUpdateAvailable) {
+                        append(" • ")
+                        append(stringResource(R.string.settings_geo_subtitle_update_ready))
+                    }
+                }
+                SectionHeaderRow(
+                    icon = Icons.Default.Public,
+                    title = stringResource(R.string.settings_section_geo_files),
+                    subtitle = geoSubtitle,
+                    expanded = isGeoExpanded,
+                    onToggle = { isGeoExpanded = !isGeoExpanded },
+                    iconTint = if (uiState.geoPrefs.hasUpdateAvailable) colors.blueAccent else colors.greenPrimary,
+                    modifier = Modifier.testTag("settings_section_geo_header")
+                )
+            }
+
+            item(key = "geo_content") {
+                AnimatedVisibility(
+                    visible = isGeoExpanded,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    GeoFilesSettingsCard(
+                        uiState = uiState,
+                        onToggleGeoRule = onToggleGeoRule,
+                        onUpdateGeoFiles = onUpdateGeoFiles
+                    )
                 }
             }
 

@@ -5,8 +5,10 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,10 +29,12 @@ import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircleOutline
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
@@ -578,6 +582,7 @@ internal fun ServerListCollapseHeader(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun RepoServerRow(
     server: ServerConfig,
@@ -588,11 +593,15 @@ internal fun RepoServerRow(
     latencyResult: LatencyResult,
     onSelectClick: () -> Unit,
     onTestClick: () -> Unit,
+    isMultiSelectMode: Boolean = false,
+    isCheckedForDeletion: Boolean = false,
+    onLongClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = GhTheme.colors
     val isTimeout = latencyResult is LatencyResult.Timeout
     val rowBg = when {
+        isCheckedForDeletion -> colors.redSubtle.copy(alpha = 0.6f)
         isActiveTunnel -> colors.greenSubtle
         isSelected -> colors.surfaceHover
         else -> colors.surface
@@ -602,7 +611,10 @@ internal fun RepoServerRow(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
-            .clickable(onClick = onSelectClick)
+            .combinedClickable(
+                onClick = onSelectClick,
+                onLongClick = onLongClick
+            )
             .testTag("server_card_${server.id}"),
         shape = RoundedCornerShape(20.dp),
         color = rowBg
@@ -620,6 +632,8 @@ internal fun RepoServerRow(
                     .clip(CircleShape)
                     .background(
                         when {
+                            isMultiSelectMode && isCheckedForDeletion -> colors.red
+                            isMultiSelectMode -> colors.surfaceElevated
                             isActiveTunnel -> colors.greenActive
                             isSelected -> colors.greenPrimary.copy(alpha = 0.22f)
                             else -> colors.surfaceElevated
@@ -627,11 +641,15 @@ internal fun RepoServerRow(
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                if (isSelected || isActiveTunnel) {
+                if ((isMultiSelectMode && isCheckedForDeletion) || (!isMultiSelectMode && (isSelected || isActiveTunnel))) {
                     Icon(
                         imageVector = Icons.Default.Check,
                         contentDescription = stringResource(R.string.label_selected_server),
-                        tint = if (isActiveTunnel) colors.onAccent else colors.greenText,
+                        tint = when {
+                            isMultiSelectMode && isCheckedForDeletion -> colors.onError
+                            isActiveTunnel -> colors.onAccent
+                            else -> colors.greenText
+                        },
                         modifier = Modifier.size(14.dp)
                     )
                 }
@@ -827,16 +845,160 @@ internal fun LatencyBadge(latencyResult: LatencyResult) {
 }
 
 @Composable
+internal fun SelectionActionBar(
+    selectedCount: Int,
+    onCancel: () -> Unit,
+    onSelectAll: () -> Unit,
+    onDeleteSelected: () -> Unit
+) {
+    val colors = GhTheme.colors
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = colors.surface,
+        tonalElevation = 2.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .testTag("selection_action_bar")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            IconButton(
+                onClick = onCancel,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("selection_cancel_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = stringResource(R.string.cd_cancel_selection),
+                    tint = colors.textEmphasis
+                )
+            }
+            Text(
+                text = stringResource(R.string.selection_count, selectedCount),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.textEmphasis,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("selection_count_text")
+            )
+            TextButton(
+                onClick = onSelectAll,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("selection_select_all_button")
+            ) {
+                Text(
+                    text = stringResource(R.string.action_select_all),
+                    color = colors.blueAccent
+                )
+            }
+            Button(
+                onClick = onDeleteSelected,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.redButton,
+                    contentColor = colors.onError
+                ),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("selection_delete_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.DeleteOutline,
+                    contentDescription = stringResource(R.string.cd_delete_selected_configs),
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.action_delete),
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
+        }
+    }
+}
+
+@Composable
 internal fun StatusBanners(
     uiState: MainUiState,
     showInvalidDetails: Boolean,
     onToggleInvalidDetails: () -> Unit,
     onRefresh: () -> Unit,
     onDismissFetchError: () -> Unit,
-    onClearActionMessage: () -> Unit
+    onClearActionMessage: () -> Unit,
+    onUpdateGeoFiles: () -> Unit = {}
 ) {
     val colors = GhTheme.colors
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (uiState.geoPrefs.hasUpdateAvailable) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = colors.blueAccent.copy(alpha = 0.14f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("geo_update_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Public,
+                        contentDescription = null,
+                        tint = colors.blueAccent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.banner_geo_update_available,
+                            uiState.geoPrefs.latestRepoUpdatedAtText.orEmpty(),
+                            uiState.geoPrefs.outdatedPacksSummary
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textEmphasis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = onUpdateGeoFiles,
+                        enabled = !uiState.isUpdatingGeoFiles,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.blueAccent,
+                            contentColor = colors.onAccent
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("geo_update_banner_button")
+                    ) {
+                        if (uiState.isUpdatingGeoFiles) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = colors.onAccent
+                            )
+                        } else {
+                            Text(
+                                text = stringResource(R.string.action_update_geo),
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
         if (uiState.connectionState is VpnConnectionState.KillSwitchActive) {
             Surface(
                 shape = RoundedCornerShape(18.dp),

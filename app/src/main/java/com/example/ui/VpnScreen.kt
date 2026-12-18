@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -83,11 +84,15 @@ fun VpnScreen(
     onCountryFilterClick: (String?) -> Unit = {},
     onDismissFetchError: () -> Unit,
     onClearActionMessage: () -> Unit,
+    onDeleteServers: (Set<String>) -> Unit = {},
+    onUpdateGeoFiles: () -> Unit = {},
     trafficFlow: StateFlow<VpnTrafficSnapshot>? = null,
     modifier: Modifier = Modifier
 ) {
     var showInvalidDetails by rememberSaveable { mutableStateOf(false) }
     var isServerListExpanded by rememberSaveable { mutableStateOf(true) }
+    var selectedIdsForDelete by remember { mutableStateOf(emptySet<String>()) }
+    val isSelectionMode = selectedIdsForDelete.isNotEmpty()
     val colors = GhTheme.colors
     val coroutineScope = rememberCoroutineScope()
     val narrowListState = rememberLazyListState()
@@ -118,8 +123,20 @@ fun VpnScreen(
     }
     val animateRows = filteredServers.size <= 60
 
-    BackHandler(enabled = showInvalidDetails) {
-        showInvalidDetails = false
+    val toggleSelection: (ServerConfig) -> Unit = { server ->
+        selectedIdsForDelete = if (server.id in selectedIdsForDelete) {
+            selectedIdsForDelete - server.id
+        } else {
+            selectedIdsForDelete + server.id
+        }
+    }
+
+    BackHandler(enabled = isSelectionMode || showInvalidDetails) {
+        if (isSelectionMode) {
+            selectedIdsForDelete = emptySet()
+        } else {
+            showInvalidDetails = false
+        }
     }
 
     Scaffold(
@@ -127,44 +144,67 @@ fun VpnScreen(
         contentWindowInsets = WindowInsets.safeDrawing,
         containerColor = colors.background,
         topBar = {
-            CenterAlignedTopAppBar(
-                title = {
-                    Text(
-                        text = stringResource(R.string.app_name_display),
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.textEmphasis,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                actions = {
-                    IconButton(
-                        onClick = onOpenSettingsClick,
-                        modifier = Modifier
-                            .padding(end = 6.dp)
-                            .minimumInteractiveComponentSize()
-                            .testTag("settings_button")
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(colors.surface),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Settings,
-                                contentDescription = stringResource(R.string.cd_settings),
-                                tint = colors.textEmphasis,
-                                modifier = Modifier.size(20.dp)
-                            )
+            if (isSelectionMode) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.background)
+                        .statusBarsPadding()
+                        .padding(top = 4.dp)
+                ) {
+                    SelectionActionBar(
+                        selectedCount = selectedIdsForDelete.size,
+                        onCancel = { selectedIdsForDelete = emptySet() },
+                        onSelectAll = {
+                            selectedIdsForDelete = filteredServers.map { it.id }.toSet()
+                        },
+                        onDeleteSelected = {
+                            val toDelete = selectedIdsForDelete
+                            selectedIdsForDelete = emptySet()
+                            onDeleteServers(toDelete)
                         }
-                    }
-                },
-                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                    containerColor = colors.background
+                    )
+                }
+            } else {
+                CenterAlignedTopAppBar(
+                    title = {
+                        Text(
+                            text = stringResource(R.string.app_name_display),
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.textEmphasis,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = onOpenSettingsClick,
+                            modifier = Modifier
+                                .padding(end = 6.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_button")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.surface),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Settings,
+                                    contentDescription = stringResource(R.string.cd_settings),
+                                    tint = colors.textEmphasis,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                        containerColor = colors.background
+                    )
                 )
-            )
+            }
         },
         bottomBar = {
             BottomConnectBar(
@@ -211,7 +251,8 @@ fun VpnScreen(
                             onToggleInvalidDetails = { showInvalidDetails = !showInvalidDetails },
                             onRefresh = onRefresh,
                             onDismissFetchError = onDismissFetchError,
-                            onClearActionMessage = onClearActionMessage
+                            onClearActionMessage = onClearActionMessage,
+                            onUpdateGeoFiles = onUpdateGeoFiles
                         )
                     }
                     Column(
@@ -244,8 +285,15 @@ fun VpnScreen(
                                 brokenServerCount = brokenServerCount,
                                 animateRows = animateRows,
                                 isExpanded = isServerListExpanded,
+                                isMultiSelectMode = isSelectionMode,
+                                selectedIdsForDelete = selectedIdsForDelete,
                                 onToggleExpanded = { isServerListExpanded = !isServerListExpanded },
-                                onSelectServer = onSelectServer,
+                                onSelectServer = { srv ->
+                                    if (isSelectionMode) toggleSelection(srv) else onSelectServer(srv)
+                                },
+                                onLongClickServer = { srv ->
+                                    selectedIdsForDelete = selectedIdsForDelete + srv.id
+                                },
                                 onTestServerClick = onTestServerClick,
                                 onRemoveBrokenClick = onRemoveBrokenClick,
                                 onRefresh = onRefresh,
@@ -310,7 +358,8 @@ fun VpnScreen(
                             onToggleInvalidDetails = { showInvalidDetails = !showInvalidDetails },
                             onRefresh = onRefresh,
                             onDismissFetchError = onDismissFetchError,
-                            onClearActionMessage = onClearActionMessage
+                            onClearActionMessage = onClearActionMessage,
+                            onUpdateGeoFiles = onUpdateGeoFiles
                         )
                     }
 
@@ -387,7 +436,14 @@ fun VpnScreen(
                                         isPinned = isPinned,
                                         isFastest = isFastestBadge,
                                         latencyResult = latencyResult,
-                                        onSelectClick = { onSelectServer(server) },
+                                        isMultiSelectMode = isSelectionMode,
+                                        isCheckedForDeletion = server.id in selectedIdsForDelete,
+                                        onSelectClick = {
+                                            if (isSelectionMode) toggleSelection(server) else onSelectServer(server)
+                                        },
+                                        onLongClick = {
+                                            selectedIdsForDelete = selectedIdsForDelete + server.id
+                                        },
                                         onTestClick = { onTestServerClick(server) },
                                         modifier = if (animateRows) {
                                             Modifier.animateItem(
@@ -421,8 +477,11 @@ private fun WideServerListContainer(
     brokenServerCount: Int,
     animateRows: Boolean,
     isExpanded: Boolean,
+    isMultiSelectMode: Boolean,
+    selectedIdsForDelete: Set<String>,
     onToggleExpanded: () -> Unit,
     onSelectServer: (ServerConfig) -> Unit,
+    onLongClickServer: (ServerConfig) -> Unit,
     onTestServerClick: (ServerConfig) -> Unit,
     onRemoveBrokenClick: () -> Unit,
     onRefresh: () -> Unit,
@@ -491,7 +550,10 @@ private fun WideServerListContainer(
                                 isPinned = isPinned,
                                 isFastest = isFastestBadge,
                                 latencyResult = latencyResult,
+                                isMultiSelectMode = isMultiSelectMode,
+                                isCheckedForDeletion = server.id in selectedIdsForDelete,
                                 onSelectClick = { onSelectServer(server) },
+                                onLongClick = { onLongClickServer(server) },
                                 onTestClick = { onTestServerClick(server) },
                                 modifier = if (animateRows) {
                                     Modifier.animateItem(

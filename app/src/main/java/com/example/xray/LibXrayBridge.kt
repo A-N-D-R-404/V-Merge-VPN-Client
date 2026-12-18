@@ -3,7 +3,6 @@ package com.example.xray
 import android.content.Context
 import android.system.Os
 import android.system.OsConstants
-import android.util.Base64
 import android.util.Log
 import go.Seq
 import libXray.DialerController
@@ -25,6 +24,12 @@ object LibXrayBridge {
 
     private const val TAG_XRAY_CONFIG = "XrayConfig"
     private const val TAG_GO_LOG = "GoLog"
+    private const val METHOD_GET_FREE_PORTS = "getFreePorts"
+    private const val METHOD_RUN_XRAY = "runXray"
+    private const val METHOD_STOP_XRAY = "stopXray"
+    private const val METHOD_XRAY_VERSION = "xrayVersion"
+    private const val METHOD_GET_XRAY_STATE = "getXrayState"
+    private const val ENV_XRAY_ASSET_DIR = "xray.location.asset"
     private val stderrFilterInstalled = AtomicBoolean(false)
 
     fun initContext(context: Context) {
@@ -79,10 +84,13 @@ object LibXrayBridge {
     }
 
     fun getVersion(): String = runCatching {
-        val encoded = LibXray.xrayVersion()
-        installStderrFilterOnce()
-        val res = decodeCallResponse(encoded)
-        if (res.success && res.data.isNotBlank()) res.data else "Xray-core"
+        val res = invokeMethod(METHOD_XRAY_VERSION)
+        if (res.success && res.data.isNotBlank()) {
+            val version = JSONObject(res.data).optString("version", "").trim()
+            if (version.isNotBlank()) version else "Xray-core"
+        } else {
+            "Xray-core"
+        }
     }.getOrDefault("Xray-core")
 
     fun registerSocketProtector(protectSocket: (Int) -> Boolean) {
@@ -113,9 +121,8 @@ object LibXrayBridge {
         if (count <= 0) return emptyList()
         val allocated = linkedSetOf<Int>()
         runCatching {
-            val encoded = LibXray.getFreePorts(count.toLong())
-            installStderrFilterOnce()
-            val decoded = decodeCallResponse(encoded)
+            val payload = JSONObject().put("count", count)
+            val decoded = invokeMethod(METHOD_GET_FREE_PORTS, payload)
             if (decoded.success && decoded.data.isNotBlank()) {
                 val obj = JSONObject(decoded.data)
                 val ports = obj.optJSONArray("ports")
@@ -144,10 +151,11 @@ object LibXrayBridge {
     fun startXrayFromJson(datDir: String, configJson: String): LibXrayCallResult {
         logRawConfig(configJson)
         return runCatching {
-            val requestBase64 = LibXray.newXrayRunFromJSONRequest(datDir, configJson)
-            installStderrFilterOnce()
-            val responseBase64 = LibXray.runXrayFromJSON(requestBase64)
-            val result = decodeCallResponse(responseBase64)
+            if (datDir.isNotBlank()) {
+                runCatching { Os.setenv(ENV_XRAY_ASSET_DIR, datDir, true) }
+            }
+            val payload = JSONObject().put("xrayJson", configJson)
+            val result = invokeMethod(METHOD_RUN_XRAY, payload)
             if (!result.success) {
                 runCatching { Log.e(TAG_XRAY_CONFIG, "Xray start failed: ${result.error}") }
             }
@@ -179,22 +187,44 @@ object LibXrayBridge {
 
     fun stopXray(): LibXrayCallResult {
         return runCatching {
-            decodeCallResponse(LibXray.stopXray())
+            invokeMethod(METHOD_STOP_XRAY)
         }.getOrElse { e ->
             LibXrayCallResult(success = false, error = e.message ?: "Failed to stop Xray core")
         }
     }
 
-    fun isRunning(): Boolean = runCatching { LibXray.getXrayState() }.getOrDefault(false)
+    fun isRunning(): Boolean = runCatching {
+        val result = invokeMethod(METHOD_GET_XRAY_STATE)
+        result.success && result.data.isNotBlank() && JSONObject(result.data).optBoolean("running", false)
+    }.getOrDefault(false)
 
-    private fun decodeCallResponse(encodedBase64: String?): LibXrayCallResult {
-        if (encodedBase64.isNullOrBlank()) {
+    internal fun buildInvokeRequestJson(method: String, payload: JSONObject? = null, apiVersion: Int = 3): String {
+        return JSONObject().apply {
+            put("apiVersion", apiVersion)
+            put("method", method)
+            if (payload != null) {
+                put("payload", payload)
+            }
+        }.toString()
+    }
+
+    private fun invokeMethod(method: String, payload: JSONObject? = null): LibXrayCallResult {
+        val requestJson = buildInvokeRequestJson(
+            method = method,
+            payload = payload,
+            apiVersion = LibXray.LibXrayAPIVersion.toInt()
+        )
+        val responseJson = LibXray.invoke(requestJson)
+        installStderrFilterOnce()
+        return decodeCallResponse(responseJson)
+    }
+
+    internal fun decodeCallResponse(rawJson: String?): LibXrayCallResult {
+        if (rawJson.isNullOrBlank()) {
             return LibXrayCallResult(success = false, error = "Empty response from LibXray")
         }
         return runCatching {
-            val jsonBytes = Base64.decode(encodedBase64.trim(), Base64.DEFAULT)
-            val jsonStr = String(jsonBytes, StandardCharsets.UTF_8)
-            val obj = JSONObject(jsonStr)
+            val obj = JSONObject(rawJson.trim())
             val success = obj.optBoolean("success", false)
             val rawData = obj.opt("data")?.takeIf { it != JSONObject.NULL }?.toString().orEmpty()
             val error = obj.optString("error", "")

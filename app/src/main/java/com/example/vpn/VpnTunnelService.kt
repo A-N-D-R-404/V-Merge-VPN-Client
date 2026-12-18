@@ -18,8 +18,10 @@ import androidx.core.app.ServiceCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.data.CountryResolver
+import com.example.data.GeoFilesRepository
 import com.example.data.SubscriptionRepository
 import com.example.model.AppLanguage
+import com.example.model.GeoRoutingRules
 import com.example.model.LatencyResult
 import com.example.model.ServerConfig
 import com.example.model.TrafficFormatter
@@ -317,18 +319,29 @@ class VpnTunnelService : VpnService() {
 
             LibXrayBridge.registerSocketProtector { fd -> protect(fd) }
 
+            val geoRepo = GeoFilesRepository(applicationContext)
+            val datDir = geoRepo.getGeoDatDir().absolutePath
+            val requestedGeoRules = runCatching { geoRepo.geoPreferencesFlow.first().routingRules }
+                .getOrDefault(GeoRoutingRules())
+            val installedGeoTags = if (requestedGeoRules.hasAnyEnabled) {
+                runCatching { geoRepo.readInstalledTagsForRules(requestedGeoRules) }.getOrNull()
+            } else {
+                null
+            }
+
             val socksPort = LibXrayBridge.allocateFreePort(10808)
             val xrayJson = runCatching {
                 XrayConfigBuilder.buildFullXrayJson(
                     server = server,
-                    socksPort = socksPort
+                    socksPort = socksPort,
+                    geoRoutingRules = if (installedGeoTags != null) requestedGeoRules else GeoRoutingRules(),
+                    installedGeoTags = installedGeoTags
                 )
             }.getOrElse { e ->
                 failAndStop(e.message ?: localizedCtx().getString(R.string.error_xray_start_failed), server)
                 return@launch
             }
 
-            val datDir = File(filesDir, "xray_dat").apply { mkdirs() }.absolutePath
             val startResult = LibXrayBridge.startXrayFromJson(datDir, xrayJson)
             if (!startResult.success || !LibXrayBridge.isRunning()) {
                 val msg = startResult.error.ifBlank {

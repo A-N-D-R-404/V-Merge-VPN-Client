@@ -1,5 +1,7 @@
 package com.example.xray
 
+import com.example.model.GeoInstalledTags
+import com.example.model.GeoRoutingRules
 import com.example.model.ServerConfig
 import com.example.model.VpnProtocol
 import com.example.parser.ShareLinkParser
@@ -25,7 +27,9 @@ object XrayConfigBuilder {
 
     fun buildFullXrayJson(
         server: ServerConfig,
-        socksPort: Int = 10808
+        socksPort: Int = 10808,
+        geoRoutingRules: GeoRoutingRules = GeoRoutingRules(),
+        installedGeoTags: GeoInstalledTags? = null
     ): String {
         val proxyOutbound = buildOutbound(server).apply {
             put("tag", TAG_PROXY)
@@ -85,6 +89,11 @@ object XrayConfigBuilder {
                         put("outboundTag", TAG_DNS_OUT)
                     })
                     put(privateIpDirectRule(TAG_SOCKS_IN))
+                    buildGeoRoutingRules(
+                        inboundTag = TAG_SOCKS_IN,
+                        geoRoutingRules = geoRoutingRules,
+                        installedGeoTags = installedGeoTags
+                    ).forEach { put(it) }
                     put(JSONObject().apply {
                         put("type", "field")
                         put("inboundTag", JSONArray().apply { put(TAG_SOCKS_IN) })
@@ -96,6 +105,80 @@ object XrayConfigBuilder {
         }
 
         return root.toString(2)
+    }
+
+    private fun buildGeoRoutingRules(
+        inboundTag: String,
+        geoRoutingRules: GeoRoutingRules,
+        installedGeoTags: GeoInstalledTags?
+    ): List<JSONObject> {
+        if (!geoRoutingRules.hasAnyEnabled) return emptyList()
+
+        fun hasTag(tags: Set<String>?, tag: String): Boolean =
+            installedGeoTags == null || (tags != null && tag.lowercase() in tags)
+
+        val rules = mutableListOf<JSONObject>()
+
+        if (geoRoutingRules.blockAds && hasTag(installedGeoTags?.globalSiteTags, "category-ads-all")) {
+            rules.add(JSONObject().apply {
+                put("type", "field")
+                put("inboundTag", JSONArray().apply { put(inboundTag) })
+                put("domain", JSONArray().apply {
+                    put("ext:${GeoRoutingRules.FILE_GEOSITE_GLOBAL}:category-ads-all")
+                })
+                put("outboundTag", TAG_BLOCK)
+            })
+        }
+
+        val directDomains = linkedSetOf<String>()
+        val directIps = linkedSetOf<String>()
+
+        if (geoRoutingRules.bypassRu) {
+            listOf("category-ru", "ru-available-only-inside").forEach { tag ->
+                if (hasTag(installedGeoTags?.ruSiteTags, tag)) {
+                    directDomains.add("ext:${GeoRoutingRules.FILE_GEOSITE_RU}:$tag")
+                }
+            }
+            if (hasTag(installedGeoTags?.ruIpTags, "ru")) {
+                directIps.add("ext:${GeoRoutingRules.FILE_GEOIP_RU}:ru")
+            }
+        }
+        if (geoRoutingRules.bypassIr) {
+            if (hasTag(installedGeoTags?.irSiteTags, "ir")) {
+                directDomains.add("ext:${GeoRoutingRules.FILE_GEOSITE_IR}:ir")
+            }
+            if (hasTag(installedGeoTags?.irIpTags, "ir")) {
+                directIps.add("ext:${GeoRoutingRules.FILE_GEOIP_IR}:ir")
+            }
+        }
+        if (geoRoutingRules.bypassCn) {
+            if (hasTag(installedGeoTags?.globalSiteTags, "cn")) {
+                directDomains.add("ext:${GeoRoutingRules.FILE_GEOSITE_GLOBAL}:cn")
+            }
+            if (hasTag(installedGeoTags?.cnIpTags, "cn")) {
+                directIps.add("ext:${GeoRoutingRules.FILE_GEOIP_CN}:cn")
+            }
+        }
+
+        // Emit domain and IP rules separately so Xray evaluates them as OR rather than AND.
+        if (directDomains.isNotEmpty()) {
+            rules.add(JSONObject().apply {
+                put("type", "field")
+                put("inboundTag", JSONArray().apply { put(inboundTag) })
+                put("domain", JSONArray(directDomains.toList()))
+                put("outboundTag", TAG_DIRECT)
+            })
+        }
+        if (directIps.isNotEmpty()) {
+            rules.add(JSONObject().apply {
+                put("type", "field")
+                put("inboundTag", JSONArray().apply { put(inboundTag) })
+                put("ip", JSONArray(directIps.toList()))
+                put("outboundTag", TAG_DIRECT)
+            })
+        }
+
+        return rules
     }
 
     private fun isIpAddressLiteral(host: String): Boolean {

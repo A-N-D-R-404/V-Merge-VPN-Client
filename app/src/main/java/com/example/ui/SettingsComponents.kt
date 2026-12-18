@@ -358,22 +358,36 @@ internal fun ExcludedCountryRow(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ConcurrentTestingCard(
     currentCount: Int,
     onSelectCount: (Int) -> Unit
 ) {
     val colors = GhTheme.colors
+    var draft by remember(currentCount) { mutableStateOf(currentCount.toString()) }
+    var showError by remember { mutableStateOf(false) }
+
+    fun applyDraft() {
+        val parsed = draft.trim().toIntOrNull()
+        if (parsed != null && parsed in ServerLatencyTester.MIN_CONCURRENT_TESTS..ServerLatencyTester.MAX_CONCURRENT_TESTS) {
+            showError = false
+            onSelectCount(parsed)
+        } else {
+            showError = true
+        }
+    }
+
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = colors.surface,
         tonalElevation = 0.dp,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("concurrency_card")
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
@@ -391,104 +405,95 @@ internal fun ConcurrentTestingCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = colors.surfaceElevated
-                ) {
-                    IconButton(
-                        onClick = {
-                            if (currentCount > ServerLatencyTester.MIN_CONCURRENT_TESTS) {
-                                onSelectCount(currentCount - 1)
-                            }
-                        },
-                        enabled = currentCount > ServerLatencyTester.MIN_CONCURRENT_TESTS,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("concurrency_decrease_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Remove,
-                            contentDescription = stringResource(R.string.cd_decrease_concurrency),
-                            tint = if (currentCount > ServerLatencyTester.MIN_CONCURRENT_TESTS) {
-                                colors.textEmphasis
-                            } else {
-                                colors.textSecondary.copy(alpha = 0.4f)
-                            }
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { input ->
+                        draft = input.filter { it.isDigit() }.take(3)
+                        showError = false
+                    },
+                    label = {
+                        Text(
+                            text = stringResource(
+                                R.string.settings_testing_concurrency_placeholder,
+                                ServerLatencyTester.MAX_CONCURRENT_TESTS
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                    }
-                }
-
-                Text(
-                    text = currentCount.toString(),
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = colors.greenText,
+                    },
+                    isError = showError,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = androidx.compose.ui.text.input.ImeAction.Done
+                    ),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                        onDone = { applyDraft() }
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = colors.greenPrimary,
+                        unfocusedBorderColor = Color.Transparent,
+                        errorBorderColor = colors.red,
+                        focusedContainerColor = colors.surfaceElevated,
+                        unfocusedContainerColor = colors.surfaceElevated,
+                        focusedTextColor = colors.textPrimary,
+                        unfocusedTextColor = colors.textPrimary,
+                        focusedLabelColor = colors.greenPrimary,
+                        unfocusedLabelColor = colors.textSecondary
+                    ),
                     modifier = Modifier
-                        .padding(horizontal = 8.dp)
-                        .testTag("concurrency_value_text")
+                        .weight(1f)
+                        .testTag("concurrency_input")
                 )
 
-                Surface(
+                Button(
+                    onClick = { applyDraft() },
                     shape = CircleShape,
-                    color = colors.surfaceElevated
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.greenPrimary,
+                        contentColor = colors.onAccent
+                    ),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("concurrency_save_button")
                 ) {
-                    IconButton(
-                        onClick = {
-                            if (currentCount < ServerLatencyTester.MAX_CONCURRENT_TESTS) {
-                                onSelectCount(currentCount + 1)
-                            }
-                        },
-                        enabled = currentCount < ServerLatencyTester.MAX_CONCURRENT_TESTS,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("concurrency_increase_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = stringResource(R.string.cd_increase_concurrency),
-                            tint = if (currentCount < ServerLatencyTester.MAX_CONCURRENT_TESTS) {
-                                colors.textEmphasis
-                            } else {
-                                colors.textSecondary.copy(alpha = 0.4f)
-                            }
-                        )
-                    }
+                    Text(text = stringResource(R.string.action_save))
                 }
             }
 
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ServerLatencyTester.CONCURRENT_TEST_PRESETS.forEach { preset ->
-                    val selected = currentCount == preset
-                    FilterChip(
-                        selected = selected,
-                        onClick = { onSelectCount(preset) },
-                        modifier = Modifier.testTag("concurrency_preset_$preset"),
-                        label = {
-                            Text(
-                                text = preset.toString(),
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        },
-                        shape = CircleShape,
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = colors.greenSubtle,
-                            selectedLabelColor = colors.greenText,
-                            containerColor = colors.surfaceElevated,
-                            labelColor = colors.textPrimary
-                        ),
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = selected,
-                            borderColor = Color.Transparent,
-                            selectedBorderColor = Color.Transparent
-                        )
-                    )
-                }
+            if (showError) {
+                Text(
+                    text = stringResource(
+                        R.string.settings_testing_concurrency_invalid,
+                        ServerLatencyTester.MIN_CONCURRENT_TESTS,
+                        ServerLatencyTester.MAX_CONCURRENT_TESTS
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.red,
+                    modifier = Modifier.testTag("concurrency_error_text")
+                )
+            } else {
+                Text(
+                    text = stringResource(R.string.settings_testing_concurrency_saved, currentCount),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.greenText,
+                    modifier = Modifier.testTag("concurrency_value_text")
+                )
             }
+
+            Text(
+                text = stringResource(
+                    R.string.settings_testing_concurrency_hint,
+                    ServerLatencyTester.MAX_CONCURRENT_TESTS,
+                    ServerLatencyTester.RECOMMENDED_MAX_CONCURRENT_TESTS
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+                modifier = Modifier.testTag("concurrency_hint_text")
+            )
         }
     }
 }
