@@ -30,6 +30,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 private val Context.geoPrefsDataStore by preferencesDataStore(name = "vmerge_geo_prefs")
@@ -99,6 +101,16 @@ class GeoFilesRepository(
         private val KEY_STORAGE_REVISION = longPreferencesKey("geo_storage_revision")
 
         private val LEGACY_FILES = setOf("geoip.dat", "geosite.dat")
+        private val activeTempPaths: MutableSet<String> = ConcurrentHashMap.newKeySet()
+        private val fileCommitLock = Any()
+
+        internal fun markTempFileActive(file: File) {
+            activeTempPaths.add(file.absolutePath)
+        }
+
+        internal fun unmarkTempFileActive(file: File) {
+            activeTempPaths.remove(file.absolutePath)
+        }
 
         val ALL_MANAGED_FILES: Set<String> = setOf(
             GeoRoutingRules.FILE_GEOSITE_GLOBAL,
@@ -362,13 +374,17 @@ class GeoFilesRepository(
     }
 
     fun cleanupUnusedFiles(rules: GeoRoutingRules) {
-        val dir = getGeoDatDir()
-        val keep = rules.requiredFileNames()
-        dir.listFiles()?.forEach { file ->
-            if (!file.isFile) return@forEach
-            val name = file.name
-            if (name.endsWith(".tmp") || (name in ALL_MANAGED_FILES && name !in keep)) {
-                runCatching { file.delete() }
+        synchronized(fileCommitLock) {
+            val dir = getGeoDatDir()
+            val keep = rules.requiredFileNames()
+            dir.listFiles()?.forEach { file ->
+                if (!file.isFile) return@forEach
+                val name = file.name
+                val isActiveTemp = file.absolutePath in activeTempPaths
+                if (isActiveTemp) return@forEach
+                if (name.endsWith(".tmp") || (name in ALL_MANAGED_FILES && name !in keep)) {
+                    runCatching { file.delete() }
+                }
             }
         }
     }
@@ -493,9 +509,21 @@ class GeoFilesRepository(
                     missingFiles
                 }
 
+                var downloadedAny = false
                 targetsToDownload.forEach { (fileName, isGeoIp) ->
                     val url = if (isGeoIp) info.geoipUrl else info.geositeUrl
-                    downloadFileAtomically(url, File(datDir, fileName))
+                    val committed = downloadFileAtomically(
+                        url = url,
+                        destination = File(datDir, fileName),
+                        shouldCommit = {
+                            fileName in geoPreferencesFlow.first().routingRules.requiredFileNames()
+                        }
+                    )
+                    if (committed) downloadedAny = true
+                }
+
+                if (!downloadedAny && targetsToDownload.isNotEmpty()) {
+                    return@forEach
                 }
 
                 val now = System.currentTimeMillis()
@@ -562,8 +590,15 @@ class GeoFilesRepository(
         }
     }
 
-    private fun downloadFileAtomically(url: String, destination: File) {
-        val tempFile = File(destination.parentFile, "${destination.name}.tmp")
+    private suspend fun downloadFileAtomically(
+        url: String,
+        destination: File,
+        shouldCommit: suspend () -> Boolean = { true }
+    ): Boolean {
+        val parentDir = destination.parentFile ?: getGeoDatDir()
+        parentDir.mkdirs()
+        val tempFile = File(parentDir, "${destination.name}.${UUID.randomUUID()}.tmp")
+        markTempFileActive(tempFile)
         val request = Request.Builder()
             .url(url)
             .get()
@@ -577,6 +612,7 @@ class GeoFilesRepository(
                     throw IOException("HTTP ${response.code}: ${response.message}")
                 }
                 val body = response.body ?: throw IOException("Empty response body for ${destination.name}")
+                parentDir.mkdirs()
                 tempFile.outputStream().use { output ->
                     body.byteStream().use { input ->
                         val copied = input.copyTo(output)
@@ -586,16 +622,32 @@ class GeoFilesRepository(
                     }
                 }
             }
-            if (destination.exists()) {
-                destination.delete()
+            if (!shouldCommit()) {
+                runCatching { tempFile.delete() }
+                return false
             }
-            if (!tempFile.renameTo(destination)) {
-                tempFile.copyTo(destination, overwrite = true)
-                tempFile.delete()
+            synchronized(fileCommitLock) {
+                parentDir.mkdirs()
+                if (!tempFile.isFile) {
+                    throw IOException("Temporary file missing after download: ${destination.name}")
+                }
+                if (destination.exists()) {
+                    destination.delete()
+                }
+                if (!tempFile.renameTo(destination)) {
+                    tempFile.copyTo(destination, overwrite = true)
+                    tempFile.delete()
+                }
             }
+            return true
         } catch (t: Throwable) {
             runCatching { tempFile.delete() }
             throw t
+        } finally {
+            unmarkTempFileActive(tempFile)
+            if (tempFile.exists()) {
+                runCatching { tempFile.delete() }
+            }
         }
     }
 }

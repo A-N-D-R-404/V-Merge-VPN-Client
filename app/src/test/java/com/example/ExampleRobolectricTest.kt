@@ -2388,19 +2388,28 @@ class ExampleRobolectricTest {
     val removeIr = java.io.File(dir, com.example.model.GeoRoutingRules.FILE_GEOIP_IR).apply { writeBytes(byteArrayOf(3, 4)) }
     val removeLegacy = java.io.File(dir, "geoip.dat").apply { writeBytes(byteArrayOf(5, 6)) }
     val removeTmp = java.io.File(dir, "geosite_cn.dat.tmp").apply { writeBytes(byteArrayOf(7)) }
+    val activeTmp = java.io.File(dir, "geosite_ru.dat.inflight.tmp").apply { writeBytes(byteArrayOf(8)) }
+    com.example.data.GeoFilesRepository.markTempFileActive(activeTmp)
 
-    repo.cleanupUnusedFiles(com.example.model.GeoRoutingRules(bypassRu = true))
+    try {
+      repo.cleanupUnusedFiles(com.example.model.GeoRoutingRules(bypassRu = true))
 
-    assertEquals(true, keepRuSite.exists())
-    assertEquals(true, keepRuIp.exists())
-    assertFalse(removeIr.exists())
-    assertFalse(removeLegacy.exists())
-    assertFalse(removeTmp.exists())
+      assertEquals(true, keepRuSite.exists())
+      assertEquals(true, keepRuIp.exists())
+      assertEquals(true, activeTmp.exists())
+      assertFalse(removeIr.exists())
+      assertFalse(removeLegacy.exists())
+      assertFalse(removeTmp.exists())
 
-    // Disabling all rules deletes the remaining RU files too
-    repo.cleanupUnusedFiles(com.example.model.GeoRoutingRules())
-    assertFalse(keepRuSite.exists())
-    assertFalse(keepRuIp.exists())
+      // Disabling all rules deletes the remaining RU files too, but still preserves active in-flight temp file
+      repo.cleanupUnusedFiles(com.example.model.GeoRoutingRules())
+      assertFalse(keepRuSite.exists())
+      assertFalse(keepRuIp.exists())
+      assertEquals(true, activeTmp.exists())
+    } finally {
+      com.example.data.GeoFilesRepository.unmarkTempFileActive(activeTmp)
+      activeTmp.delete()
+    }
   }
 
   @Test
