@@ -86,7 +86,7 @@ data class MainUiState(
     val autoSwitchOnFailure: Boolean = false,
     val excludedCountryCodes: Set<String> = emptySet(),
     val availableExclusionCountries: List<Pair<String, String>> = emptyList(),
-    val themeMode: AppThemeMode = AppThemeMode.DARK,
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val appLanguage: AppLanguage = AppLanguage.systemDefault(),
     val killSwitchEnabled: Boolean = false,
     val killSwitchConflictMessage: String? = null,
@@ -94,6 +94,8 @@ data class MainUiState(
     val isPinEnabled: Boolean = false,
     val isAppUnlocked: Boolean = true,
     val isPinStateResolved: Boolean = true,
+    val isUserAgreementAccepted: Boolean = true,
+    val isUserAgreementResolved: Boolean = true,
     val isResolvingCountries: Boolean = false,
     val countryResolutionProgress: Int = 0,
     val countryResolutionTotal: Int = 0,
@@ -243,10 +245,7 @@ class MainViewModel(
 
     private val _uiState = MutableStateFlow(
         MainUiState(
-            themeMode = AppThemeMode.systemDefault(
-                (application.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-                    Configuration.UI_MODE_NIGHT_YES
-            ),
+            themeMode = AppThemeMode.SYSTEM,
             isPresenceConfigured = onlinePresenceRepository.isConfigured
         )
     )
@@ -468,7 +467,12 @@ class MainViewModel(
     }
 
     init {
-        _uiState.update { it.copy(isPinStateResolved = false) }
+        _uiState.update {
+            it.copy(
+                isPinStateResolved = false,
+                isUserAgreementResolved = false
+            )
+        }
         observeVpnState()
         observeLatencySnapshots()
         observeRoutingPrefs()
@@ -476,6 +480,7 @@ class MainViewModel(
         observeConcurrentTests()
         observeAutoSwitchAndExclusions()
         observeSecurityAndAdvancedPrefs()
+        observeUserAgreement()
         observeThemeMode()
         observeAppLanguage()
         observePingCheckUrl()
@@ -486,6 +491,30 @@ class MainViewModel(
 
     private fun localizedContext(language: AppLanguage = _uiState.value.appLanguage): Context {
         return SubscriptionRepository.createLocalizedContext(getApplication(), language)
+    }
+
+    private fun localizeRepositoryError(err: Throwable, lCtx: Context): String {
+        val raw = err.message?.trim().orEmpty()
+        if (raw.isEmpty()) return lCtx.getString(R.string.error_unknown)
+        return when {
+            raw == "Empty response from subscription source" ->
+                lCtx.getString(R.string.error_empty_subscription_response)
+            raw.startsWith("Invalid release metadata from ") ->
+                lCtx.getString(R.string.error_invalid_geo_metadata, raw.removePrefix("Invalid release metadata from "))
+            raw.startsWith("Empty response body for ") ->
+                lCtx.getString(R.string.error_empty_response_body, raw.removePrefix("Empty response body for "))
+            raw.startsWith("Downloaded ") && raw.endsWith(" is empty") ->
+                lCtx.getString(
+                    R.string.error_downloaded_file_empty,
+                    raw.removePrefix("Downloaded ").removeSuffix(" is empty")
+                )
+            raw.startsWith("Temporary file missing after download: ") ->
+                lCtx.getString(
+                    R.string.error_temp_file_missing,
+                    raw.removePrefix("Temporary file missing after download: ")
+                )
+            else -> raw
+        }
     }
 
     private fun observePingCheckUrl() {
@@ -578,6 +607,31 @@ class MainViewModel(
             repository.themeModeFlow.collect { mode ->
                 _uiState.update { it.copy(themeMode = mode) }
             }
+        }
+    }
+
+    private fun observeUserAgreement() {
+        viewModelScope.launch {
+            repository.userAgreementAcceptedFlow.collect { accepted ->
+                _uiState.update {
+                    it.copy(
+                        isUserAgreementAccepted = accepted,
+                        isUserAgreementResolved = true
+                    )
+                }
+            }
+        }
+    }
+
+    fun acceptUserAgreement() {
+        _uiState.update {
+            it.copy(
+                isUserAgreementAccepted = true,
+                isUserAgreementResolved = true
+            )
+        }
+        viewModelScope.launch {
+            repository.saveUserAgreementAccepted(true)
         }
     }
 
@@ -675,12 +729,17 @@ class MainViewModel(
                             }
                         }
                     }
+                    val languageChanged = state.appLanguage != language
                     sanitizeFilters(
                         state.copy(
                             appLanguage = language,
                             servers = retranslatedVisible,
                             connectionState = updatedConn,
                             countryFilter = nextCountryFilter,
+                            actionMessage = if (languageChanged) null else state.actionMessage,
+                            fetchError = if (languageChanged) null else state.fetchError,
+                            geoStatusMessage = if (languageChanged) null else state.geoStatusMessage,
+                            killSwitchConflictMessage = if (languageChanged) null else state.killSwitchConflictMessage,
                             availableExclusionCountries = buildAvailableExclusionCountries(
                                 servers = retranslatedAll.ifEmpty { retranslatedVisible },
                                 hostCountryCache = hostCountryCache,
@@ -1174,7 +1233,7 @@ class MainViewModel(
                         isResolvingCountries = false,
                         fetchError = lCtx.getString(
                             R.string.error_fetch_failed,
-                            err.message ?: err.javaClass.simpleName
+                            localizeRepositoryError(err, lCtx)
                         )
                     )
                 }
@@ -1699,7 +1758,7 @@ class MainViewModel(
                     )
                 }
             }.onFailure { err ->
-                val reason = err.message ?: "unknown error"
+                val reason = localizeRepositoryError(err, lCtx)
                 val msg = lCtx.getString(R.string.error_geo_update_failed, reason)
                 _uiState.update {
                     it.copy(

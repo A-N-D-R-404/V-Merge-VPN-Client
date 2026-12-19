@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -55,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -95,6 +97,7 @@ fun VpnScreen(
 ) {
     var showInvalidDetails by rememberSaveable { mutableStateOf(false) }
     var isServerListExpanded by rememberSaveable { mutableStateOf(true) }
+    var showOnlineInfoDialog by rememberSaveable { mutableStateOf(false) }
     var selectedIdsForDelete by remember { mutableStateOf(emptySet<String>()) }
     val isSelectionMode = selectedIdsForDelete.isNotEmpty()
     val colors = GhTheme.colors
@@ -189,40 +192,55 @@ fun VpnScreen(
                             } else {
                                 colors.textSecondary.copy(alpha = 0.6f)
                             }
-                            Row(
+                            Box(
                                 modifier = Modifier
-                                    .padding(start = 8.dp)
-                                    .height(36.dp)
+                                    .padding(start = 6.dp)
+                                    .minimumInteractiveComponentSize()
                                     .clip(RoundedCornerShape(50))
-                                    .background(colors.surface)
-                                    .padding(horizontal = 10.dp)
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClick = { showOnlineInfoDialog = true }
+                                    )
                                     .semantics(mergeDescendants = true) {
                                         contentDescription = cdText
                                     }
                                     .testTag("online_users_badge"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                contentAlignment = Alignment.Center
                             ) {
-                                Box(
+                                Row(
                                     modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(dotColor)
-                                )
-                                Icon(
-                                    imageVector = Icons.Rounded.People,
-                                    contentDescription = null,
-                                    tint = colors.textSecondary,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Text(
-                                    text = if (count != null) formatCompactCount(count) else "—",
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontWeight = FontWeight.SemiBold
-                                    ),
-                                    color = if (count != null) colors.textEmphasis else colors.textSecondary,
-                                    maxLines = 1
-                                )
+                                        .height(36.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(colors.surface)
+                                        .padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(dotColor)
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.People,
+                                        contentDescription = null,
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = if (count != null) {
+                                            formatCompactCount(count)
+                                        } else {
+                                            "—"
+                                        },
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = if (count != null) colors.textEmphasis else colors.textSecondary,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
                     },
@@ -526,6 +544,13 @@ fun VpnScreen(
             }
         }
     }
+
+    if (showOnlineInfoDialog) {
+        OnlineUsersInfoDialog(
+            onlineUsersCount = uiState.onlineUsersCount,
+            onDismiss = { showOnlineInfoDialog = false }
+        )
+    }
 }
 
 @Composable
@@ -632,11 +657,18 @@ private fun WideServerListContainer(
     }
 }
 
+@Composable
 private fun formatCompactCount(count: Int): String {
     return when {
-        count >= 1_000_000 -> String.format(java.util.Locale.US, "%.1fM", count / 1_000_000f)
-        count >= 10_000 -> "${count / 1_000}K"
-        count >= 1_000 -> String.format(java.util.Locale.US, "%.1fK", count / 1_000f)
+        count >= 1_000_000 -> stringResource(
+            R.string.count_format_million_decimal,
+            count / 1_000_000f
+        )
+        count >= 10_000 -> stringResource(R.string.count_format_thousand_int, count / 1_000)
+        count >= 1_000 -> stringResource(
+            R.string.count_format_thousand_decimal,
+            count / 1_000f
+        )
         else -> count.toString()
     }
 }

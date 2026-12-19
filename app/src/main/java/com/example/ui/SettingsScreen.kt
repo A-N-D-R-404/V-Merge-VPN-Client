@@ -125,13 +125,14 @@ fun SettingsScreen(
     onOpenTelegramBot: () -> Unit = {},
     onToggleGeoRule: (GeoRoutingRule, Boolean) -> Unit = { _, _ -> },
     onUpdateGeoFiles: () -> Unit = {},
+    initialExpandRouting: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
 
     // Consolidated HyperOS preference groups
     var isAppearanceExpanded by rememberSaveable { mutableStateOf(false) }
-    var isRoutingExpanded by rememberSaveable { mutableStateOf(false) }
+    var isRoutingExpanded by rememberSaveable(initialExpandRouting) { mutableStateOf(initialExpandRouting) }
     var isTestingExpanded by rememberSaveable { mutableStateOf(false) }
     var isSecurityExpanded by rememberSaveable { mutableStateOf(false) }
     var isGeoExpanded by rememberSaveable { mutableStateOf(false) }
@@ -163,6 +164,7 @@ fun SettingsScreen(
     }
 
     val themeModeName = when (uiState.themeMode) {
+        AppThemeMode.SYSTEM -> stringResource(R.string.settings_theme_system_title)
         AppThemeMode.LIGHT -> stringResource(R.string.settings_theme_light_title)
         AppThemeMode.DARK -> stringResource(R.string.settings_theme_dark_title)
     }
@@ -270,150 +272,152 @@ fun SettingsScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 1. Appearance & Language (Light/Dark only + system Material You + Language)
-            item(key = "appearance_header") {
-                SectionHeaderRow(
-                    icon = Icons.Default.Palette,
-                    title = stringResource(R.string.settings_section_appearance),
-                    subtitle = appearanceSubtitle,
-                    expanded = isAppearanceExpanded,
-                    onToggle = { isAppearanceExpanded = !isAppearanceExpanded },
-                    iconTint = colors.greenPrimary,
-                    modifier = Modifier.testTag("settings_section_appearance_header")
-                )
-            }
+            // 1. Appearance & Language (System/Light/Dark + Material You + Language)
+            item(key = "appearance_section") {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SectionHeaderRow(
+                        icon = Icons.Default.Palette,
+                        title = stringResource(R.string.settings_section_appearance),
+                        subtitle = appearanceSubtitle,
+                        expanded = isAppearanceExpanded,
+                        onToggle = { isAppearanceExpanded = !isAppearanceExpanded },
+                        iconTint = colors.greenPrimary,
+                        modifier = Modifier.testTag("settings_section_appearance_header")
+                    )
 
-            item(key = "appearance_content") {
-                AnimatedVisibility(
-                    visible = isAppearanceExpanded,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(bottom = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        HyperOsSubSectionLabel(text = stringResource(R.string.settings_theme_label))
-
-                        RadioOptionCard(
-                            title = stringResource(R.string.settings_theme_light_title),
-                            description = stringResource(R.string.settings_theme_light_desc),
-                            selected = uiState.themeMode == AppThemeMode.LIGHT,
-                            onClick = { onSelectThemeMode(AppThemeMode.LIGHT) },
-                            modifier = Modifier.testTag("theme_mode_light")
-                        )
-                        RadioOptionCard(
-                            title = stringResource(R.string.settings_theme_dark_title),
-                            description = stringResource(R.string.settings_theme_dark_desc),
-                            selected = uiState.themeMode == AppThemeMode.DARK,
-                            onClick = { onSelectThemeMode(AppThemeMode.DARK) },
-                            modifier = Modifier.testTag("theme_mode_dark")
-                        )
-
-                        Text(
-                            text = stringResource(R.string.settings_theme_system_colors_hint),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textSecondary,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                        )
-
-                        HyperOsSubSectionLabel(text = stringResource(R.string.settings_section_language))
-
-                        RadioOptionCard(
-                            title = stringResource(R.string.settings_lang_russian_title),
-                            description = stringResource(R.string.settings_lang_russian_desc),
-                            selected = uiState.appLanguage == AppLanguage.RUSSIAN,
-                            onClick = { onSelectAppLanguage(AppLanguage.RUSSIAN) },
-                            modifier = Modifier.testTag("lang_ru")
-                        )
-                        RadioOptionCard(
-                            title = stringResource(R.string.settings_lang_english_title),
-                            description = stringResource(R.string.settings_lang_english_desc),
-                            selected = uiState.appLanguage == AppLanguage.ENGLISH,
-                            onClick = { onSelectAppLanguage(AppLanguage.ENGLISH) },
-                            modifier = Modifier.testTag("lang_en")
-                        )
-                    }
-                }
-            }
-
-            // 2. Routing & Servers (App Routing + App List + Auto-Switch + Excluded Countries)
-            item(key = "routing_header") {
-                SectionHeaderRow(
-                    icon = Icons.Default.Tune,
-                    title = stringResource(R.string.settings_section_routing_and_autoswitch),
-                    subtitle = routingGroupSubtitle,
-                    expanded = isRoutingExpanded,
-                    onToggle = { isRoutingExpanded = !isRoutingExpanded },
-                    iconTint = colors.blueAccent,
-                    modifier = Modifier.testTag("settings_section_routing_header")
-                )
-            }
-
-            if (uiState.connectionState is VpnConnectionState.Connected) {
-                item(key = "reconnect_hint") {
                     AnimatedVisibility(
-                        visible = isRoutingExpanded,
+                        visible = isAppearanceExpanded,
                         enter = expandVertically() + fadeIn(),
                         exit = shrinkVertically() + fadeOut()
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = colors.yellowSubtle,
-                            modifier = Modifier.fillMaxWidth()
+                        Column(
+                            modifier = Modifier.padding(top = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.settings_reconnect_hint),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = colors.yellow,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                TextButton(onClick = onReconnectVpn) {
-                                    Icon(
-                                        imageVector = Icons.Default.Refresh,
-                                        contentDescription = null,
-                                        tint = colors.textEmphasis,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = stringResource(R.string.action_reconnect),
-                                        color = colors.textEmphasis
-                                    )
-                                }
-                            }
+                            HyperOsSubSectionLabel(text = stringResource(R.string.settings_theme_label))
+
+                            RadioOptionCard(
+                                title = stringResource(R.string.settings_theme_system_title),
+                                description = stringResource(R.string.settings_theme_system_desc),
+                                selected = uiState.themeMode == AppThemeMode.SYSTEM,
+                                onClick = { onSelectThemeMode(AppThemeMode.SYSTEM) },
+                                modifier = Modifier.testTag("theme_mode_system")
+                            )
+                            RadioOptionCard(
+                                title = stringResource(R.string.settings_theme_light_title),
+                                description = stringResource(R.string.settings_theme_light_desc),
+                                selected = uiState.themeMode == AppThemeMode.LIGHT,
+                                onClick = { onSelectThemeMode(AppThemeMode.LIGHT) },
+                                modifier = Modifier.testTag("theme_mode_light")
+                            )
+                            RadioOptionCard(
+                                title = stringResource(R.string.settings_theme_dark_title),
+                                description = stringResource(R.string.settings_theme_dark_desc),
+                                selected = uiState.themeMode == AppThemeMode.DARK,
+                                onClick = { onSelectThemeMode(AppThemeMode.DARK) },
+                                modifier = Modifier.testTag("theme_mode_dark")
+                            )
+
+                            Text(
+                                text = stringResource(R.string.settings_theme_system_colors_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+
+                            HyperOsSubSectionLabel(text = stringResource(R.string.settings_section_language))
+
+                            RadioOptionCard(
+                                title = stringResource(R.string.settings_lang_russian_title),
+                                description = stringResource(R.string.settings_lang_russian_desc),
+                                selected = uiState.appLanguage == AppLanguage.RUSSIAN,
+                                onClick = { onSelectAppLanguage(AppLanguage.RUSSIAN) },
+                                modifier = Modifier.testTag("lang_ru")
+                            )
+                            RadioOptionCard(
+                                title = stringResource(R.string.settings_lang_english_title),
+                                description = stringResource(R.string.settings_lang_english_desc),
+                                selected = uiState.appLanguage == AppLanguage.ENGLISH,
+                                onClick = { onSelectAppLanguage(AppLanguage.ENGLISH) },
+                                modifier = Modifier.testTag("lang_en")
+                            )
                         }
                     }
                 }
             }
 
-            item(key = "routing_mode_cards") {
-                AnimatedVisibility(
-                    visible = isRoutingExpanded,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HyperOsSubSectionLabel(text = stringResource(R.string.settings_section_routing))
-                        RadioOptionCard(
-                            title = stringResource(R.string.settings_routing_all_title),
-                            description = stringResource(R.string.settings_routing_all_desc),
-                            selected = uiState.routingMode == VpnAppRoutingMode.ALL_APPS,
-                            onClick = { onSelectRoutingMode(VpnAppRoutingMode.ALL_APPS) },
-                            modifier = Modifier.testTag("routing_mode_all")
-                        )
-                        RadioOptionCard(
-                            title = stringResource(R.string.settings_routing_selected_title),
-                            description = stringResource(R.string.settings_routing_selected_desc),
-                            selected = uiState.routingMode == VpnAppRoutingMode.SELECTED_APPS,
-                            onClick = { onSelectRoutingMode(VpnAppRoutingMode.SELECTED_APPS) },
-                            modifier = Modifier.testTag("routing_mode_selected")
-                        )
+            // 2. Routing & Servers (App Routing + App List + Auto-Switch + Excluded Countries)
+            item(key = "routing_section") {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SectionHeaderRow(
+                        icon = Icons.Default.Tune,
+                        title = stringResource(R.string.settings_section_routing_and_autoswitch),
+                        subtitle = routingGroupSubtitle,
+                        expanded = isRoutingExpanded,
+                        onToggle = { isRoutingExpanded = !isRoutingExpanded },
+                        iconTint = colors.blueAccent,
+                        modifier = Modifier.testTag("settings_section_routing_header")
+                    )
+
+                    AnimatedVisibility(
+                        visible = isRoutingExpanded,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(top = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (uiState.connectionState is VpnConnectionState.Connected) {
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = colors.yellowSubtle,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.settings_reconnect_hint),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = colors.yellow,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        TextButton(onClick = onReconnectVpn) {
+                                            Icon(
+                                                imageVector = Icons.Default.Refresh,
+                                                contentDescription = null,
+                                                tint = colors.textEmphasis,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = stringResource(R.string.action_reconnect),
+                                                color = colors.textEmphasis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            HyperOsSubSectionLabel(text = stringResource(R.string.settings_section_routing))
+                            RadioOptionCard(
+                                title = stringResource(R.string.settings_routing_all_title),
+                                description = stringResource(R.string.settings_routing_all_desc),
+                                selected = uiState.routingMode == VpnAppRoutingMode.ALL_APPS,
+                                onClick = { onSelectRoutingMode(VpnAppRoutingMode.ALL_APPS) },
+                                modifier = Modifier.testTag("routing_mode_all")
+                            )
+                            RadioOptionCard(
+                                title = stringResource(R.string.settings_routing_selected_title),
+                                description = stringResource(R.string.settings_routing_selected_desc),
+                                selected = uiState.routingMode == VpnAppRoutingMode.SELECTED_APPS,
+                                onClick = { onSelectRoutingMode(VpnAppRoutingMode.SELECTED_APPS) },
+                                modifier = Modifier.testTag("routing_mode_selected")
+                            )
+                        }
                     }
                 }
             }
@@ -453,104 +457,109 @@ fun SettingsScreen(
 
             if (isRoutingExpanded && uiState.routingMode == VpnAppRoutingMode.SELECTED_APPS) {
                 item(key = "apps_list_header") {
-                    SectionHeaderRow(
-                        icon = Icons.Default.Apps,
-                        title = stringResource(R.string.settings_section_apps_list),
-                        subtitle = stringResource(
-                            R.string.settings_apps_selected_count,
-                            uiState.allowedPackages.size
-                        ),
-                        expanded = isAppsListExpanded,
-                        onToggle = { isAppsListExpanded = !isAppsListExpanded },
-                        iconTint = colors.greenPrimary,
-                        modifier = Modifier.testTag("settings_section_apps_header")
-                    )
-                }
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        SectionHeaderRow(
+                            icon = Icons.Default.Apps,
+                            title = stringResource(R.string.settings_section_apps_list),
+                            subtitle = stringResource(
+                                R.string.settings_apps_selected_count,
+                                uiState.allowedPackages.size
+                            ),
+                            expanded = isAppsListExpanded,
+                            onToggle = { isAppsListExpanded = !isAppsListExpanded },
+                            iconTint = colors.greenPrimary,
+                            modifier = Modifier.testTag("settings_section_apps_header")
+                        )
 
-                item(key = "apps_controls") {
-                    AnimatedVisibility(
-                        visible = isAppsListExpanded,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut()
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.End
+                        AnimatedVisibility(
+                            visible = isAppsListExpanded,
+                            enter = expandVertically() + fadeIn(),
+                            exit = shrinkVertically() + fadeOut()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(top = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(
-                                        onClick = onSelectAllApps,
-                                        enabled = uiState.installedApps.isNotEmpty(),
-                                        shape = CircleShape,
-                                        border = BorderStroke(1.dp, colors.border),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.settings_apps_select_all),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = colors.textPrimary
-                                        )
-                                    }
-                                    OutlinedButton(
-                                        onClick = onClearSelectedApps,
-                                        enabled = uiState.allowedPackages.isNotEmpty(),
-                                        shape = CircleShape,
-                                        border = BorderStroke(1.dp, colors.border),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.settings_apps_clear_all),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = colors.textSecondary
-                                        )
-                                    }
-                                }
-                            }
-
-                            OutlinedTextField(
-                                value = uiState.appSearchQuery,
-                                onValueChange = onAppSearchQueryChange,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("apps_search_input"),
-                                singleLine = true,
-                                placeholder = {
-                                    Text(
-                                        text = stringResource(R.string.settings_apps_search_placeholder),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = colors.textSecondary
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.Search,
-                                        contentDescription = null,
-                                        tint = colors.textSecondary
-                                    )
-                                },
-                                trailingIcon = {
-                                    if (uiState.appSearchQuery.isNotEmpty()) {
-                                        IconButton(onClick = { onAppSearchQueryChange("") }) {
-                                            Icon(
-                                                imageVector = Icons.Default.Close,
-                                                contentDescription = stringResource(R.string.cd_clear_search),
-                                                tint = colors.textSecondary
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.End
+                                ) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(
+                                            onClick = onSelectAllApps,
+                                            enabled = uiState.installedApps.isNotEmpty(),
+                                            shape = CircleShape,
+                                            border = BorderStroke(1.dp, colors.border),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.settings_apps_select_all),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.textPrimary
+                                            )
+                                        }
+                                        OutlinedButton(
+                                            onClick = onClearSelectedApps,
+                                            enabled = uiState.allowedPackages.isNotEmpty(),
+                                            shape = CircleShape,
+                                            border = BorderStroke(1.dp, colors.border),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.settings_apps_clear_all),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.textSecondary
                                             )
                                         }
                                     }
-                                },
-                                shape = RoundedCornerShape(18.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = colors.greenPrimary,
-                                    unfocusedBorderColor = Color.Transparent,
-                                    focusedContainerColor = colors.surface,
-                                    unfocusedContainerColor = colors.surface,
-                                    focusedTextColor = colors.textPrimary,
-                                    unfocusedTextColor = colors.textPrimary
+                                }
+
+                                OutlinedTextField(
+                                    value = uiState.appSearchQuery,
+                                    onValueChange = onAppSearchQueryChange,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("apps_search_input"),
+                                    singleLine = true,
+                                    placeholder = {
+                                        Text(
+                                            text = stringResource(R.string.settings_apps_search_placeholder),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = colors.textSecondary
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.Search,
+                                            contentDescription = null,
+                                            tint = colors.textSecondary
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        if (uiState.appSearchQuery.isNotEmpty()) {
+                                            IconButton(onClick = { onAppSearchQueryChange("") }) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Close,
+                                                    contentDescription = stringResource(R.string.cd_clear_search),
+                                                    tint = colors.textSecondary
+                                                )
+                                            }
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(18.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = colors.greenPrimary,
+                                        unfocusedBorderColor = Color.Transparent,
+                                        focusedContainerColor = colors.surface,
+                                        unfocusedContainerColor = colors.surface,
+                                        focusedTextColor = colors.textPrimary,
+                                        unfocusedTextColor = colors.textPrimary
+                                    )
                                 )
-                            )
+                            }
                         }
                     }
                 }
@@ -609,14 +618,9 @@ fun SettingsScreen(
                 }
             }
 
-            item(key = "autoswitch_controls") {
-                AnimatedVisibility(
-                    visible = isRoutingExpanded,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
-                ) {
+            if (isRoutingExpanded) {
+                item(key = "autoswitch_controls") {
                     Column(
-                        modifier = Modifier.padding(top = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         HyperOsSubSectionLabel(text = stringResource(R.string.settings_section_autoswitch))
@@ -633,7 +637,7 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 6.dp),
+                                .padding(horizontal = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -665,7 +669,7 @@ fun SettingsScreen(
                             text = stringResource(R.string.settings_excluded_countries_hint),
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.textSecondary,
-                            modifier = Modifier.padding(horizontal = 6.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp)
                         )
 
                         if (uiState.availableExclusionCountries.isEmpty()) {
@@ -709,46 +713,45 @@ fun SettingsScreen(
             }
 
             // 3. Configs & Testing (Config Updates + Concurrency + Dead Config Removal + Ping Check Website)
-            item(key = "testing_header") {
-                SectionHeaderRow(
-                    icon = Icons.Default.Speed,
-                    title = stringResource(R.string.settings_section_configs_and_testing),
-                    subtitle = configsAndTestingSubtitle,
-                    expanded = isTestingExpanded,
-                    onToggle = { isTestingExpanded = !isTestingExpanded },
-                    iconTint = colors.greenPrimary,
-                    modifier = Modifier.testTag("settings_section_testing_header")
-                )
-            }
+            item(key = "testing_section") {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SectionHeaderRow(
+                        icon = Icons.Default.Speed,
+                        title = stringResource(R.string.settings_section_configs_and_testing),
+                        subtitle = configsAndTestingSubtitle,
+                        expanded = isTestingExpanded,
+                        onToggle = { isTestingExpanded = !isTestingExpanded },
+                        iconTint = colors.greenPrimary,
+                        modifier = Modifier.testTag("settings_section_testing_header")
+                    )
 
-            item(key = "testing_and_updates_content") {
-                AnimatedVisibility(
-                    visible = isTestingExpanded,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
-                ) {
-                    val keyboardController = LocalSoftwareKeyboardController.current
-                    var pingUrlDraft by rememberSaveable(uiState.pingCheckUrl) {
-                        mutableStateOf(uiState.pingCheckUrl)
-                    }
-                    var showPingUrlError by rememberSaveable { mutableStateOf(false) }
-
-                    val applyPingUrlDraft: () -> Unit = {
-                        if (ServerLatencyTester.isValidTestUrl(pingUrlDraft)) {
-                            val normalized = ServerLatencyTester.normalizeTestUrl(pingUrlDraft)
-                            pingUrlDraft = normalized
-                            showPingUrlError = false
-                            onPingCheckUrlChange(normalized)
-                            keyboardController?.hide()
-                        } else {
-                            showPingUrlError = true
-                        }
-                    }
-
-                    Column(
-                        modifier = Modifier.padding(bottom = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    AnimatedVisibility(
+                        visible = isTestingExpanded,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
                     ) {
+                        val keyboardController = LocalSoftwareKeyboardController.current
+                        var pingUrlDraft by rememberSaveable(uiState.pingCheckUrl) {
+                            mutableStateOf(uiState.pingCheckUrl)
+                        }
+                        var showPingUrlError by rememberSaveable { mutableStateOf(false) }
+
+                        val applyPingUrlDraft: () -> Unit = {
+                            if (ServerLatencyTester.isValidTestUrl(pingUrlDraft)) {
+                                val normalized = ServerLatencyTester.normalizeTestUrl(pingUrlDraft)
+                                pingUrlDraft = normalized
+                                showPingUrlError = false
+                                onPingCheckUrlChange(normalized)
+                                keyboardController?.hide()
+                            } else {
+                                showPingUrlError = true
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier.padding(top = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                         HyperOsSubSectionLabel(text = stringResource(R.string.settings_update_when_label))
 
                         RadioOptionCard(
@@ -985,30 +988,30 @@ fun SettingsScreen(
                     }
                 }
             }
-
-            // 4. Security (Kill Switch + App PIN Lock)
-            item(key = "security_header") {
-                SectionHeaderRow(
-                    icon = Icons.Default.Shield,
-                    title = stringResource(R.string.settings_section_security),
-                    subtitle = securitySubtitle,
-                    expanded = isSecurityExpanded,
-                    onToggle = { isSecurityExpanded = !isSecurityExpanded },
-                    iconTint = colors.red,
-                    modifier = Modifier.testTag("settings_section_security_header")
-                )
             }
 
-            item(key = "security_content") {
-                AnimatedVisibility(
-                    visible = isSecurityExpanded,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(bottom = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+            // 4. Security (Kill Switch + App PIN Lock)
+            item(key = "security_section") {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SectionHeaderRow(
+                        icon = Icons.Default.Shield,
+                        title = stringResource(R.string.settings_section_security),
+                        subtitle = securitySubtitle,
+                        expanded = isSecurityExpanded,
+                        onToggle = { isSecurityExpanded = !isSecurityExpanded },
+                        iconTint = colors.red,
+                        modifier = Modifier.testTag("settings_section_security_header")
+                    )
+
+                    AnimatedVisibility(
+                        visible = isSecurityExpanded,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
                     ) {
+                        Column(
+                            modifier = Modifier.padding(top = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                         HyperOsSubSectionLabel(text = stringResource(R.string.settings_section_kill_switch))
 
                         SwitchOptionCard(
@@ -1134,8 +1137,9 @@ fun SettingsScreen(
                     }
                 }
             }
+            }
 
-            item(key = "geo_header") {
+            item(key = "geo_section") {
                 val activeRulesCount = uiState.geoPrefs.routingRules.enabledCount
                 val storageText = TrafficFormatter.formatByteCount(
                     uiState.geoPrefs.totalInstalledBytes,
@@ -1154,106 +1158,108 @@ fun SettingsScreen(
                         append(stringResource(R.string.settings_geo_subtitle_update_ready))
                     }
                 }
-                SectionHeaderRow(
-                    icon = Icons.Default.Public,
-                    title = stringResource(R.string.settings_section_geo_files),
-                    subtitle = geoSubtitle,
-                    expanded = isGeoExpanded,
-                    onToggle = { isGeoExpanded = !isGeoExpanded },
-                    iconTint = if (uiState.geoPrefs.hasUpdateAvailable) colors.blueAccent else colors.greenPrimary,
-                    modifier = Modifier.testTag("settings_section_geo_header")
-                )
-            }
-
-            item(key = "geo_content") {
-                AnimatedVisibility(
-                    visible = isGeoExpanded,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
-                ) {
-                    GeoFilesSettingsCard(
-                        uiState = uiState,
-                        onToggleGeoRule = onToggleGeoRule,
-                        onUpdateGeoFiles = onUpdateGeoFiles
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SectionHeaderRow(
+                        icon = Icons.Default.Public,
+                        title = stringResource(R.string.settings_section_geo_files),
+                        subtitle = geoSubtitle,
+                        expanded = isGeoExpanded,
+                        onToggle = { isGeoExpanded = !isGeoExpanded },
+                        iconTint = if (uiState.geoPrefs.hasUpdateAvailable) colors.blueAccent else colors.greenPrimary,
+                        modifier = Modifier.testTag("settings_section_geo_header")
                     )
+
+                    AnimatedVisibility(
+                        visible = isGeoExpanded,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Box(modifier = Modifier.padding(top = 10.dp)) {
+                            GeoFilesSettingsCard(
+                                uiState = uiState,
+                                onToggleGeoRule = onToggleGeoRule,
+                                onUpdateGeoFiles = onUpdateGeoFiles
+                            )
+                        }
+                    }
                 }
             }
 
-            item(key = "about_header") {
-                SectionHeaderRow(
-                    icon = Icons.Default.Info,
-                    title = stringResource(R.string.settings_section_about),
-                    subtitle = stringResource(R.string.settings_about_app_name),
-                    expanded = isAboutExpanded,
-                    onToggle = { isAboutExpanded = !isAboutExpanded },
-                    iconTint = colors.blueAccent,
-                    modifier = Modifier.testTag("settings_section_about_header")
-                )
-            }
+            item(key = "about_section") {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SectionHeaderRow(
+                        icon = Icons.Default.Info,
+                        title = stringResource(R.string.settings_section_about),
+                        subtitle = stringResource(R.string.settings_about_app_name),
+                        expanded = isAboutExpanded,
+                        onToggle = { isAboutExpanded = !isAboutExpanded },
+                        iconTint = colors.blueAccent,
+                        modifier = Modifier.testTag("settings_section_about_header")
+                    )
 
-            item(key = "about_card") {
-                AnimatedVisibility(
-                    visible = isAboutExpanded,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = colors.surface,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 4.dp)
-                            .testTag("about_card")
+                    AnimatedVisibility(
+                        visible = isAboutExpanded,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
                     ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = colors.surface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 10.dp)
+                                .testTag("about_card")
                         ) {
-                            Text(
-                                text = stringResource(R.string.settings_about_app_name),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = colors.textEmphasis
-                            )
-                            Text(
-                                text = stringResource(R.string.settings_about_app_desc),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.textSecondary
-                            )
-                            HorizontalDivider(thickness = 1.dp, color = colors.border)
-                            AboutInfoRow(
-                                label = stringResource(R.string.settings_about_version_label),
-                                value = BuildConfig.VERSION_NAME,
-                                tag = "about_app_version_value"
-                            )
-                            AboutInfoRow(
-                                label = stringResource(R.string.settings_about_xray_version_label),
-                                value = xrayVersion ?: stringResource(R.string.settings_about_xray_version_unknown),
-                                tag = "about_xray_version_value"
-                            )
-                            HorizontalDivider(thickness = 1.dp, color = colors.border)
-                            Button(
-                                onClick = onOpenTelegramBot,
-                                shape = CircleShape,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = colors.blueAccent.copy(alpha = 0.14f),
-                                    contentColor = colors.blueAccent
-                                ),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("telegram_bot_button")
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Send,
-                                    contentDescription = stringResource(R.string.cd_telegram_bot),
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = stringResource(R.string.action_telegram_bot),
-                                    style = MaterialTheme.typography.labelLarge
+                                    text = stringResource(R.string.settings_about_app_name),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = colors.textEmphasis
                                 )
+                                Text(
+                                    text = stringResource(R.string.settings_about_app_desc),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.textSecondary
+                                )
+                                HorizontalDivider(thickness = 1.dp, color = colors.border)
+                                AboutInfoRow(
+                                    label = stringResource(R.string.settings_about_version_label),
+                                    value = BuildConfig.VERSION_NAME,
+                                    tag = "about_app_version_value"
+                                )
+                                AboutInfoRow(
+                                    label = stringResource(R.string.settings_about_xray_version_label),
+                                    value = xrayVersion ?: stringResource(R.string.settings_about_xray_version_unknown),
+                                    tag = "about_xray_version_value"
+                                )
+                                HorizontalDivider(thickness = 1.dp, color = colors.border)
+                                Button(
+                                    onClick = onOpenTelegramBot,
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = colors.blueAccent.copy(alpha = 0.14f),
+                                        contentColor = colors.blueAccent
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("telegram_bot_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Send,
+                                        contentDescription = stringResource(R.string.cd_telegram_bot),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = stringResource(R.string.action_telegram_bot),
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                }
                             }
                         }
                     }

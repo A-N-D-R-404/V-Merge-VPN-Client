@@ -72,6 +72,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.model.AppLanguage
+import com.example.model.GeoPack
 import com.example.model.LatencyResult
 import com.example.model.ParseError
 import com.example.model.ServerConfig
@@ -959,11 +961,21 @@ internal fun StatusBanners(
                         tint = colors.blueAccent,
                         modifier = Modifier.size(18.dp)
                     )
+                    val globalPackLabel = stringResource(R.string.geo_pack_global)
+                    val ruPackLabel = stringResource(R.string.geo_pack_ru)
+                    val irPackLabel = stringResource(R.string.geo_pack_ir)
+                    val localizedOutdatedSummary = uiState.geoPrefs.outdatedPacks.joinToString(", ") { pack ->
+                        when (pack) {
+                            GeoPack.GLOBAL -> globalPackLabel
+                            GeoPack.RU -> ruPackLabel
+                            GeoPack.IR -> irPackLabel
+                        }
+                    }
                     Text(
                         text = stringResource(
                             R.string.banner_geo_update_available,
                             uiState.geoPrefs.latestRepoUpdatedAtText.orEmpty(),
-                            uiState.geoPrefs.outdatedPacksSummary
+                            localizedOutdatedSummary
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textEmphasis,
@@ -1170,7 +1182,7 @@ internal fun StatusBanners(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             uiState.parseErrors.take(15).forEach { error ->
-                                ParseErrorRow(error = error)
+                                ParseErrorRow(error = error, language = uiState.appLanguage)
                             }
                         }
                     }
@@ -1181,7 +1193,10 @@ internal fun StatusBanners(
 }
 
 @Composable
-private fun ParseErrorRow(error: ParseError) {
+private fun ParseErrorRow(
+    error: ParseError,
+    language: AppLanguage
+) {
     val colors = GhTheme.colors
     Column(
         modifier = Modifier
@@ -1201,7 +1216,7 @@ private fun ParseErrorRow(error: ParseError) {
                 color = colors.yellow
             )
             Text(
-                text = error.reason,
+                text = error.localizedReason(language),
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.textPrimary
             )

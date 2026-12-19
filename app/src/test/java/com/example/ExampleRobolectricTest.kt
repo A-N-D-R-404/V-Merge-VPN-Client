@@ -742,10 +742,10 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `SettingsScreen renders collapsed appearance section and switches light and dark themes only`() {
+  fun `SettingsScreen renders collapsed appearance section and switches system light and dark themes`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val selectedModes = mutableListOf<com.example.model.AppThemeMode>()
-    val state = MainUiState(themeMode = com.example.model.AppThemeMode.DARK)
+    val state = MainUiState(themeMode = com.example.model.AppThemeMode.SYSTEM)
 
     composeTestRule.setContent {
       VMergeVpnTheme(themeMode = state.themeMode) {
@@ -766,29 +766,32 @@ class ExampleRobolectricTest {
 
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("settings_section_appearance_header").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("theme_mode_light").assertDoesNotExist()
     composeTestRule.onNodeWithTag("theme_mode_system").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("theme_mode_light").assertDoesNotExist()
 
     composeTestRule.onNodeWithTag("settings_section_appearance_header").performClick()
     composeTestRule.waitForIdle()
 
-    composeTestRule.onNodeWithTag("theme_mode_system").assertDoesNotExist()
     composeTestRule.onNodeWithTag("theme_color_picker_card").assertDoesNotExist()
     composeTestRule.onNodeWithTag("color_wheel_canvas").assertDoesNotExist()
     composeTestRule.onNodeWithTag("reset_system_color_button").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("theme_mode_system").assertIsDisplayed()
     composeTestRule.onNodeWithTag("theme_mode_light").assertIsDisplayed()
     composeTestRule.onNodeWithTag("theme_mode_dark").assertIsDisplayed()
+    composeTestRule.onNodeWithText(context.getString(R.string.settings_theme_system_title)).assertIsDisplayed()
     composeTestRule.onNodeWithText(context.getString(R.string.settings_theme_light_title)).assertIsDisplayed()
     composeTestRule.onNodeWithText(context.getString(R.string.settings_theme_dark_title)).assertIsDisplayed()
     composeTestRule.onNodeWithText("GitHub", substring = true).assertDoesNotExist()
 
     composeTestRule.onNodeWithTag("theme_mode_light").performClick()
     composeTestRule.onNodeWithTag("theme_mode_dark").performClick()
+    composeTestRule.onNodeWithTag("theme_mode_system").performClick()
 
     assertEquals(
       listOf(
         com.example.model.AppThemeMode.LIGHT,
-        com.example.model.AppThemeMode.DARK
+        com.example.model.AppThemeMode.DARK,
+        com.example.model.AppThemeMode.SYSTEM
       ),
       selectedModes
     )
@@ -2938,5 +2941,399 @@ class ExampleRobolectricTest {
     }
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("online_users_badge").assertDoesNotExist()
+  }
+
+  @Test
+  fun `SettingsScreen has uniform gaps between collapsed section headers including routing and configs`() {
+    val connectedServer = ServerConfig(
+      id = "s1",
+      name = "Germany",
+      protocol = VpnProtocol.VLESS,
+      host = "de.example.com",
+      port = 443,
+      rawUri = "vless://uuid@de.example.com:443#Germany",
+      credential = "uuid"
+    )
+    val state = MainUiState(
+      connectionState = com.example.model.VpnConnectionState.Connected(server = connectedServer, connectedSinceMs = 1L)
+    )
+
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        com.example.ui.SettingsScreen(
+          uiState = state,
+          onBack = {},
+          onLoadInstalledApps = {},
+          onSelectRoutingMode = {},
+          onToggleAppPackage = {},
+          onSelectAllApps = {},
+          onClearSelectedApps = {},
+          onAppSearchQueryChange = {},
+          onReconnectVpn = {}
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    val appearanceBounds = composeTestRule.onNodeWithTag("settings_section_appearance_header").fetchSemanticsNode().boundsInRoot
+    val routingBounds = composeTestRule.onNodeWithTag("settings_section_routing_header").fetchSemanticsNode().boundsInRoot
+    val testingBounds = composeTestRule.onNodeWithTag("settings_section_testing_header").fetchSemanticsNode().boundsInRoot
+    val securityBounds = composeTestRule.onNodeWithTag("settings_section_security_header").fetchSemanticsNode().boundsInRoot
+
+    val gapAppearanceToRouting = routingBounds.top - appearanceBounds.bottom
+    val gapRoutingToTesting = testingBounds.top - routingBounds.bottom
+    val gapTestingToSecurity = securityBounds.top - testingBounds.bottom
+
+    assertEquals(gapAppearanceToRouting, gapRoutingToTesting, 1f)
+    assertEquals(gapAppearanceToRouting, gapTestingToSecurity, 1f)
+  }
+
+  @Test
+  fun `clicking online users badge opens explanation dialog and dismisses cleanly`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        VpnScreen(
+          uiState = MainUiState(onlineUsersCount = 42, isPresenceConfigured = true),
+          onRefresh = {},
+          onSelectServer = {},
+          onConnectClick = {},
+          onDisconnectClick = {},
+          onTestServerClick = {},
+          onTestAllClick = {},
+          onSearchQueryChange = {},
+          onProtocolFilterClick = {},
+          onDismissFetchError = {},
+          onClearActionMessage = {}
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("online_users_badge").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("online_users_info_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithText(context.getString(R.string.online_dialog_title)).assertIsDisplayed()
+    composeTestRule.onNodeWithText(context.getString(R.string.online_dialog_status_live, 42)).assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("online_dialog_dismiss_button").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("online_users_info_dialog").assertDoesNotExist()
+  }
+
+  @Test
+  fun `UserAgreementDialog shows all terms and invokes callbacks`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    var accepted = false
+    var openedRouting = false
+    var exited = false
+
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        com.example.ui.UserAgreementDialog(
+          onAccept = { accepted = true },
+          onOpenRouting = { openedRouting = true },
+          onExit = { exited = true }
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("user_agreement_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithText(context.getString(R.string.agreement_point_liability)).performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText(context.getString(R.string.agreement_point_banking)).performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText(context.getString(R.string.agreement_point_routing)).performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText(context.getString(R.string.agreement_point_sources)).performScrollTo().assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("agreement_accept_button").assertIsDisplayed().performClick()
+    composeTestRule.onNodeWithTag("agreement_open_routing_button").assertIsDisplayed().performClick()
+    composeTestRule.onNodeWithTag("agreement_exit_button").assertIsDisplayed().performClick()
+
+    assertTrue(accepted)
+    assertTrue(openedRouting)
+    assertTrue(exited)
+  }
+
+  @Test
+  fun `ShareLinkParser provides Russian and English error messages without Cyrillic in English`() {
+    val cyrillicRegex = Regex("[А-Яа-яЁё]")
+    val parsedJson = com.example.parser.ShareLinkParser.parseSubscriptionText("{}")
+    assertEquals(1, parsedJson.errors.size)
+    val jsonError = parsedJson.errors.first()
+    assertTrue(cyrillicRegex.containsMatchIn(jsonError.localizedReason(com.example.model.AppLanguage.RUSSIAN)))
+    assertFalse(cyrillicRegex.containsMatchIn(jsonError.localizedReason(com.example.model.AppLanguage.ENGLISH)))
+    assertEquals(
+      "No supported servers found in JSON configuration",
+      jsonError.localizedReason(com.example.model.AppLanguage.ENGLISH)
+    )
+
+    val parsedLines = com.example.parser.ShareLinkParser.parseSubscriptionText(
+      listOf(
+        "not-a-link",
+        "ftp://example.com:21",
+        "vless://@example.com:443",
+        "happ://crypt3/abcd"
+      ).joinToString("\n")
+    )
+    assertEquals(4, parsedLines.errors.size)
+    parsedLines.errors.forEach { err ->
+      assertTrue(
+        "Expected Cyrillic in RU error: ${err.reason}",
+        cyrillicRegex.containsMatchIn(err.localizedReason(com.example.model.AppLanguage.RUSSIAN))
+      )
+      assertFalse(
+        "Unexpected Cyrillic in EN error: ${err.reasonEn}",
+        cyrillicRegex.containsMatchIn(err.localizedReason(com.example.model.AppLanguage.ENGLISH))
+      )
+    }
+
+    val dynamicSamples = listOf(
+      "Неподдерживаемый протокол: ftp" to "Unsupported protocol: ftp",
+      "Для обфускации Hysteria2 obfs=salamander требуется параметр obfs-password" to
+        "Hysteria2 obfuscation obfs=salamander requires obfs-password parameter",
+      "В конфиге VMess указан неверный порт: «abc»" to "Invalid port in VMess config: \"abc\"",
+      "Порт VMess вне допустимого диапазона: 99999" to "VMess port out of valid range: 99999",
+      "Некорректный порт Shadowsocks: «xyz»" to "Invalid Shadowsocks port: \"xyz\"",
+      "Порт Shadowsocks вне допустимого диапазона: 70000" to "Shadowsocks port out of valid range: 70000",
+      "Порт SOCKS вне допустимого диапазона: 0" to "SOCKS port out of valid range: 0",
+      "Зашифрованная ссылка Happ (crypt3) требует закрытого ключа клиента Happ" to
+        "Encrypted Happ link (crypt3) requires a Happ client private key",
+      "Ссылка подписки Happ требует загрузки по URL: https://example.com/sub" to
+        "Happ subscription link requires downloading from URL: https://example.com/sub",
+      "Некорректный порт: «bad»" to "Invalid port: \"bad\"",
+      "Порт вне допустимого диапазона: 65536" to "Port out of valid range: 65536",
+      "Некорректный IPv6-адрес: «::zzz»" to "Invalid IPv6 address: \"::zzz\""
+    )
+    dynamicSamples.forEach { (ru, expectedEn) ->
+      val actualEn = com.example.parser.ShareLinkParser.translateErrorToEnglish(ru)
+      assertEquals(expectedEn, actualEn)
+      assertFalse("Unexpected Cyrillic in translated: $actualEn", cyrillicRegex.containsMatchIn(actualEn))
+    }
+  }
+
+  @Test
+  fun `VpnScreen renders localized compact online count in Russian and English`() {
+    val baseContext = ApplicationProvider.getApplicationContext<Context>()
+    val ruConfig = android.content.res.Configuration(baseContext.resources.configuration).apply {
+      setLocale(java.util.Locale.forLanguageTag("ru"))
+    }
+    val enConfig = android.content.res.Configuration(baseContext.resources.configuration).apply {
+      setLocale(java.util.Locale.ENGLISH)
+    }
+    val ruContext = baseContext.createConfigurationContext(ruConfig)
+    val enContext = baseContext.createConfigurationContext(enConfig)
+
+    val expectedRu15k = ruContext.getString(R.string.count_format_thousand_int, 15)
+    val expectedEn15k = enContext.getString(R.string.count_format_thousand_int, 15)
+    val expectedRu12m = ruContext.getString(R.string.count_format_million_decimal, 1.2f)
+    val expectedEn12m = enContext.getString(R.string.count_format_million_decimal, 1.2f)
+
+    assertTrue(expectedRu15k.contains("тыс."))
+    assertTrue(expectedEn15k.contains("K"))
+    assertTrue(expectedRu12m.contains("млн"))
+    assertTrue(expectedEn12m.contains("M"))
+
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        androidx.compose.runtime.CompositionLocalProvider(
+          androidx.compose.ui.platform.LocalContext provides ruContext
+        ) {
+          VpnScreen(
+            uiState = MainUiState(
+              onlineUsersCount = 1_200_000,
+              isPresenceConfigured = true,
+              appLanguage = com.example.model.AppLanguage.RUSSIAN
+            ),
+            onRefresh = {},
+            onSelectServer = {},
+            onConnectClick = {},
+            onDisconnectClick = {},
+            onTestServerClick = {},
+            onTestAllClick = {},
+            onSearchQueryChange = {},
+            onProtocolFilterClick = {},
+            onDismissFetchError = {},
+            onClearActionMessage = {}
+          )
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText(expectedRu12m).assertIsDisplayed()
+  }
+
+  @Test
+  fun `ServerList ParseErrorRow shows localized error reason`() {
+    val baseContext = ApplicationProvider.getApplicationContext<Context>()
+    val ruContext = baseContext.createConfigurationContext(
+      android.content.res.Configuration(baseContext.resources.configuration).apply {
+        setLocale(java.util.Locale.forLanguageTag("ru"))
+      }
+    )
+    val enContext = baseContext.createConfigurationContext(
+      android.content.res.Configuration(baseContext.resources.configuration).apply {
+        setLocale(java.util.Locale.ENGLISH)
+      }
+    )
+    val error = com.example.model.ParseError(
+      lineNumber = 3,
+      rawPreview = "bad://link",
+      reason = "Неподдерживаемый протокол: bad",
+      reasonEn = "Unsupported protocol: bad"
+    )
+    val currentLanguage = androidx.compose.runtime.mutableStateOf(com.example.model.AppLanguage.ENGLISH)
+    val showDetails = androidx.compose.runtime.mutableStateOf(false)
+
+    composeTestRule.setContent {
+      val ctx = if (currentLanguage.value == com.example.model.AppLanguage.RUSSIAN) ruContext else enContext
+      VMergeVpnTheme {
+        androidx.compose.runtime.CompositionLocalProvider(
+          androidx.compose.ui.platform.LocalContext provides ctx
+        ) {
+          com.example.ui.StatusBanners(
+            uiState = MainUiState(
+              appLanguage = currentLanguage.value,
+              parseErrors = listOf(error),
+              geoPrefs = com.example.data.GeoPreferencesState(
+                routingRules = com.example.model.GeoRoutingRules(
+                  blockAds = true,
+                  bypassRu = true,
+                  bypassIr = true
+                ),
+                packMeta = mapOf(
+                  com.example.model.GeoPack.GLOBAL to com.example.data.GeoPackMeta(
+                    downloadedTag = "v1",
+                    latestTag = "v2",
+                    repoUpdatedAtText = "2026-12-19"
+                  ),
+                  com.example.model.GeoPack.RU to com.example.data.GeoPackMeta(
+                    downloadedTag = "v1",
+                    latestTag = "v2",
+                    repoUpdatedAtText = "2026-12-19"
+                  ),
+                  com.example.model.GeoPack.IR to com.example.data.GeoPackMeta(
+                    downloadedTag = "v1",
+                    latestTag = "v2",
+                    repoUpdatedAtText = "2026-12-19"
+                  )
+                )
+              )
+            ),
+            showInvalidDetails = showDetails.value,
+            onToggleInvalidDetails = { showDetails.value = !showDetails.value },
+            onRefresh = {},
+            onDismissFetchError = {},
+            onClearActionMessage = {}
+          )
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithText("Ads / CN, RU, IR", substring = true).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("toggle_invalid_details_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText(error.reasonEn, substring = true).assertIsDisplayed()
+
+    currentLanguage.value = com.example.model.AppLanguage.RUSSIAN
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("Реклама / Китай, РФ, Иран", substring = true).assertIsDisplayed()
+    composeTestRule.onNodeWithText(error.reason, substring = true).assertIsDisplayed()
+  }
+
+  @Test
+  fun `OnlineUsersInfoDialog renders every field in Russian when localized context is Russian`() {
+    val baseContext = ApplicationProvider.getApplicationContext<Context>()
+    val ruContext = com.example.data.SubscriptionRepository.createLocalizedContext(
+      baseContext,
+      com.example.model.AppLanguage.RUSSIAN
+    )
+
+    composeTestRule.setContent {
+      androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalContext provides ruContext,
+        androidx.compose.ui.platform.LocalConfiguration provides ruContext.resources.configuration
+      ) {
+        VMergeVpnTheme {
+          com.example.ui.OnlineUsersInfoDialog(
+            onlineUsersCount = 1,
+            onDismiss = {}
+          )
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithText(ruContext.getString(R.string.online_dialog_title)).assertIsDisplayed()
+    composeTestRule.onNodeWithText(ruContext.getString(R.string.online_dialog_status_live, 1)).assertIsDisplayed()
+    composeTestRule.onNodeWithText(ruContext.getString(R.string.online_dialog_body)).assertIsDisplayed()
+    composeTestRule.onNodeWithText(ruContext.getString(R.string.action_got_it)).assertIsDisplayed()
+    composeTestRule.onNodeWithText("Online Devices").assertDoesNotExist()
+    composeTestRule.onNodeWithText("Got it").assertDoesNotExist()
+  }
+
+  @Test
+  fun `UserAgreementDialog renders every field in Russian when localized context is Russian`() {
+    val baseContext = ApplicationProvider.getApplicationContext<Context>()
+    val ruContext = com.example.data.SubscriptionRepository.createLocalizedContext(
+      baseContext,
+      com.example.model.AppLanguage.RUSSIAN
+    )
+
+    composeTestRule.setContent {
+      androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalContext provides ruContext,
+        androidx.compose.ui.platform.LocalConfiguration provides ruContext.resources.configuration
+      ) {
+        VMergeVpnTheme {
+          com.example.ui.UserAgreementDialog(
+            onAccept = {},
+            onOpenRouting = {},
+            onExit = {}
+          )
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithText(ruContext.getString(R.string.agreement_title)).assertIsDisplayed()
+    composeTestRule.onNodeWithText(ruContext.getString(R.string.agreement_accept)).assertIsDisplayed()
+    composeTestRule.onNodeWithText(ruContext.getString(R.string.agreement_open_routing)).assertIsDisplayed()
+    composeTestRule.onNodeWithText(ruContext.getString(R.string.agreement_exit)).assertIsDisplayed()
+    composeTestRule.onNodeWithText(ruContext.getString(R.string.agreement_point_sources)).performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText("User Agreement").assertDoesNotExist()
+  }
+
+  @Test
+  fun `PinSetupOrChangeDialog renders every field in Russian when localized context is Russian`() {
+    val baseContext = ApplicationProvider.getApplicationContext<Context>()
+    val ruContext = com.example.data.SubscriptionRepository.createLocalizedContext(
+      baseContext,
+      com.example.model.AppLanguage.RUSSIAN
+    )
+
+    composeTestRule.setContent {
+      androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalContext provides ruContext,
+        androidx.compose.ui.platform.LocalConfiguration provides ruContext.resources.configuration
+      ) {
+        VMergeVpnTheme {
+          com.example.ui.PinSetupOrChangeDialog(
+            isChanging = true,
+            onDismiss = {},
+            onSave = { _, _ -> false }
+          )
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithText(ruContext.getString(R.string.pin_dialog_change_title)).assertIsDisplayed()
+    composeTestRule.onNodeWithText(ruContext.getString(R.string.pin_field_current)).assertIsDisplayed()
+    composeTestRule.onNodeWithText(ruContext.getString(R.string.pin_field_new)).assertIsDisplayed()
+    composeTestRule.onNodeWithText(ruContext.getString(R.string.pin_field_confirm)).assertIsDisplayed()
+    composeTestRule.onNodeWithText(ruContext.getString(R.string.action_save)).assertIsDisplayed()
+    composeTestRule.onNodeWithText(ruContext.getString(R.string.action_cancel)).assertIsDisplayed()
   }
 }

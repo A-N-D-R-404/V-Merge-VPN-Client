@@ -497,9 +497,9 @@ internal fun GitHubConnectionPanel(
                 }
             }
 
-            if (isConnected) {
+            if (connectionState is VpnConnectionState.Connected) {
                 ConnectedTrafficSection(
-                    fallbackConnection = connectionState as VpnConnectionState.Connected,
+                    fallbackConnection = connectionState,
                     trafficFlow = trafficFlow,
                     language = uiState.appLanguage
                 )

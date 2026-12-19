@@ -1,6 +1,7 @@
 package com.example.ui.theme
 
 import android.os.Build
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -33,8 +34,10 @@ val HyperOsShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp)
 )
 
+@Composable
 fun resolveIsDarkTheme(themeMode: AppThemeMode): Boolean {
     return when (themeMode) {
+        AppThemeMode.SYSTEM -> isSystemInDarkTheme()
         AppThemeMode.DARK -> true
         AppThemeMode.LIGHT -> false
     }
@@ -55,7 +58,7 @@ fun resolveMaterialYouColorScheme(
 
 @Composable
 fun VMergeVpnTheme(
-    themeMode: AppThemeMode = AppThemeMode.DARK,
+    themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     dynamicColor: Boolean = true,
     content: @Composable () -> Unit
 ) {

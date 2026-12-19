@@ -87,6 +87,7 @@ class SubscriptionRepository(
         private val KEY_PIN_SALT_HASH = stringPreferencesKey("app_pin_salt_hash")
         private val KEY_PING_CHECK_URL = stringPreferencesKey("ping_check_url")
         private val KEY_REMOVE_DEAD_CONNECTED = booleanPreferencesKey("remove_dead_connected_config")
+        private val KEY_USER_AGREEMENT_ACCEPTED = booleanPreferencesKey("user_agreement_accepted")
 
         private fun defaultOkHttpClient(): OkHttpClient =
             OkHttpClient.Builder()
@@ -164,11 +165,7 @@ class SubscriptionRepository(
             when (prefs[KEY_THEME_MODE]) {
                 AppThemeMode.LIGHT.name -> AppThemeMode.LIGHT
                 AppThemeMode.DARK.name -> AppThemeMode.DARK
-                else -> {
-                    val isNight = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-                        Configuration.UI_MODE_NIGHT_YES
-                    AppThemeMode.systemDefault(isNight)
-                }
+                else -> AppThemeMode.SYSTEM
             }
         }.distinctUntilChanged()
 
@@ -221,6 +218,11 @@ class SubscriptionRepository(
     val removeDeadConnectedFlow: Flow<Boolean> =
         context.vpnPrefsDataStore.data.map { prefs ->
             prefs[KEY_REMOVE_DEAD_CONNECTED] ?: true
+        }.distinctUntilChanged()
+
+    val userAgreementAcceptedFlow: Flow<Boolean> =
+        context.vpnPrefsDataStore.data.map { prefs ->
+            prefs[KEY_USER_AGREEMENT_ACCEPTED] ?: false
         }.distinctUntilChanged()
 
     private data class HttpBodyResult(
@@ -482,6 +484,12 @@ class SubscriptionRepository(
     suspend fun saveRemoveDeadConnected(enabled: Boolean) {
         context.vpnPrefsDataStore.edit { prefs ->
             prefs[KEY_REMOVE_DEAD_CONNECTED] = enabled
+        }
+    }
+
+    suspend fun saveUserAgreementAccepted(accepted: Boolean) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[KEY_USER_AGREEMENT_ACCEPTED] = accepted
         }
     }
 

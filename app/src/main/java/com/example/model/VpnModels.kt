@@ -88,8 +88,12 @@ data class ServerConfig(
 data class ParseError(
     val lineNumber: Int,
     val rawPreview: String,
-    val reason: String
-)
+    val reason: String,
+    val reasonEn: String = reason
+) {
+    fun localizedReason(language: AppLanguage): String =
+        if (language == AppLanguage.RUSSIAN) reason else reasonEn
+}
 
 data class SubscriptionParseResult(
     val servers: List<ServerConfig>,
@@ -105,6 +109,7 @@ enum class VpnAppRoutingMode {
 }
 
 enum class AppThemeMode {
+    SYSTEM,
     LIGHT,
     DARK;
 

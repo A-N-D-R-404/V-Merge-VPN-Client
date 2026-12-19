@@ -43,6 +43,7 @@ import com.example.model.VpnConnectionState
 import com.example.ui.MainViewModel
 import com.example.ui.PinLockScreen
 import com.example.ui.SettingsScreen
+import com.example.ui.UserAgreementDialog
 import com.example.ui.VpnScreen
 import com.example.ui.theme.GhTheme
 import com.example.ui.theme.VMergeVpnTheme
@@ -111,6 +112,7 @@ class MainActivity : ComponentActivity() {
                     themeMode = uiState.themeMode
                 ) {
                     var showSettings by rememberSaveable { mutableStateOf(false) }
+                    var openSettingsWithRoutingExpanded by rememberSaveable { mutableStateOf(false) }
 
                     LifecycleEventEffect(Lifecycle.Event.ON_START) {
                         viewModel.startPresenceTracking()
@@ -240,7 +242,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    if (!uiState.isPinStateResolved) {
+                    if (!uiState.isPinStateResolved || !uiState.isUserAgreementResolved) {
                         Surface(
                             modifier = Modifier.fillMaxSize(),
                             color = GhTheme.colors.background
@@ -253,7 +255,11 @@ class MainActivity : ComponentActivity() {
                     } else if (showSettings) {
                         SettingsScreen(
                             uiState = uiState,
-                            onBack = { showSettings = false },
+                            onBack = {
+                                showSettings = false
+                                openSettingsWithRoutingExpanded = false
+                            },
+                            initialExpandRouting = openSettingsWithRoutingExpanded,
                             onLoadInstalledApps = { viewModel.loadInstalledApps() },
                             onSelectRoutingMode = viewModel::setVpnRoutingMode,
                             onToggleAppPackage = viewModel::toggleAppPackage,
@@ -315,6 +321,23 @@ class MainActivity : ComponentActivity() {
                                 viewModel.deleteServers(deletedIds)
                             },
                             onUpdateGeoFiles = viewModel::updateGeoFiles
+                        )
+                    }
+
+                    if (uiState.isPinStateResolved &&
+                        uiState.isUserAgreementResolved &&
+                        (!uiState.isPinEnabled || uiState.isAppUnlocked) &&
+                        !uiState.isUserAgreementAccepted
+                    ) {
+                        UserAgreementDialog(
+                            onAccept = { viewModel.acceptUserAgreement() },
+                            onOpenRouting = {
+                                viewModel.acceptUserAgreement()
+                                viewModel.loadInstalledApps()
+                                openSettingsWithRoutingExpanded = true
+                                showSettings = true
+                            },
+                            onExit = { finish() }
                         )
                     }
                 }

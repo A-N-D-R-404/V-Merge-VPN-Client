@@ -95,7 +95,7 @@ internal fun HyperOsSubSectionLabel(
         text = text,
         style = MaterialTheme.typography.titleSmall,
         color = GhTheme.colors.textSecondary,
-        modifier = modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+        modifier = modifier.padding(horizontal = 8.dp, vertical = 4.dp)
     )
 }
 
@@ -598,6 +598,15 @@ internal fun PinSetupOrChangeDialog(
         focusedTextColor = colors.textPrimary,
         unfocusedTextColor = colors.textPrimary
     )
+    val titleText = stringResource(
+        if (isChanging) R.string.pin_dialog_change_title else R.string.pin_dialog_set_title
+    )
+    val currentLabel = stringResource(R.string.pin_field_current)
+    val newLabel = stringResource(R.string.pin_field_new)
+    val confirmLabel = stringResource(R.string.pin_field_confirm)
+    val errorText = errorRes?.let { stringResource(it) }
+    val saveLabel = stringResource(R.string.action_save)
+    val cancelLabel = stringResource(R.string.action_cancel)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -605,9 +614,7 @@ internal fun PinSetupOrChangeDialog(
         containerColor = colors.surface,
         title = {
             Text(
-                text = stringResource(
-                    if (isChanging) R.string.pin_dialog_change_title else R.string.pin_dialog_set_title
-                ),
+                text = titleText,
                 style = MaterialTheme.typography.titleLarge,
                 color = colors.textEmphasis
             )
@@ -621,7 +628,7 @@ internal fun PinSetupOrChangeDialog(
                             currentPin = input.filter { it.isDigit() }.take(PinSecurityManager.MAX_PIN_LENGTH)
                             errorRes = null
                         },
-                        label = { Text(text = stringResource(R.string.pin_field_current)) },
+                        label = { Text(text = currentLabel) },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         visualTransformation = PasswordVisualTransformation(),
@@ -639,7 +646,7 @@ internal fun PinSetupOrChangeDialog(
                         newPin = input.filter { it.isDigit() }.take(PinSecurityManager.MAX_PIN_LENGTH)
                         errorRes = null
                     },
-                    label = { Text(text = stringResource(R.string.pin_field_new)) },
+                    label = { Text(text = newLabel) },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     visualTransformation = PasswordVisualTransformation(),
@@ -656,7 +663,7 @@ internal fun PinSetupOrChangeDialog(
                         confirmPin = input.filter { it.isDigit() }.take(PinSecurityManager.MAX_PIN_LENGTH)
                         errorRes = null
                     },
-                    label = { Text(text = stringResource(R.string.pin_field_confirm)) },
+                    label = { Text(text = confirmLabel) },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     visualTransformation = PasswordVisualTransformation(),
@@ -667,9 +674,9 @@ internal fun PinSetupOrChangeDialog(
                         .testTag("pin_confirm_input")
                 )
 
-                errorRes?.let { resId ->
+                errorText?.let { message ->
                     Text(
-                        text = stringResource(resId),
+                        text = message,
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.red,
                         modifier = Modifier.testTag("pin_dialog_error")
@@ -702,12 +709,12 @@ internal fun PinSetupOrChangeDialog(
                 ),
                 modifier = Modifier.testTag("pin_dialog_save_button")
             ) {
-                Text(text = stringResource(R.string.action_save))
+                Text(text = saveLabel)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text(text = stringResource(R.string.action_cancel), color = colors.textSecondary)
+                Text(text = cancelLabel, color = colors.textSecondary)
             }
         }
     )
@@ -730,6 +737,11 @@ internal fun PinRemoveDialog(
         focusedTextColor = colors.textPrimary,
         unfocusedTextColor = colors.textPrimary
     )
+    val titleText = stringResource(R.string.pin_dialog_remove_title)
+    val currentLabel = stringResource(R.string.pin_field_current)
+    val wrongCurrentText = stringResource(R.string.pin_error_wrong_current)
+    val removeLabel = stringResource(R.string.action_remove_pin)
+    val cancelLabel = stringResource(R.string.action_cancel)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -737,7 +749,7 @@ internal fun PinRemoveDialog(
         containerColor = colors.surface,
         title = {
             Text(
-                text = stringResource(R.string.pin_dialog_remove_title),
+                text = titleText,
                 style = MaterialTheme.typography.titleLarge,
                 color = colors.textEmphasis
             )
@@ -750,7 +762,7 @@ internal fun PinRemoveDialog(
                         currentPin = input.filter { it.isDigit() }.take(PinSecurityManager.MAX_PIN_LENGTH)
                         showError = false
                     },
-                    label = { Text(text = stringResource(R.string.pin_field_current)) },
+                    label = { Text(text = currentLabel) },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     visualTransformation = PasswordVisualTransformation(),
@@ -762,7 +774,7 @@ internal fun PinRemoveDialog(
                 )
                 if (showError) {
                     Text(
-                        text = stringResource(R.string.pin_error_wrong_current),
+                        text = wrongCurrentText,
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.red
                     )
@@ -786,12 +798,12 @@ internal fun PinRemoveDialog(
                 ),
                 modifier = Modifier.testTag("pin_dialog_confirm_remove_button")
             ) {
-                Text(text = stringResource(R.string.action_remove_pin))
+                Text(text = removeLabel)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text(text = stringResource(R.string.action_cancel), color = colors.textSecondary)
+                Text(text = cancelLabel, color = colors.textSecondary)
             }
         }
     )

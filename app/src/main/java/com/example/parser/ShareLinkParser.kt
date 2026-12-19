@@ -24,20 +24,24 @@ object ShareLinkParser {
             try {
                 servers.addAll(parseJsonConfigs(trimmedPayload))
                 if (servers.isEmpty()) {
+                    val ruMsg = "В JSON-конфигурации не найдено поддерживаемых серверов"
                     errors.add(
                         ParseError(
                             lineNumber = 1,
                             rawPreview = trimmedPayload.take(64),
-                            reason = "В JSON-конфигурации не найдено поддерживаемых серверов"
+                            reason = ruMsg,
+                            reasonEn = translateErrorToEnglish(ruMsg)
                         )
                     )
                 }
             } catch (e: Exception) {
+                val ruMsg = e.message ?: "Некорректный JSON конфигурации"
                 errors.add(
                     ParseError(
                         lineNumber = 1,
                         rawPreview = trimmedPayload.take(64),
-                        reason = e.message ?: "Некорректный JSON конфигурации"
+                        reason = ruMsg,
+                        reasonEn = translateErrorToEnglish(ruMsg)
                     )
                 )
             }
@@ -76,11 +80,13 @@ object ShareLinkParser {
                 servers.addAll(parseLineMulti(line))
             } catch (e: Exception) {
                 val preview = if (line.length > 64) line.take(61) + "..." else line
+                val ruMsg = e.message ?: "Некорректная ссылка конфигурации"
                 errors.add(
                     ParseError(
                         lineNumber = index + 1,
                         rawPreview = preview,
-                        reason = e.message ?: "Некорректная ссылка конфигурации"
+                        reason = ruMsg,
+                        reasonEn = translateErrorToEnglish(ruMsg)
                     )
                 )
             }
@@ -1391,5 +1397,119 @@ object ShareLinkParser {
     private fun stableId(rawUri: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(rawUri.toByteArray(StandardCharsets.UTF_8))
         return digest.take(8).joinToString("") { "%02x".format(it) }
+    }
+
+    internal fun translateErrorToEnglish(ruMessage: String): String {
+        return when (ruMessage) {
+            "В JSON-конфигурации не найдено поддерживаемых серверов" ->
+                "No supported servers found in JSON configuration"
+            "Некорректный JSON конфигурации" ->
+                "Invalid JSON configuration"
+            "Некорректная ссылка конфигурации" ->
+                "Invalid configuration link"
+            "В ссылке Happ отсутствуют конфигурации серверов" ->
+                "Happ link contains no server configurations"
+            "Отсутствует схема протокола (ожидается vless://, vmess://, trojan://, hy2://, ss://, happ:// и др.)" ->
+                "Missing protocol scheme (expected vless://, vmess://, trojan://, hy2://, ss://, happ://, etc.)"
+            "В ссылке VLESS отсутствует UUID" ->
+                "VLESS link is missing UUID"
+            "В ссылке VLESS Reality отсутствует публичный ключ (pbk)" ->
+                "VLESS Reality link is missing public key (pbk)"
+            "В ссылке Trojan отсутствует пароль" ->
+                "Trojan link is missing password"
+            "В ссылке Hysteria2 отсутствует пароль аутентификации" ->
+                "Hysteria2 link is missing authentication password"
+            "Пустое содержимое ссылки VMess" ->
+                "Empty VMess link payload"
+            "Некорректная Base64-строка в ссылке VMess" ->
+                "Invalid Base64 string in VMess link"
+            "Содержимое VMess не является корректным JSON" ->
+                "VMess payload is not valid JSON"
+            "В конфиге VMess отсутствует адрес сервера (add)" ->
+                "VMess config is missing server address (add)"
+            "В конфиге VMess отсутствует UUID (id)" ->
+                "VMess config is missing UUID (id)"
+            "Некорректная ссылка Shadowsocks" ->
+                "Invalid Shadowsocks link"
+            "В ссылке Shadowsocks отсутствует метод шифрования или адрес сервера" ->
+                "Shadowsocks link is missing cipher method or server address"
+            "В ссылке Shadowsocks отсутствует метод шифрования или пароль" ->
+                "Shadowsocks link is missing cipher method or password"
+            "Пустой метод шифрования или пароль Shadowsocks" ->
+                "Empty Shadowsocks cipher method or password"
+            "Отсутствует адрес сервера Shadowsocks" ->
+                "Missing Shadowsocks server address"
+            "В ссылке WireGuard отсутствует приватный ключ" ->
+                "WireGuard link is missing private key"
+            "В ссылке WireGuard отсутствует публичный ключ сервера (publickey)" ->
+                "WireGuard link is missing server public key (publickey)"
+            "Отсутствует адрес SOCKS-сервера" ->
+                "Missing SOCKS server address"
+            "Пустая ссылка Happ" ->
+                "Empty Happ link"
+            "Не удалось распознать конфигурацию Happ" ->
+                "Unable to recognize Happ configuration"
+            "Неподдерживаемый формат JSON конфигурации" ->
+                "Unsupported JSON configuration format"
+            "Отсутствует адрес сервера" ->
+                "Missing server address"
+            else -> when {
+                ruMessage.startsWith("Неподдерживаемый протокол: ") ->
+                    "Unsupported protocol: ${ruMessage.removePrefix("Неподдерживаемый протокол: ")}"
+                ruMessage.startsWith("Для обфускации Hysteria2 obfs=") &&
+                    ruMessage.endsWith(" требуется параметр obfs-password") -> {
+                    val obfs = ruMessage
+                        .removePrefix("Для обфускации Hysteria2 obfs=")
+                        .removeSuffix(" требуется параметр obfs-password")
+                    "Hysteria2 obfuscation obfs=$obfs requires obfs-password parameter"
+                }
+                ruMessage.startsWith("В конфиге VMess указан неверный порт: «") &&
+                    ruMessage.endsWith("»") -> {
+                    val portRaw = ruMessage
+                        .removePrefix("В конфиге VMess указан неверный порт: «")
+                        .removeSuffix("»")
+                    "Invalid port in VMess config: \"$portRaw\""
+                }
+                ruMessage.startsWith("Порт VMess вне допустимого диапазона: ") ->
+                    "VMess port out of valid range: ${ruMessage.removePrefix("Порт VMess вне допустимого диапазона: ")}"
+                ruMessage.startsWith("Некорректный порт Shadowsocks: «") &&
+                    ruMessage.endsWith("»") -> {
+                    val portStr = ruMessage
+                        .removePrefix("Некорректный порт Shadowsocks: «")
+                        .removeSuffix("»")
+                    "Invalid Shadowsocks port: \"$portStr\""
+                }
+                ruMessage.startsWith("Порт Shadowsocks вне допустимого диапазона: ") ->
+                    "Shadowsocks port out of valid range: ${ruMessage.removePrefix("Порт Shadowsocks вне допустимого диапазона: ")}"
+                ruMessage.startsWith("Порт SOCKS вне допустимого диапазона: ") ->
+                    "SOCKS port out of valid range: ${ruMessage.removePrefix("Порт SOCKS вне допустимого диапазона: ")}"
+                ruMessage.startsWith("Зашифрованная ссылка Happ (") &&
+                    ruMessage.endsWith(") требует закрытого ключа клиента Happ") -> {
+                    val variant = ruMessage
+                        .removePrefix("Зашифрованная ссылка Happ (")
+                        .removeSuffix(") требует закрытого ключа клиента Happ")
+                    "Encrypted Happ link ($variant) requires a Happ client private key"
+                }
+                ruMessage.startsWith("Ссылка подписки Happ требует загрузки по URL: ") ->
+                    "Happ subscription link requires downloading from URL: ${ruMessage.removePrefix("Ссылка подписки Happ требует загрузки по URL: ")}"
+                ruMessage.startsWith("Некорректный порт: «") &&
+                    ruMessage.endsWith("»") -> {
+                    val portStr = ruMessage
+                        .removePrefix("Некорректный порт: «")
+                        .removeSuffix("»")
+                    "Invalid port: \"$portStr\""
+                }
+                ruMessage.startsWith("Порт вне допустимого диапазона: ") ->
+                    "Port out of valid range: ${ruMessage.removePrefix("Порт вне допустимого диапазона: ")}"
+                ruMessage.startsWith("Некорректный IPv6-адрес: «") &&
+                    ruMessage.endsWith("»") -> {
+                    val addr = ruMessage
+                        .removePrefix("Некорректный IPv6-адрес: «")
+                        .removeSuffix("»")
+                    "Invalid IPv6 address: \"$addr\""
+                }
+                else -> ruMessage
+            }
+        }
     }
 }
