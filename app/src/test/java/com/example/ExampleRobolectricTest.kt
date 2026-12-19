@@ -2927,7 +2927,14 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithText("17").assertIsDisplayed()
 
     composeTestRule.runOnIdle {
-      showBadgeState.value = MainUiState(onlineUsersCount = null)
+      showBadgeState.value = MainUiState(onlineUsersCount = null, isPresenceConfigured = true)
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("online_users_badge").assertIsDisplayed()
+    composeTestRule.onNodeWithText("—").assertIsDisplayed()
+
+    composeTestRule.runOnIdle {
+      showBadgeState.value = MainUiState(onlineUsersCount = null, isPresenceConfigured = false)
     }
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("online_users_badge").assertDoesNotExist()

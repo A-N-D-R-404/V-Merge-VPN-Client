@@ -164,6 +164,7 @@
     <string name="cd_telegram_bot">Open Telegram bot</string>
     <string name="cd_settings">Settings</string>
     <string name="cd_online_users">Online now: %1$d</string>
+    <string name="cd_online_users_loading">Online counter: connecting</string>
     <string name="cd_back">Back</string>
     <string name="cd_test_server">Test latency for %1$s</string>
     <string name="cd_ping_hero">Test latency of selected server</string>

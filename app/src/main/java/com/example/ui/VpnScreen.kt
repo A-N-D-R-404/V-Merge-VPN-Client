@@ -172,17 +172,27 @@ fun VpnScreen(
             } else {
                 CenterAlignedTopAppBar(
                     navigationIcon = {
+                        val count = uiState.onlineUsersCount
+                        val showPresenceBadge = count != null || uiState.isPresenceConfigured
                         AnimatedVisibility(
-                            visible = uiState.onlineUsersCount != null,
+                            visible = showPresenceBadge,
                             enter = fadeIn(animationSpec = tween(220)),
                             exit = fadeOut(animationSpec = tween(180))
                         ) {
-                            val count = uiState.onlineUsersCount ?: 0
-                            val cdText = stringResource(R.string.cd_online_users, count)
+                            val cdText = if (count != null) {
+                                stringResource(R.string.cd_online_users, count)
+                            } else {
+                                stringResource(R.string.cd_online_users_loading)
+                            }
+                            val dotColor = if (count != null) {
+                                colors.greenPrimary
+                            } else {
+                                colors.textSecondary.copy(alpha = 0.6f)
+                            }
                             Row(
                                 modifier = Modifier
-                                    .padding(start = 12.dp)
-                                    .height(38.dp)
+                                    .padding(start = 8.dp)
+                                    .height(36.dp)
                                     .clip(RoundedCornerShape(50))
                                     .background(colors.surface)
                                     .padding(horizontal = 10.dp)
@@ -197,7 +207,7 @@ fun VpnScreen(
                                     modifier = Modifier
                                         .size(7.dp)
                                         .clip(CircleShape)
-                                        .background(colors.greenPrimary)
+                                        .background(dotColor)
                                 )
                                 Icon(
                                     imageVector = Icons.Rounded.People,
@@ -206,11 +216,11 @@ fun VpnScreen(
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
-                                    text = formatCompactCount(count),
+                                    text = if (count != null) formatCompactCount(count) else "—",
                                     style = MaterialTheme.typography.labelLarge.copy(
                                         fontWeight = FontWeight.SemiBold
                                     ),
-                                    color = colors.textEmphasis,
+                                    color = if (count != null) colors.textEmphasis else colors.textSecondary,
                                     maxLines = 1
                                 )
                             }

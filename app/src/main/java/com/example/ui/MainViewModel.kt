@@ -103,7 +103,8 @@ data class MainUiState(
     val isUpdatingGeoFiles: Boolean = false,
     val geoStatusMessage: String? = null,
     val isGeoStatusError: Boolean = false,
-    val onlineUsersCount: Int? = null
+    val onlineUsersCount: Int? = null,
+    val isPresenceConfigured: Boolean = false
 ) {
     val visibleServers: List<ServerConfig>
         get() = if (excludedCountryCodes.isEmpty()) {
@@ -245,7 +246,8 @@ class MainViewModel(
             themeMode = AppThemeMode.systemDefault(
                 (application.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                     Configuration.UI_MODE_NIGHT_YES
-            )
+            ),
+            isPresenceConfigured = onlinePresenceRepository.isConfigured
         )
     )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -985,14 +987,15 @@ class MainViewModel(
                 val count = onlinePresenceRepository.sendHeartbeat()
                 if (count != null) {
                     consecutiveFailures = 0
-                    _uiState.update { it.copy(onlineUsersCount = count) }
+                    _uiState.update { it.copy(onlineUsersCount = count, isPresenceConfigured = true) }
+                    delay(OnlinePresenceRepository.HEARTBEAT_INTERVAL_MS)
                 } else {
                     consecutiveFailures++
                     if (consecutiveFailures >= OnlinePresenceRepository.MAX_CONSECUTIVE_FAILURES) {
                         _uiState.update { it.copy(onlineUsersCount = null) }
                     }
+                    delay(OnlinePresenceRepository.RETRY_INTERVAL_MS)
                 }
-                delay(OnlinePresenceRepository.HEARTBEAT_INTERVAL_MS)
             }
         }
     }

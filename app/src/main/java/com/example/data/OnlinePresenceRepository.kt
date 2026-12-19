@@ -23,6 +23,7 @@ class OnlinePresenceRepository(
 
     companion object {
         const val HEARTBEAT_INTERVAL_MS = 45_000L
+        const val RETRY_INTERVAL_MS = 5_000L
         const val MAX_CONSECUTIVE_FAILURES = 2
 
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
