@@ -18,6 +18,7 @@ import org.json.JSONTokener
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
+import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -29,39 +30,58 @@ data class CountryResolutionResult(
 
 class CountryResolver(
     private val httpClient: OkHttpClient = defaultClient(),
-    private val dnsLookup: suspend (String) -> String? = { host -> resolveHostToIp(host) },
+    private val dnsLookup: suspend (String) -> String? = { host -> resolveHostToIp(host, httpClient) },
     private val geoJsBaseUrl: String = "https://get.geojs.io",
     private val countryIsBaseUrl: String = "https://api.country.is",
-    private val ipWhoIsBaseUrl: String = "https://ipwho.is"
+    private val ipWhoIsBaseUrl: String = "https://ipwho.is",
+    private val ipInfoBaseUrl: String = "https://ipinfo.io"
 ) {
     companion object {
         private const val BATCH_SIZE = 20
         private const val DNS_TIMEOUT_MS = 2500L
         private const val MAX_CONCURRENT_DNS = 12
-        private const val MAX_CONCURRENT_FALLBACK = 6
+        private const val MAX_CONCURRENT_VERIFY = 8
         const val UNKNOWN_COUNTRY_CODE = "XX"
         const val UNKNOWN_COUNTRY_RU = "Страна не известна"
         const val UNKNOWN_COUNTRY_EN = "Unknown country"
 
+        private val DEFAULT_DOH_URLS = listOf(
+            "https://cloudflare-dns.com/dns-query",
+            "https://dns.google/resolve"
+        )
+
         private val RUSSIAN_LOCALE = Locale("ru")
         private val ENGLISH_LOCALE = Locale.ENGLISH
 
+        private val INVALID_REGION_CODES = setOf("XX", "ZZ", "T1", "A1", "A2", "EU", "AP", "O1")
+        private val VALID_ISO_CODES: Set<String> by lazy {
+            Locale.getISOCountries().toSet() + "XK"
+        }
+
         private val SHORT_COUNTRY_NAMES_RU = mapOf(
             "AE" to "ОАЭ",
+            "AL" to "Албания",
             "AM" to "Армения",
+            "AR" to "Аргентина",
             "AT" to "Австрия",
             "AU" to "Австралия",
             "AZ" to "Азербайджан",
+            "BA" to "Босния",
             "BE" to "Бельгия",
             "BG" to "Болгария",
             "BR" to "Бразилия",
             "BY" to "Беларусь",
             "CA" to "Канада",
             "CH" to "Швейцария",
+            "CL" to "Чили",
+            "CN" to "Китай",
+            "CO" to "Колумбия",
             "CY" to "Кипр",
             "CZ" to "Чехия",
             "DE" to "Германия",
+            "DK" to "Дания",
             "EE" to "Эстония",
+            "EG" to "Египет",
             "ES" to "Испания",
             "FI" to "Финляндия",
             "FR" to "Франция",
@@ -69,33 +89,54 @@ class CountryResolver(
             "GE" to "Грузия",
             "GR" to "Греция",
             "HK" to "Гонконг",
+            "HR" to "Хорватия",
             "HU" to "Венгрия",
+            "ID" to "Индонезия",
             "IE" to "Ирландия",
             "IL" to "Израиль",
             "IN" to "Индия",
+            "IR" to "Иран",
+            "IS" to "Исландия",
             "IT" to "Италия",
             "JP" to "Япония",
+            "KG" to "Киргизия",
             "KR" to "Южная Корея",
             "KZ" to "Казахстан",
             "LT" to "Литва",
             "LU" to "Люксембург",
             "LV" to "Латвия",
             "MD" to "Молдова",
+            "ME" to "Черногория",
+            "MK" to "Северная Македония",
+            "MO" to "Макао",
+            "MX" to "Мексика",
+            "MY" to "Малайзия",
             "NL" to "Нидерланды",
             "NO" to "Норвегия",
+            "NZ" to "Новая Зеландия",
+            "PA" to "Панама",
+            "PH" to "Филиппины",
             "PL" to "Польша",
+            "PR" to "Пуэрто-Рико",
             "PT" to "Португалия",
             "RO" to "Румыния",
             "RS" to "Сербия",
             "RU" to "Россия",
             "SE" to "Швеция",
             "SG" to "Сингапур",
+            "SI" to "Словения",
             "SK" to "Словакия",
+            "TH" to "Таиланд",
+            "TJ" to "Таджикистан",
+            "TM" to "Туркменистан",
             "TR" to "Турция",
             "TW" to "Тайвань",
             "UA" to "Украина",
             "US" to "США",
-            "UZ" to "Узбекистан"
+            "UZ" to "Узбекистан",
+            "VN" to "Вьетнам",
+            "XK" to "Косово",
+            "ZA" to "ЮАР"
         )
 
         private val SHORT_COUNTRY_NAMES_EN = mapOf(
@@ -107,7 +148,8 @@ class CountryResolver(
             "TW" to "Taiwan",
             "CZ" to "Czechia",
             "NL" to "Netherlands",
-            "TR" to "Turkey"
+            "TR" to "Turkey",
+            "XK" to "Kosovo"
         )
 
         private val RU_NAME_TO_CODE: Map<String, String> by lazy {
@@ -165,25 +207,179 @@ class CountryResolver(
             return clean.contains(':') && runCatching { InetAddress.getByName(clean) }.isSuccess
         }
 
-        internal suspend fun resolveHostToIp(host: String): String? = withContext(Dispatchers.IO) {
-            val clean = host.trim().trimStart('[').trimEnd(']')
-            if (clean.isBlank()) return@withContext null
-            if (isIpLiteral(clean)) return@withContext clean
-            withTimeoutOrNull(DNS_TIMEOUT_MS) {
-                runCatching {
-                    val addresses = InetAddress.getAllByName(clean)
-                    addresses.firstOrNull { it is Inet4Address }?.hostAddress
-                        ?: addresses.firstOrNull { it is Inet6Address }?.hostAddress
-                        ?: addresses.firstOrNull()?.hostAddress
-                }.getOrNull()
+        private fun parseIpv4Octets(ip: String): IntArray? {
+            if (!IPV4_REGEX.matches(ip)) return null
+            val parts = ip.split('.')
+            if (parts.size != 4) return null
+            return IntArray(4) { i -> parts[i].toIntOrNull() ?: return null }
+        }
+
+        private fun isPublicIpv4Octets(a: Int, b: Int, c: Int): Boolean {
+            return when {
+                a == 0 -> false                                    // 0.0.0.0/8
+                a == 10 -> false                                   // 10.0.0.0/8 private
+                a == 100 && b in 64..127 -> false                  // 100.64.0.0/10 CGNAT
+                a == 127 -> false                                  // 127.0.0.0/8 loopback
+                a == 169 && b == 254 -> false                      // 169.254.0.0/16 link-local
+                a == 172 && b in 16..31 -> false                   // 172.16.0.0/12 private
+                a == 192 && b == 0 && c == 0 -> false              // 192.0.0.0/24 IETF protocol
+                a == 192 && b == 0 && c == 2 -> false              // 192.0.2.0/24 TEST-NET-1
+                a == 192 && b == 168 -> false                      // 192.168.0.0/16 private
+                a == 198 && (b == 18 || b == 19) -> false          // 198.18.0.0/15 FakeDNS / benchmark
+                a == 198 && b == 51 && c == 100 -> false           // 198.51.100.0/24 TEST-NET-2
+                a == 203 && b == 0 && c == 113 -> false            // 203.0.113.0/24 TEST-NET-3
+                a >= 224 -> false                                  // multicast & reserved
+                else -> true
             }
         }
 
+        internal fun isPublicIp(rawIp: String): Boolean {
+            val clean = rawIp.trim().trimStart('[').trimEnd(']')
+            if (clean.isBlank()) return false
+            parseIpv4Octets(clean)?.let { octets ->
+                return isPublicIpv4Octets(octets[0], octets[1], octets[2])
+            }
+            if (!clean.contains(':')) return false
+            val addr = runCatching { InetAddress.getByName(clean) }.getOrNull() ?: return false
+            if (addr.isAnyLocalAddress ||
+                addr.isLoopbackAddress ||
+                addr.isLinkLocalAddress ||
+                addr.isSiteLocalAddress ||
+                addr.isMulticastAddress
+            ) {
+                return false
+            }
+            val bytes = addr.address ?: return false
+            if (bytes.size == 4) {
+                return isPublicIpv4Octets(
+                    bytes[0].toInt() and 0xFF,
+                    bytes[1].toInt() and 0xFF,
+                    bytes[2].toInt() and 0xFF
+                )
+            }
+            if (bytes.size != 16) return false
+            val b0 = bytes[0].toInt() and 0xFF
+            val b1 = bytes[1].toInt() and 0xFF
+            val b2 = bytes[2].toInt() and 0xFF
+            val b3 = bytes[3].toInt() and 0xFF
+            // Unique Local Address fc00::/7
+            if ((b0 and 0xFE) == 0xFC) return false
+            // Documentation 2001:db8::/32
+            if (b0 == 0x20 && b1 == 0x01 && b2 == 0x0D && b3 == 0xB8) return false
+            // IPv4-mapped ::ffff:a.b.c.d or IPv4-compatible ::a.b.c.d
+            val prefixZero = (0..9).all { bytes[it].toInt() == 0 }
+            val isV4Mapped = prefixZero && (bytes[10].toInt() and 0xFF) == 0xFF && (bytes[11].toInt() and 0xFF) == 0xFF
+            val isV4Compat = prefixZero && bytes[10].toInt() == 0 && bytes[11].toInt() == 0
+            if (isV4Mapped || isV4Compat) {
+                return isPublicIpv4Octets(
+                    bytes[12].toInt() and 0xFF,
+                    bytes[13].toInt() and 0xFF,
+                    bytes[14].toInt() and 0xFF
+                )
+            }
+            return true
+        }
+
+        internal suspend fun resolveHostToIp(
+            host: String,
+            httpClient: OkHttpClient? = null,
+            dohUrls: List<String> = DEFAULT_DOH_URLS
+        ): String? = withContext(Dispatchers.IO) {
+            val clean = host.trim().trimStart('[').trimEnd(']')
+            if (clean.isBlank()) return@withContext null
+            if (isIpLiteral(clean)) {
+                return@withContext clean.takeIf { isPublicIp(it) }
+            }
+            val fromSystemDns = withTimeoutOrNull(DNS_TIMEOUT_MS) {
+                runCatching {
+                    val addresses = InetAddress.getAllByName(clean)
+                    addresses.firstOrNull { addr ->
+                        addr is Inet4Address && addr.hostAddress?.let(::isPublicIp) == true
+                    }?.hostAddress ?: addresses.firstOrNull { addr ->
+                        addr is Inet6Address && addr.hostAddress?.let(::isPublicIp) == true
+                    }?.hostAddress
+                }.getOrNull()
+            }
+            if (fromSystemDns != null) return@withContext fromSystemDns
+
+            if (httpClient != null) {
+                for (recordType in listOf("A", "AAAA")) {
+                    val expectedType = if (recordType == "A") 1 else 28
+                    for (dohUrl in dohUrls) {
+                        val ip = resolveViaDoh(clean, recordType, expectedType, dohUrl, httpClient)
+                        if (ip != null) return@withContext ip
+                    }
+                }
+            }
+            null
+        }
+
+        private fun resolveViaDoh(
+            host: String,
+            recordType: String,
+            expectedType: Int,
+            dohUrl: String,
+            client: OkHttpClient
+        ): String? = runCatching {
+            val encodedHost = URLEncoder.encode(host, "UTF-8")
+            val sep = if (dohUrl.contains('?')) "&" else "?"
+            val req = Request.Builder()
+                .url("$dohUrl${sep}name=$encodedHost&type=$recordType")
+                .get()
+                .header("Accept", "application/dns-json")
+                .header("User-Agent", "VMergeVPN-Android/1.0")
+                .build()
+            val body = client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                resp.body?.string().orEmpty()
+            }
+            if (body.isBlank()) return null
+            val obj = JSONObject(body)
+            val answers = obj.optJSONArray("Answer") ?: return null
+            for (i in 0 until answers.length()) {
+                val entry = answers.optJSONObject(i) ?: continue
+                if (entry.optInt("type", -1) != expectedType) continue
+                val data = entry.optString("data", "").trim().trimStart('[').trimEnd(']')
+                if (isPublicIp(data)) return data
+            }
+            null
+        }.getOrNull()
+
         internal fun normalizeIsoCode(countryCode: String?): String? {
-            val code = countryCode?.trim()?.uppercase(Locale.ROOT).orEmpty()
-            if (code.length != 2 || !code.all { it in 'A'..'Z' }) return null
-            if (code == UNKNOWN_COUNTRY_CODE || code == "ZZ") return null
-            return if (code == "UK") "GB" else code
+            val raw = countryCode?.trim()?.uppercase(Locale.ROOT).orEmpty()
+            if (raw.length != 2 || !raw.all { it in 'A'..'Z' }) return null
+            val code = if (raw == "UK") "GB" else raw
+            if (code in INVALID_REGION_CODES) return null
+            return code.takeIf { it in VALID_ISO_CODES }
+        }
+
+        internal fun pickConsensusCountry(
+            geoJs: String?,
+            countryIs: String?,
+            ipWhoIs: String?,
+            ipInfo: String? = null
+        ): String? {
+            val votes = listOfNotNull(
+                normalizeIsoCode(geoJs),
+                normalizeIsoCode(countryIs),
+                normalizeIsoCode(ipWhoIs),
+                normalizeIsoCode(ipInfo)
+            )
+            if (votes.isEmpty()) return null
+
+            val counts = votes.groupingBy { it }.eachCount()
+            val maxVotes = counts.values.maxOrNull() ?: 0
+            val leaders = counts.filterValues { it == maxVotes }.keys
+            if (leaders.size == 1) return leaders.first()
+
+            // Tie-break by provider accuracy/freshness priority
+            val priority = listOfNotNull(
+                normalizeIsoCode(ipWhoIs),
+                normalizeIsoCode(countryIs),
+                normalizeIsoCode(ipInfo),
+                normalizeIsoCode(geoJs)
+            )
+            return priority.firstOrNull { it in leaders } ?: leaders.first()
         }
 
         fun resolveCodeFromCachedValue(cachedValue: String?): String? {
@@ -296,6 +492,7 @@ class CountryResolver(
         servers: List<ServerConfig>,
         existingCache: Map<String, String> = emptyMap(),
         language: AppLanguage = AppLanguage.RUSSIAN,
+        forceRefresh: Boolean = false,
         onProgress: (resolved: Int, total: Int) -> Unit = { _, _ -> }
     ): CountryResolutionResult = withContext(Dispatchers.IO) {
         if (servers.isEmpty()) {
@@ -303,7 +500,9 @@ class CountryResolver(
         }
 
         val updatedCache = ConcurrentHashMap<String, String>()
-        existingCache.forEach { (host, rawVal) ->
+        existingCache.forEach { (rawHost, rawVal) ->
+            val host = rawHost.trim().lowercase(Locale.ROOT)
+            if (host.isBlank()) return@forEach
             val code = resolveCodeFromCachedValue(rawVal)
             when {
                 code != null -> updatedCache[host] = code
@@ -316,9 +515,17 @@ class CountryResolver(
             .filter { it.isNotBlank() }
             .distinct()
 
-        val hostsToLookup = uniqueHosts.filter { host ->
-            val cached = updatedCache[host]
-            cached.isNullOrBlank() || isUnknownCountryName(cached)
+        // Always retry blank, unknown, or previously failed ("XX") entries instead of
+        // permanently locking transient DNS/network errors.
+        val hostsToLookup = if (forceRefresh) {
+            uniqueHosts
+        } else {
+            uniqueHosts.filter { host ->
+                val cached = updatedCache[host]
+                cached.isNullOrBlank() ||
+                    cached == UNKNOWN_COUNTRY_CODE ||
+                    isUnknownCountryName(cached)
+            }
         }
 
         val totalWork = hostsToLookup.size
@@ -330,57 +537,60 @@ class CountryResolver(
                 hostsToLookup.map { host ->
                     async {
                         dnsSem.withPermit {
-                            host to dnsLookup(host)
+                            val rawIp = dnsLookup(host)?.trim()?.trimStart('[')?.trimEnd(']')
+                            host to rawIp?.takeIf { isPublicIp(it) }
                         }
                     }
                 }.awaitAll()
             }.toMap()
 
             val uniqueIps = hostToIp.values.filterNotNull().distinct()
-            val ipToCode = ConcurrentHashMap<String, String>()
+            val geoJsResults = ConcurrentHashMap<String, String>()
+            val finalIpToCode = ConcurrentHashMap<String, String>()
 
-            fun reportProgress() {
+            fun reportProgress(completedIps: Set<String>) {
                 val resolvedHosts = hostsToLookup.count { host ->
                     val ip = hostToIp[host]
-                    ip != null && ipToCode.containsKey(ip)
+                    ip != null && ip in completedIps
                 }
                 onProgress(resolvedHosts.coerceAtMost(totalWork), totalWork)
             }
 
-            val batches = uniqueIps.chunked(BATCH_SIZE)
-            batches.forEach { batch ->
-                val resolvedBatch = fetchGeoJsBatch(batch)
-                ipToCode.putAll(resolvedBatch)
-                reportProgress()
+            // Pass 1: Fast batch lookup via GeoJS.
+            uniqueIps.chunked(BATCH_SIZE).forEach { batch ->
+                geoJsResults.putAll(fetchGeoJsBatch(batch))
             }
 
-            val remainingIps = uniqueIps.filter { !ipToCode.containsKey(it) }
-            if (remainingIps.isNotEmpty()) {
-                val fallbackSem = Semaphore(MAX_CONCURRENT_FALLBACK)
-                coroutineScope {
-                    remainingIps.map { ip ->
-                        async {
-                            fallbackSem.withPermit {
-                                val countryCode = fetchCountryIs(ip) ?: fetchIpWhoIs(ip)
-                                if (!countryCode.isNullOrBlank()) {
-                                    ipToCode[ip] = countryCode
-                                    reportProgress()
-                                }
+            // Pass 2: Cross-check with api.country.is, escalate to ipwho.is (and ipinfo.io on conflict).
+            val completedIps = ConcurrentHashMap.newKeySet<String>()
+            val verifySem = Semaphore(MAX_CONCURRENT_VERIFY)
+            coroutineScope {
+                uniqueIps.map { ip ->
+                    async {
+                        verifySem.withPermit {
+                            val consensusCode = resolveIpWithConsensus(ip, geoJsResults[ip])
+                            if (!consensusCode.isNullOrBlank()) {
+                                finalIpToCode[ip] = consensusCode
                             }
+                            completedIps.add(ip)
+                            reportProgress(completedIps)
                         }
-                    }.awaitAll()
-                }
+                    }
+                }.awaitAll()
             }
 
             for (host in hostsToLookup) {
                 val ip = hostToIp[host]
-                val code = ip?.let { ipToCode[it] }
+                val code = ip?.let { finalIpToCode[it] }
                 if (!code.isNullOrBlank()) {
                     updatedCache[host] = code
                 } else {
-                    // Negative cache: remember that this host could not be resolved,
-                    // so we don't hammer DNS/geo APIs on every refresh.
-                    updatedCache[host] = UNKNOWN_COUNTRY_CODE
+                    val previousValid = resolveCodeFromCachedValue(updatedCache[host])
+                    if (forceRefresh && previousValid != null) {
+                        updatedCache[host] = previousValid
+                    } else {
+                        updatedCache[host] = UNKNOWN_COUNTRY_CODE
+                    }
                 }
             }
         }
@@ -399,10 +609,27 @@ class CountryResolver(
         )
     }
 
+    private fun resolveIpWithConsensus(ip: String, geoJsCode: String?): String? {
+        val countryIsCode = fetchCountryIs(ip)
+        if (geoJsCode != null && countryIsCode != null && geoJsCode == countryIsCode) {
+            return geoJsCode
+        }
+
+        val ipWhoIsCode = fetchIpWhoIs(ip)
+        val initialVotes = listOfNotNull(geoJsCode, countryIsCode, ipWhoIsCode)
+        val initialCounts = initialVotes.groupingBy { it }.eachCount()
+        if (initialCounts.values.any { it >= 2 }) {
+            return pickConsensusCountry(geoJsCode, countryIsCode, ipWhoIsCode)
+        }
+
+        val ipInfoCode = if (initialCounts.size >= 2) fetchIpInfoCountry(ip) else null
+        return pickConsensusCountry(geoJsCode, countryIsCode, ipWhoIsCode, ipInfoCode)
+    }
+
     private fun fetchGeoJsBatch(ips: List<String>): Map<String, String> {
         if (ips.isEmpty()) return emptyMap()
         return runCatching {
-            val joined = ips.joinToString(",")
+            val joined = ips.joinToString(",") { URLEncoder.encode(it, "UTF-8") }
             val req = Request.Builder()
                 .url("${geoJsBaseUrl.trimEnd('/')}/v1/ip/country.json?ip=$joined")
                 .get()
@@ -467,6 +694,20 @@ class CountryResolver(
         val obj = JSONObject(body)
         if (!obj.optBoolean("success", false)) return null
         normalizeIsoCode(obj.optString("country_code", ""))
-            ?: obj.optString("country", "").trim().takeIf { it.isNotBlank() && it != "null" }
+            ?: resolveCodeFromCachedValue(obj.optString("country", ""))
+    }.getOrNull()
+
+    private fun fetchIpInfoCountry(ip: String): String? = runCatching {
+        val req = Request.Builder()
+            .url("${ipInfoBaseUrl.trimEnd('/')}/$ip/country")
+            .get()
+            .header("User-Agent", "VMergeVPN-Android/1.0")
+            .build()
+        val body = httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return null
+            resp.body?.string().orEmpty().trim()
+        }
+        if (body.isBlank() || body.length > 8) return null
+        normalizeIsoCode(body)
     }.getOrNull()
 }

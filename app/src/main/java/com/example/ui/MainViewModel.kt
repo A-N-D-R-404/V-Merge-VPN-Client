@@ -252,6 +252,7 @@ class MainViewModel(
     private var initialCacheLoaded: Boolean = false
     private var refreshGeneration: Int = 0
     private var hostCountryCache: Map<String, String> = emptyMap()
+    private var countryCacheNeedsRevalidation: Boolean = false
     private var allLoadedServers: List<ServerConfig> = emptyList()
     private var currentPinHash: String? = null
 
@@ -829,6 +830,8 @@ class MainViewModel(
                 return@launch
             }
             hostCountryCache = hostCountryCache + cached.countryCache
+            countryCacheNeedsRevalidation =
+                cached.countryCacheVersion < SubscriptionRepository.COUNTRY_CACHE_VERSION
             lastConnectedRawUri = cached.lastConnectedRawUri
             val savedLastId = cached.lastConnectedServerId
 
@@ -995,6 +998,7 @@ class MainViewModel(
                     servers = parsed.servers,
                     existingCache = hostCountryCache,
                     language = currentLang,
+                    forceRefresh = countryCacheNeedsRevalidation,
                     onProgress = { resolved, total ->
                         _uiState.update {
                             it.copy(
@@ -1005,6 +1009,7 @@ class MainViewModel(
                     }
                 )
                 hostCountryCache = resolution.hostCountryCache
+                countryCacheNeedsRevalidation = false
                 repository.saveCountryCache(hostCountryCache)
 
                 val stateBefore = _uiState.value

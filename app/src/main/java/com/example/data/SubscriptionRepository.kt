@@ -44,7 +44,8 @@ data class CachedSubscription(
     val lastConnectedServerId: String? = null,
     val lastConnectedRawUri: String? = null,
     val repoUpdatedAtText: String? = null,
-    val countryCache: Map<String, String> = emptyMap()
+    val countryCache: Map<String, String> = emptyMap(),
+    val countryCacheVersion: Int = SubscriptionRepository.COUNTRY_CACHE_VERSION
 )
 
 data class VpnRoutingPreferences(
@@ -58,7 +59,9 @@ class SubscriptionRepository(
 ) {
     companion object {
         const val SUBSCRIPTION_URL =
-            "https://raw.githubusercontent.com/A-N-D-R-404/V-Merge.github.io/refs/heads/main/output/merged.txt"
+            "https://raw.githubusercontent.com/A-N-D-R-404/V-Merge.github.io/refs/heads/main/output/all_working.txt"
+
+        const val COUNTRY_CACHE_VERSION = 2
 
         const val TELEGRAM_BOT_URL = "https://t.me/V_Merge_VPN_Bot"
 
@@ -76,6 +79,7 @@ class SubscriptionRepository(
         private val KEY_THEME_MODE = stringPreferencesKey("app_theme_mode")
         private val KEY_APP_LANGUAGE = stringPreferencesKey("app_language")
         private val KEY_COUNTRY_CACHE_JSON = stringPreferencesKey("host_country_cache_json")
+        private val KEY_COUNTRY_CACHE_VERSION = intPreferencesKey("host_country_cache_version")
         private val KEY_CONCURRENT_TESTS_COUNT = intPreferencesKey("concurrent_tests_count")
         private val KEY_EXCLUDED_COUNTRIES = stringSetPreferencesKey("excluded_country_codes")
         private val KEY_AUTO_SWITCH_ON_FAILURE = booleanPreferencesKey("auto_switch_on_failure")
@@ -126,7 +130,8 @@ class SubscriptionRepository(
                 lastConnectedServerId = prefs[KEY_LAST_CONNECTED_SERVER_ID],
                 lastConnectedRawUri = prefs[KEY_LAST_CONNECTED_RAW_URI],
                 repoUpdatedAtText = prefs[KEY_REPO_UPDATED_AT],
-                countryCache = decodeCountryCache(prefs[KEY_COUNTRY_CACHE_JSON])
+                countryCache = decodeCountryCache(prefs[KEY_COUNTRY_CACHE_JSON]),
+                countryCacheVersion = prefs[KEY_COUNTRY_CACHE_VERSION] ?: 1
             )
         }
 
@@ -418,6 +423,7 @@ class SubscriptionRepository(
             val json = JSONObject(cache as Map<*, *>).toString()
             context.vpnPrefsDataStore.edit { prefs ->
                 prefs[KEY_COUNTRY_CACHE_JSON] = json
+                prefs[KEY_COUNTRY_CACHE_VERSION] = COUNTRY_CACHE_VERSION
             }
         }
     }

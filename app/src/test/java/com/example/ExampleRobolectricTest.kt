@@ -31,6 +31,8 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -1026,10 +1028,169 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `SubscriptionRepository uses only merged txt as subscription source and deduplicates configs`() {
+  fun `CountryResolver uses multi-provider consensus voting and avoids locking XX`() {
+    val calls = java.util.Collections.synchronizedList(mutableListOf<String>())
+    val mockClient = okhttp3.OkHttpClient.Builder()
+      .addInterceptor { chain ->
+        val url = chain.request().url.toString()
+        calls.add(url)
+        val body = when {
+          url.contains("get.geojs.io") ->
+            """[{"ip":"1.1.1.1","country":"DE"},{"ip":"2.2.2.2","country":"DE"},{"ip":"3.3.3.3","country":"FI"}]"""
+          // 1.1.1.1: GeoJS says DE, country.is says NL, ipwho.is says NL -> NL wins 2-1
+          url.contains("api.country.is/1.1.1.1") -> """{"ip":"1.1.1.1","country":"NL"}"""
+          url.contains("ipwho.is/1.1.1.1") -> """{"success":true,"country_code":"NL","country":"Netherlands"}"""
+          // 2.2.2.2: GeoJS says DE, country.is says GB, ipwho.is fails, ipinfo.io says GB -> GB wins 2-1
+          url.contains("api.country.is/2.2.2.2") -> """{"ip":"2.2.2.2","country":"GB"}"""
+          url.contains("ipwho.is/2.2.2.2") -> """{"success":false}"""
+          url.contains("ipinfo.io/2.2.2.2/country") -> "GB\n"
+          // 3.3.3.3: GeoJS & country.is agree on FI -> skip ipwho.is and ipinfo.io
+          url.contains("api.country.is/3.3.3.3") -> """{"ip":"3.3.3.3","country":"FI"}"""
+          // 4.4.4.4: Previously cached as XX, now resolves via ipwho.is
+          url.contains("api.country.is/4.4.4.4") -> """{"ip":"4.4.4.4","country":"T1"}"""
+          url.contains("ipwho.is/4.4.4.4") -> """{"success":true,"country_code":"SE"}"""
+          else -> "{}"
+        }
+        okhttp3.Response.Builder()
+          .request(chain.request())
+          .protocol(okhttp3.Protocol.HTTP_1_1)
+          .code(200)
+          .message("OK")
+          .body(body.toResponseBody(null))
+          .build()
+      }
+      .build()
+
+    val resolver = com.example.data.CountryResolver(
+      httpClient = mockClient,
+      dnsLookup = { host -> host }
+    )
+
+    val servers = listOf(
+      ServerConfig("s1", "x", VpnProtocol.VLESS, "1.1.1.1", 443, "vless://1", "1"),
+      ServerConfig("s2", "x", VpnProtocol.VLESS, "2.2.2.2", 443, "vless://2", "2"),
+      ServerConfig("s3", "x", VpnProtocol.VLESS, "3.3.3.3", 443, "vless://3", "3"),
+      ServerConfig("s4", "x", VpnProtocol.VLESS, "4.4.4.4", 443, "vless://4", "4"),
+      ServerConfig("s5", "x", VpnProtocol.VLESS, "198.18.0.5", 443, "vless://5", "5")
+    )
+
+    val result = kotlinx.coroutines.runBlocking {
+      resolver.resolveCountries(
+        servers = servers,
+        existingCache = mapOf(
+          "1.1.1.1" to "DE",
+          "4.4.4.4" to com.example.data.CountryResolver.UNKNOWN_COUNTRY_CODE
+        ),
+        language = com.example.model.AppLanguage.RUSSIAN,
+        forceRefresh = true
+      )
+    }
+
+    assertEquals(
+      listOf("Нидерланды", "Великобритания", "Финляндия", "Швеция", "Страна не известна"),
+      result.servers.map { it.name }
+    )
+    assertEquals("NL", result.hostCountryCache["1.1.1.1"])
+    assertEquals("GB", result.hostCountryCache["2.2.2.2"])
+    assertEquals("FI", result.hostCountryCache["3.3.3.3"])
+    assertEquals("SE", result.hostCountryCache["4.4.4.4"])
+    // 2-of-2 consensus on 3.3.3.3 skips ipwho.is and ipinfo.io
+    assertFalse(calls.any { it.contains("ipwho.is/3.3.3.3") })
+    assertFalse(calls.any { it.contains("ipinfo.io/3.3.3.3") })
+    // FakeDNS IP 198.18.0.5 must never be queried against GeoIP providers
+    assertFalse(calls.any { it.contains("198.18.0.5") })
+  }
+
+  @Test
+  fun `CountryResolver rejects private bogon FakeDNS IPs and retries XX without forceRefresh`() {
+    assertFalse(com.example.data.CountryResolver.isPublicIp("127.0.0.1"))
+    assertFalse(com.example.data.CountryResolver.isPublicIp("10.0.0.1"))
+    assertFalse(com.example.data.CountryResolver.isPublicIp("172.16.5.4"))
+    assertFalse(com.example.data.CountryResolver.isPublicIp("192.168.1.1"))
+    assertFalse(com.example.data.CountryResolver.isPublicIp("100.64.0.1"))
+    assertFalse(com.example.data.CountryResolver.isPublicIp("198.18.0.12"))
+    assertFalse(com.example.data.CountryResolver.isPublicIp("fc00::1"))
+    assertFalse(com.example.data.CountryResolver.isPublicIp("::ffff:192.168.0.1"))
+    assertTrue(com.example.data.CountryResolver.isPublicIp("1.1.1.1"))
+    assertTrue(com.example.data.CountryResolver.isPublicIp("2606:4700:4700::1111"))
+
+    assertNull(com.example.data.CountryResolver.normalizeIsoCode("XX"))
+    assertNull(com.example.data.CountryResolver.normalizeIsoCode("T1"))
+    assertNull(com.example.data.CountryResolver.normalizeIsoCode("A1"))
+    assertNull(com.example.data.CountryResolver.normalizeIsoCode("EU"))
+    assertEquals("GB", com.example.data.CountryResolver.normalizeIsoCode("UK"))
+    assertEquals("XK", com.example.data.CountryResolver.normalizeIsoCode("xk"))
+
+    val mockClient = okhttp3.OkHttpClient.Builder()
+      .addInterceptor { chain ->
+        val url = chain.request().url.toString()
+        val body = when {
+          url.contains("api.country.is/8.8.4.4") -> """{"ip":"8.8.4.4","country":"US"}"""
+          else -> "{}"
+        }
+        okhttp3.Response.Builder()
+          .request(chain.request())
+          .protocol(okhttp3.Protocol.HTTP_1_1)
+          .code(200)
+          .message("OK")
+          .body(body.toResponseBody(null))
+          .build()
+      }
+      .build()
+
+    val resolver = com.example.data.CountryResolver(
+      httpClient = mockClient,
+      dnsLookup = { host -> host }
+    )
+    val server = ServerConfig("s1", "x", VpnProtocol.VLESS, "8.8.4.4", 443, "vless://1", "1")
+    val res = kotlinx.coroutines.runBlocking {
+      resolver.resolveCountries(
+        servers = listOf(server),
+        existingCache = mapOf("8.8.4.4" to com.example.data.CountryResolver.UNKNOWN_COUNTRY_CODE),
+        language = com.example.model.AppLanguage.RUSSIAN,
+        forceRefresh = false
+      )
+    }
+    assertEquals("США", res.servers.single().name)
+    assertEquals("US", res.hostCountryCache["8.8.4.4"])
+  }
+
+  @Test
+  fun `CountryResolver forceRefresh preserves previous valid code when all providers fail`() {
+    val mockClient = okhttp3.OkHttpClient.Builder()
+      .addInterceptor { chain ->
+        okhttp3.Response.Builder()
+          .request(chain.request())
+          .protocol(okhttp3.Protocol.HTTP_1_1)
+          .code(503)
+          .message("Service Unavailable")
+          .body("".toResponseBody(null))
+          .build()
+      }
+      .build()
+
+    val resolver = com.example.data.CountryResolver(
+      httpClient = mockClient,
+      dnsLookup = { null }
+    )
+    val server = ServerConfig("s1", "x", VpnProtocol.VLESS, "node.example.com", 443, "vless://1", "1")
+    val res = kotlinx.coroutines.runBlocking {
+      resolver.resolveCountries(
+        servers = listOf(server),
+        existingCache = mapOf("node.example.com" to "DE"),
+        language = com.example.model.AppLanguage.RUSSIAN,
+        forceRefresh = true
+      )
+    }
+    assertEquals("Германия", res.servers.single().name)
+    assertEquals("DE", res.hostCountryCache["node.example.com"])
+  }
+
+  @Test
+  fun `SubscriptionRepository uses only all_working txt as subscription source and deduplicates configs`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     assertEquals(
-      "https://raw.githubusercontent.com/A-N-D-R-404/V-Merge.github.io/refs/heads/main/output/merged.txt",
+      "https://raw.githubusercontent.com/A-N-D-R-404/V-Merge.github.io/refs/heads/main/output/all_working.txt",
       com.example.data.SubscriptionRepository.SUBSCRIPTION_URL
     )
 
