@@ -2841,4 +2841,95 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("geo_update_button").performScrollTo().assertIsEnabled().performClick()
     assertEquals(1, updateClicks)
   }
+
+  @Test
+  fun `OnlinePresenceRepository sends heartbeat and leave and skips calls when unconfigured`() {
+    val unconfiguredCalls = mutableListOf<String>()
+    val unconfiguredClient = okhttp3.OkHttpClient.Builder()
+      .addInterceptor { chain ->
+        unconfiguredCalls.add(chain.request().url.toString())
+        okhttp3.Response.Builder()
+          .request(chain.request())
+          .protocol(okhttp3.Protocol.HTTP_1_1)
+          .code(200)
+          .message("OK")
+          .body("""{"online":99}""".toResponseBody(null))
+          .build()
+      }
+      .build()
+
+    val emptyRepo = com.example.data.OnlinePresenceRepository(
+      rawBaseUrl = "",
+      sessionId = "test-session-1234",
+      httpClient = unconfiguredClient
+    )
+    assertFalse(emptyRepo.isConfigured)
+    assertNull(kotlinx.coroutines.runBlocking { emptyRepo.sendHeartbeat() })
+    kotlinx.coroutines.runBlocking { emptyRepo.sendLeave() }
+    assertTrue(unconfiguredCalls.isEmpty())
+
+    val recorded = mutableListOf<Pair<String, String>>()
+    val mockClient = okhttp3.OkHttpClient.Builder()
+      .addInterceptor { chain ->
+        val req = chain.request()
+        val buf = okio.Buffer()
+        req.body?.writeTo(buf)
+        recorded.add(req.url.toString() to buf.readUtf8())
+        val body = if (req.url.encodedPath == "/heartbeat") """{"online":42}""" else """{"online":41}"""
+        okhttp3.Response.Builder()
+          .request(req)
+          .protocol(okhttp3.Protocol.HTTP_1_1)
+          .code(200)
+          .message("OK")
+          .body(body.toResponseBody(null))
+          .build()
+      }
+      .build()
+
+    val repo = com.example.data.OnlinePresenceRepository(
+      rawBaseUrl = "https://presence.example.workers.dev/",
+      sessionId = "session-abc-1234",
+      httpClient = mockClient
+    )
+    assertTrue(repo.isConfigured)
+    val count = kotlinx.coroutines.runBlocking { repo.sendHeartbeat() }
+    assertEquals(42, count)
+    kotlinx.coroutines.runBlocking { repo.sendLeave() }
+
+    assertEquals(2, recorded.size)
+    assertEquals("https://presence.example.workers.dev/heartbeat", recorded[0].first)
+    assertTrue(recorded[0].second.contains("session-abc-1234"))
+    assertEquals("https://presence.example.workers.dev/leave", recorded[1].first)
+  }
+
+  @Test
+  fun `VpnScreen renders online users badge in top left only when count is available`() {
+    val showBadgeState = androidx.compose.runtime.mutableStateOf(MainUiState(onlineUsersCount = 17))
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        VpnScreen(
+          uiState = showBadgeState.value,
+          onRefresh = {},
+          onSelectServer = {},
+          onConnectClick = {},
+          onDisconnectClick = {},
+          onTestServerClick = {},
+          onTestAllClick = {},
+          onSearchQueryChange = {},
+          onProtocolFilterClick = {},
+          onDismissFetchError = {},
+          onClearActionMessage = {}
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("online_users_badge").assertIsDisplayed()
+    composeTestRule.onNodeWithText("17").assertIsDisplayed()
+
+    composeTestRule.runOnIdle {
+      showBadgeState.value = MainUiState(onlineUsersCount = null)
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("online_users_badge").assertDoesNotExist()
+  }
 }

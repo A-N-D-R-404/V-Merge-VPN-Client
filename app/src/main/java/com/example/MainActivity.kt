@@ -113,14 +113,18 @@ class MainActivity : ComponentActivity() {
                     var showSettings by rememberSaveable { mutableStateOf(false) }
 
                     LifecycleEventEffect(Lifecycle.Event.ON_START) {
+                        viewModel.startPresenceTracking()
                         if (!uiState.awaitingSystemConsent) {
                             viewModel.onAppForegrounded()
                         }
                     }
 
                     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
-                        if (!isChangingConfigurations && !uiState.awaitingSystemConsent) {
-                            viewModel.lockAppIfPinEnabled()
+                        if (!isChangingConfigurations) {
+                            viewModel.stopPresenceTracking()
+                            if (!uiState.awaitingSystemConsent) {
+                                viewModel.lockAppIfPinEnabled()
+                            }
                         }
                     }
 

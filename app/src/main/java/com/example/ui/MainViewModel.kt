@@ -13,6 +13,7 @@ import com.example.data.GeoPreferencesState
 import com.example.data.InstalledAppInfo
 import com.example.data.InstalledAppsRepository
 import com.example.data.NetworkStatusHelper
+import com.example.data.OnlinePresenceRepository
 import com.example.data.PinSecurityManager
 import com.example.data.SubscriptionRepository
 import com.example.model.AppLanguage
@@ -32,8 +33,10 @@ import com.example.parser.ShareLinkParser
 import com.example.vpn.AutoSwitchSelector
 import com.example.vpn.VpnStateHolder
 import com.example.xray.ServerLatencyTester
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,6 +44,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -98,7 +102,8 @@ data class MainUiState(
     val geoPrefs: GeoPreferencesState = GeoPreferencesState(),
     val isUpdatingGeoFiles: Boolean = false,
     val geoStatusMessage: String? = null,
-    val isGeoStatusError: Boolean = false
+    val isGeoStatusError: Boolean = false,
+    val onlineUsersCount: Int? = null
 ) {
     val visibleServers: List<ServerConfig>
         get() = if (excludedCountryCodes.isEmpty()) {
@@ -220,7 +225,9 @@ class MainViewModel(
         InstalledAppsRepository(application.applicationContext),
     private val countryResolver: CountryResolver = CountryResolver(),
     private val geoFilesRepository: GeoFilesRepository =
-        GeoFilesRepository(application.applicationContext)
+        GeoFilesRepository(application.applicationContext),
+    private val onlinePresenceRepository: OnlinePresenceRepository =
+        OnlinePresenceRepository()
 ) : AndroidViewModel(application) {
 
     constructor(application: Application) : this(
@@ -229,7 +236,8 @@ class MainViewModel(
         latencyTester = ServerLatencyTester(application.applicationContext),
         installedAppsRepository = InstalledAppsRepository(application.applicationContext),
         countryResolver = CountryResolver(),
-        geoFilesRepository = GeoFilesRepository(application.applicationContext)
+        geoFilesRepository = GeoFilesRepository(application.applicationContext),
+        onlinePresenceRepository = OnlinePresenceRepository()
     )
 
     private val _uiState = MutableStateFlow(
@@ -247,6 +255,7 @@ class MainViewModel(
     private var testAllJob: Job? = null
     private var priorityCheckJob: Job? = null
     private val singleTestJobs = mutableMapOf<String, Job>()
+    private var presenceJob: Job? = null
     private var lastConnectedRawUri: String? = null
     private var lastRefreshStartedMs: Long = 0L
     private var initialCacheLoaded: Boolean = false
@@ -965,6 +974,43 @@ class MainViewModel(
         val now = System.currentTimeMillis()
         if (now - lastRefreshStartedMs < FOREGROUND_REFRESH_COOLDOWN_MS) return
         refreshServers(autoCheckPriority = false)
+    }
+
+    fun startPresenceTracking() {
+        if (!onlinePresenceRepository.isConfigured) return
+        if (presenceJob?.isActive == true) return
+        presenceJob = viewModelScope.launch {
+            var consecutiveFailures = 0
+            while (isActive) {
+                val count = onlinePresenceRepository.sendHeartbeat()
+                if (count != null) {
+                    consecutiveFailures = 0
+                    _uiState.update { it.copy(onlineUsersCount = count) }
+                } else {
+                    consecutiveFailures++
+                    if (consecutiveFailures >= OnlinePresenceRepository.MAX_CONSECUTIVE_FAILURES) {
+                        _uiState.update { it.copy(onlineUsersCount = null) }
+                    }
+                }
+                delay(OnlinePresenceRepository.HEARTBEAT_INTERVAL_MS)
+            }
+        }
+    }
+
+    fun stopPresenceTracking(sendLeave: Boolean = true) {
+        val wasActive = presenceJob != null
+        presenceJob?.cancel()
+        presenceJob = null
+        if (sendLeave && wasActive && onlinePresenceRepository.isConfigured) {
+            CoroutineScope(Dispatchers.IO).launch {
+                onlinePresenceRepository.sendLeave()
+            }
+        }
+    }
+
+    override fun onCleared() {
+        stopPresenceTracking(sendLeave = true)
+        super.onCleared()
     }
 
     fun refreshServers(autoCheckPriority: Boolean = false) {

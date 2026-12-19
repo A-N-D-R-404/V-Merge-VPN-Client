@@ -29,8 +29,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.rounded.People
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -53,6 +55,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -167,6 +171,51 @@ fun VpnScreen(
                 }
             } else {
                 CenterAlignedTopAppBar(
+                    navigationIcon = {
+                        AnimatedVisibility(
+                            visible = uiState.onlineUsersCount != null,
+                            enter = fadeIn(animationSpec = tween(220)),
+                            exit = fadeOut(animationSpec = tween(180))
+                        ) {
+                            val count = uiState.onlineUsersCount ?: 0
+                            val cdText = stringResource(R.string.cd_online_users, count)
+                            Row(
+                                modifier = Modifier
+                                    .padding(start = 12.dp)
+                                    .height(38.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(colors.surface)
+                                    .padding(horizontal = 10.dp)
+                                    .semantics(mergeDescendants = true) {
+                                        contentDescription = cdText
+                                    }
+                                    .testTag("online_users_badge"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.greenPrimary)
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.People,
+                                    contentDescription = null,
+                                    tint = colors.textSecondary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = formatCompactCount(count),
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = colors.textEmphasis,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    },
                     title = {
                         Text(
                             text = stringResource(R.string.app_name_display),
@@ -570,5 +619,14 @@ private fun WideServerListContainer(
                 }
             }
         }
+    }
+}
+
+private fun formatCompactCount(count: Int): String {
+    return when {
+        count >= 1_000_000 -> String.format(java.util.Locale.US, "%.1fM", count / 1_000_000f)
+        count >= 10_000 -> "${count / 1_000}K"
+        count >= 1_000 -> String.format(java.util.Locale.US, "%.1fK", count / 1_000f)
+        else -> count.toString()
     }
 }

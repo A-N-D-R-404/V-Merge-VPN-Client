@@ -163,6 +163,7 @@
     <string name="cd_refresh_button">Обновить список серверов</string>
     <string name="cd_telegram_bot">Открыть Telegram-бот</string>
     <string name="cd_settings">Настройки</string>
+    <string name="cd_online_users">Сейчас онлайн: %1$d</string>
     <string name="cd_back">Назад</string>
     <string name="cd_test_server">Проверить задержку для %1$s</string>
     <string name="cd_ping_hero">Проверить задержку текущего сервера</string>

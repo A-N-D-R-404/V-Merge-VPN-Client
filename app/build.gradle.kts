@@ -20,6 +20,24 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    val envFile = rootProject.file(".env")
+    val presenceFromEnvFile = if (envFile.exists()) {
+      envFile.readLines()
+        .map { it.trim() }
+        .firstOrNull { it.startsWith("PRESENCE_API_URL=") }
+        ?.substringAfter("PRESENCE_API_URL=")
+        ?.trim()
+        ?.trim('"')
+        .orEmpty()
+    } else {
+      ""
+    }
+    val presenceApiUrl = (System.getenv("PRESENCE_API_URL")?.trim()?.trim('"') ?: "")
+      .ifEmpty { presenceFromEnvFile }
+      .replace("\\", "\\\\")
+      .replace("\"", "\\\"")
+    buildConfigField("String", "PRESENCE_API_URL", "\"$presenceApiUrl\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -76,6 +94,7 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+  ignoreList.add("PRESENCE_API_URL")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
