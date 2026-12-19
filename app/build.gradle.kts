@@ -23,8 +23,8 @@ android {
 
     val envFile = rootProject.file(".env")
     val presenceFromEnvFile = if (envFile.exists()) {
-      envFile.readLines()
-        .map { it.trim() }
+      envFile.readLines(Charsets.UTF_8)
+        .map { it.removePrefix("\uFEFF").trim() }
         .firstOrNull { it.startsWith("PRESENCE_API_URL=") }
         ?.substringAfter("PRESENCE_API_URL=")
         ?.trim()
@@ -35,6 +35,7 @@ android {
     }
     val presenceApiUrl = (System.getenv("PRESENCE_API_URL")?.trim()?.trim('"') ?: "")
       .ifEmpty { presenceFromEnvFile }
+      .ifEmpty { "https://v-merge-vpn-client.qazplmd-com.workers.dev" }
       .replace("\\", "\\\\")
       .replace("\"", "\\\"")
     buildConfigField("String", "PRESENCE_API_URL", "\"$presenceApiUrl\"")
