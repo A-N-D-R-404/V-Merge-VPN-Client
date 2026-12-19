@@ -2552,9 +2552,22 @@ class ExampleRobolectricTest {
       server = server,
       socksPort = 10808,
       geoRoutingRules = rules,
-      installedGeoTags = installedTags
+      installedGeoTags = installedTags,
+      assetDir = "/data/user/0/com.example/files/xray_dat"
     )
-    val routingRules = org.json.JSONObject(fullJson).getJSONObject("routing").getJSONArray("rules")
+    val rootObj = org.json.JSONObject(fullJson)
+    assertEquals(
+      "/data/user/0/com.example/files/xray_dat",
+      rootObj.getJSONObject("env").getString("xray.location.asset")
+    )
+    val injected = org.json.JSONObject(
+      com.example.xray.LibXrayBridge.injectAssetDirIntoConfigJson(
+        """{"log":{"loglevel":"warning"}}""",
+        "/tmp/custom_dat"
+      )
+    )
+    assertEquals("/tmp/custom_dat", injected.getJSONObject("env").getString("xray.location.asset"))
+    val routingRules = rootObj.getJSONObject("routing").getJSONArray("rules")
     val tags = (0 until routingRules.length()).map { routingRules.getJSONObject(it).getString("outboundTag") }
     assertEquals(listOf("dns-out", "direct", "block", "direct", "direct", "proxy"), tags)
 

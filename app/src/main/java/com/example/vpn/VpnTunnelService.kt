@@ -335,7 +335,8 @@ class VpnTunnelService : VpnService() {
                     server = server,
                     socksPort = socksPort,
                     geoRoutingRules = if (installedGeoTags != null) requestedGeoRules else GeoRoutingRules(),
-                    installedGeoTags = installedGeoTags
+                    installedGeoTags = installedGeoTags,
+                    assetDir = datDir
                 )
             }.getOrElse { e ->
                 failAndStop(e.message ?: localizedCtx().getString(R.string.error_xray_start_failed), server)

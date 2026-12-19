@@ -30,6 +30,7 @@ object LibXrayBridge {
     private const val METHOD_XRAY_VERSION = "xrayVersion"
     private const val METHOD_GET_XRAY_STATE = "getXrayState"
     private const val ENV_XRAY_ASSET_DIR = "xray.location.asset"
+    private const val ENV_XRAY_ASSET_DIR_ALT = "XRAY_LOCATION_ASSET"
     private val stderrFilterInstalled = AtomicBoolean(false)
 
     fun initContext(context: Context) {
@@ -148,13 +149,25 @@ object LibXrayBridge {
         return allocated.toList()
     }
 
+    internal fun injectAssetDirIntoConfigJson(configJson: String, datDir: String): String {
+        if (datDir.isBlank()) return configJson
+        return runCatching {
+            val root = JSONObject(configJson)
+            val env = root.optJSONObject("env") ?: JSONObject().also { root.put("env", it) }
+            env.put(ENV_XRAY_ASSET_DIR, datDir)
+            root.toString(2)
+        }.getOrDefault(configJson)
+    }
+
     fun startXrayFromJson(datDir: String, configJson: String): LibXrayCallResult {
-        logRawConfig(configJson)
+        val resolvedJson = injectAssetDirIntoConfigJson(configJson, datDir)
+        logRawConfig(resolvedJson)
         return runCatching {
             if (datDir.isNotBlank()) {
                 runCatching { Os.setenv(ENV_XRAY_ASSET_DIR, datDir, true) }
+                runCatching { Os.setenv(ENV_XRAY_ASSET_DIR_ALT, datDir, true) }
             }
-            val payload = JSONObject().put("xrayJson", configJson)
+            val payload = JSONObject().put("xrayJson", resolvedJson)
             val result = invokeMethod(METHOD_RUN_XRAY, payload)
             if (!result.success) {
                 runCatching { Log.e(TAG_XRAY_CONFIG, "Xray start failed: ${result.error}") }
