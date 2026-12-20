@@ -1,8 +1,7 @@
 <resources>
     <string name="app_name">V-Merge VPN</string>
-    <string name="app_name_display">V-Merge VPN 🚀</string>
+    <string name="app_name_display">V-Merge VPN</string>
     <string name="action_refresh">Refresh</string>
-    <string name="action_telegram_bot">Telegram Bot</string>
     <string name="action_connect">Connect</string>
     <string name="action_disconnect">Disconnect</string>
     <string name="action_reconnect">Reconnect</string>
@@ -163,7 +162,6 @@
     <string name="settings_apps_empty">No apps found</string>
     <string name="settings_reconnect_hint">Reconnect the VPN tunnel to apply updated routing settings.</string>
     <string name="cd_refresh_button">Refresh server list</string>
-    <string name="cd_telegram_bot">Open Telegram bot</string>
     <string name="cd_settings">Settings</string>
     <string name="cd_online_users">Online now: %1$d</string>
     <string name="cd_online_users_loading">Online counter: connecting</string>
@@ -264,9 +262,9 @@
     <string name="settings_geo_rule_bypass_cn_desc">Routes Chinese domains and IPs without VPN (Loyalsoldier/v2ray-rules-dat).</string>
     <string name="settings_geo_rules_reconnect_hint">Only files for enabled rules are kept on your device — turning a switch off deletes them immediately. Reconnect VPN to apply changes.</string>
     <string name="online_dialog_title">Online Devices</string>
-    <string name="online_dialog_body">This counter shows the approximate number of devices with V-Merge VPN currently open.\n\nThe app sends an anonymous temporary session ID to a Cloudflare Workers counter every 45 seconds and removes it when you close the app (or automatically after 2 minutes of inactivity). No IP addresses, accounts, or personal data are stored.</string>
+    <string name="online_dialog_body">This counter shows the approximate number of devices with V-Merge VPN currently open.\n\nThe app sends an anonymous temporary session ID to a remote counter server every 45 seconds and removes it when you close the app (or automatically after 2 minutes of inactivity). No IP addresses, accounts, or personal data are stored.</string>
     <string name="online_dialog_status_live">Currently online: %1$d</string>
-    <string name="online_dialog_status_connecting">Status: connecting to counter…</string>
+    <string name="online_dialog_status_connecting">Status: connecting to server…</string>
     <string name="action_got_it">Got it</string>
     <string name="agreement_title">User Agreement</string>
     <string name="agreement_intro">Please read and accept the following terms before using V-Merge VPN:</string>
@@ -277,6 +275,17 @@
     <string name="agreement_accept">Accept &amp; Continue</string>
     <string name="agreement_open_routing">Choose Apps</string>
     <string name="agreement_exit">Exit</string>
+    <string name="widget_vpn_description">Quickly turn V-Merge VPN on or off from your home screen.</string>
+    <string name="widget_action_connect">ON</string>
+    <string name="widget_action_disconnect">OFF</string>
+    <string name="widget_state_connected">Connected</string>
+    <string name="widget_state_connecting">Connecting…</string>
+    <string name="widget_state_killswitch">Kill Switch</string>
+    <string name="widget_state_disconnected">Disconnected</string>
+    <string name="widget_state_error">Tap to retry</string>
+    <string name="notification_status_connected">Secure Tunnel Active</string>
+    <string name="notification_status_connecting">Establishing Tunnel…</string>
+    <string name="notification_status_killswitch">Traffic Blocked</string>
     <string name="error_unknown">Unknown error</string>
     <string name="error_empty_subscription_response">Empty response from subscription source</string>
     <string name="error_invalid_geo_metadata">Invalid release metadata from %1$s</string>

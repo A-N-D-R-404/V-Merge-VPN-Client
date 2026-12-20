@@ -5,7 +5,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
@@ -40,6 +39,7 @@ import com.example.model.ConnectivityIssue
 import com.example.model.ServerConfig
 import com.example.model.VpnAppRoutingMode
 import com.example.model.VpnConnectionState
+import com.example.ui.LauncherIconManager
 import com.example.ui.MainViewModel
 import com.example.ui.PinLockScreen
 import com.example.ui.SettingsScreen
@@ -48,6 +48,7 @@ import com.example.ui.VpnScreen
 import com.example.ui.theme.GhTheme
 import com.example.ui.theme.VMergeVpnTheme
 import com.example.ui.theme.resolveIsDarkTheme
+import com.example.vpn.VpnToggleWidgetProvider
 import com.example.vpn.VpnTunnelService
 
 class MainActivity : ComponentActivity() {
@@ -100,6 +101,11 @@ class MainActivity : ComponentActivity() {
                     statusBarStyle = barStyle,
                     navigationBarStyle = barStyle
                 )
+            }
+
+            LaunchedEffect(uiState.themeMode, uiState.appLanguage) {
+                LauncherIconManager.applyForTheme(baseContext, uiState.themeMode)
+                VpnToggleWidgetProvider.updateAll(baseContext)
             }
 
             CompositionLocalProvider(
@@ -232,16 +238,6 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    val openExternalUrl: (String) -> Unit = { url ->
-                        runCatching {
-                            val openIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            baseContext.startActivity(openIntent)
-                        }.onFailure {
-                            viewModel.onLinkOpenFailed()
-                        }
-                    }
-
                     if (!uiState.isPinStateResolved || !uiState.isUserAgreementResolved) {
                         Surface(
                             modifier = Modifier.fillMaxSize(),
@@ -286,7 +282,6 @@ class MainActivity : ComponentActivity() {
                             onChangePin = viewModel::changePinCode,
                             onRemovePin = viewModel::removePinCode,
                             onPingCheckUrlChange = viewModel::setPingCheckUrl,
-                            onOpenTelegramBot = { openExternalUrl(SubscriptionRepository.TELEGRAM_BOT_URL) },
                             onToggleGeoRule = viewModel::setGeoRoutingRule,
                             onUpdateGeoFiles = viewModel::updateGeoFiles
                         )

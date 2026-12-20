@@ -1,8 +1,7 @@
 <resources>
     <string name="app_name">V-Merge VPN</string>
-    <string name="app_name_display">V-Merge VPN 🚀</string>
+    <string name="app_name_display">V-Merge VPN</string>
     <string name="action_refresh">Обновить</string>
-    <string name="action_telegram_bot">Telegram-бот</string>
     <string name="action_connect">Подключиться</string>
     <string name="action_disconnect">Отключиться</string>
     <string name="action_reconnect">Переподключить</string>
@@ -163,7 +162,6 @@
     <string name="settings_apps_empty">Приложения не найдены</string>
     <string name="settings_reconnect_hint">Чтобы применить настройки маршрутизации к текущему подключению, переподключите VPN.</string>
     <string name="cd_refresh_button">Обновить список серверов</string>
-    <string name="cd_telegram_bot">Открыть Telegram-бот</string>
     <string name="cd_settings">Настройки</string>
     <string name="cd_online_users">Сейчас онлайн: %1$d</string>
     <string name="cd_online_users_loading">Счётчик онлайна: подключение</string>
@@ -264,9 +262,9 @@
     <string name="settings_geo_rule_bypass_cn_desc">Пускает китайские домены и IP мимо VPN (Loyalsoldier/v2ray-rules-dat).</string>
     <string name="settings_geo_rules_reconnect_hint">На устройстве хранятся только файлы включённых правил — при выключении тумблера они сразу удаляются. Переподключите VPN, чтобы применить изменения.</string>
     <string name="online_dialog_title">Онлайн сейчас</string>
-    <string name="online_dialog_body">Этот индикатор показывает примерное количество устройств, на которых сейчас открыто приложение V-Merge VPN.\n\nДля подсчёта приложение каждые 45 секунд отправляет анонимный временный ID сессии на счётчик Cloudflare Workers и удаляет его при закрытии приложения (или автоматически через 2 минуты бездействия). IP-адреса, аккаунты и личные данные не сохраняются.</string>
+    <string name="online_dialog_body">Этот индикатор показывает примерное количество устройств, на которых сейчас открыто приложение V-Merge VPN.\n\nДля подсчёта приложение каждые 45 секунд отправляет анонимный временный ID сессии на сервер подсчёта и удаляет его при закрытии приложения (или автоматически через 2 минуты бездействия). IP-адреса, аккаунты и личные данные не сохраняются.</string>
     <string name="online_dialog_status_live">Сейчас онлайн: %1$d</string>
-    <string name="online_dialog_status_connecting">Статус: подключение к счётчику…</string>
+    <string name="online_dialog_status_connecting">Статус: подключение к серверу…</string>
     <string name="action_got_it">Понятно</string>
     <string name="agreement_title">Пользовательское соглашение</string>
     <string name="agreement_intro">Пожалуйста, ознакомьтесь с условиями перед началом использования V-Merge VPN:</string>
@@ -277,6 +275,17 @@
     <string name="agreement_accept">Принять и продолжить</string>
     <string name="agreement_open_routing">Выбрать приложения</string>
     <string name="agreement_exit">Выйти</string>
+    <string name="widget_vpn_description">Быстрое включение и выключение V-Merge VPN с рабочего стола.</string>
+    <string name="widget_action_connect">ВКЛ</string>
+    <string name="widget_action_disconnect">ВЫКЛ</string>
+    <string name="widget_state_connected">Подключено</string>
+    <string name="widget_state_connecting">Подключение…</string>
+    <string name="widget_state_killswitch">Kill Switch</string>
+    <string name="widget_state_disconnected">Отключено</string>
+    <string name="widget_state_error">Нажмите для повтора</string>
+    <string name="notification_status_connected">Защищённый туннель активен</string>
+    <string name="notification_status_connecting">Подключение туннеля…</string>
+    <string name="notification_status_killswitch">Трафик заблокирован</string>
     <string name="error_unknown">Неизвестная ошибка</string>
     <string name="error_empty_subscription_response">Пустой ответ от источника подписки</string>
     <string name="error_invalid_geo_metadata">Некорректные метаданные релиза от %1$s</string>

@@ -63,8 +63,6 @@ class SubscriptionRepository(
 
         const val COUNTRY_CACHE_VERSION = 2
 
-        const val TELEGRAM_BOT_URL = "https://t.me/V_Merge_VPN_Bot"
-
         private val KEY_CACHED_RAW_TEXT = stringPreferencesKey("cached_raw_text")
         private val KEY_LAST_UPDATED_MS = longPreferencesKey("last_updated_ms")
         private val KEY_SELECTED_SERVER_ID = stringPreferencesKey("selected_server_id")

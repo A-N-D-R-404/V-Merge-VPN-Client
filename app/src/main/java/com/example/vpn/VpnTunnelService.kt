@@ -7,6 +7,10 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.net.TrafficStats
 import android.net.VpnService
 import android.os.Build
@@ -21,6 +25,7 @@ import com.example.data.CountryResolver
 import com.example.data.GeoFilesRepository
 import com.example.data.SubscriptionRepository
 import com.example.model.AppLanguage
+import com.example.model.AppThemeMode
 import com.example.model.GeoRoutingRules
 import com.example.model.LatencyResult
 import com.example.model.ServerConfig
@@ -267,6 +272,7 @@ class VpnTunnelService : VpnService() {
                 if (server == null) {
                     VpnStateHolder.setError(localizedCtx().getString(R.string.error_invalid_selected_config))
                     VpnQuickTileService.requestSync(applicationContext)
+        VpnToggleWidgetProvider.updateAll(applicationContext)
                     stopSelf()
                     return START_NOT_STICKY
                 }
@@ -312,6 +318,7 @@ class VpnTunnelService : VpnService() {
             isKillSwitchLockdown.set(false)
             VpnStateHolder.setConnecting(server)
             VpnQuickTileService.requestSync(applicationContext)
+        VpnToggleWidgetProvider.updateAll(applicationContext)
 
             runCatching {
                 repo.saveLastConnectedServer(server)
@@ -460,6 +467,7 @@ class VpnTunnelService : VpnService() {
             wasConnectedInSession.set(true)
             VpnStateHolder.setConnected(server, connectedSince, socksPort)
             VpnQuickTileService.requestSync(applicationContext)
+        VpnToggleWidgetProvider.updateAll(applicationContext)
 
             val (initialTitle, initialSubtitle, initialBigText) = formatConnectedNotificationContent(
                 localizedContext = localizedCtx(),
@@ -622,6 +630,7 @@ class VpnTunnelService : VpnService() {
             reason = reason
         )
         VpnQuickTileService.requestSync(applicationContext)
+        VpnToggleWidgetProvider.updateAll(applicationContext)
         updateNotification(
             title = localizedCtx().getString(R.string.notification_kill_switch_title),
             subtitle = localizedCtx().getString(R.string.notification_kill_switch_subtitle),
@@ -834,6 +843,7 @@ class VpnTunnelService : VpnService() {
         teardownEnginesOnly()
         VpnStateHolder.setError(message, server)
         VpnQuickTileService.requestSync(applicationContext)
+        VpnToggleWidgetProvider.updateAll(applicationContext)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -849,6 +859,7 @@ class VpnTunnelService : VpnService() {
             VpnStateHolder.setDisconnected()
         }
         VpnQuickTileService.requestSync(applicationContext)
+        VpnToggleWidgetProvider.updateAll(applicationContext)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
     }
 
@@ -944,12 +955,57 @@ class VpnTunnelService : VpnService() {
         manager.notify(NOTIFICATION_ID, buildNotification(title, subtitle, bigText))
     }
 
+    private var cachedNotificationLogoDark: Bitmap? = null
+    private var cachedNotificationLogoLight: Bitmap? = null
+
+    private fun resolveNotificationThemeIsDark(): Boolean {
+        val repo = SubscriptionRepository(applicationContext)
+        val mode = runCatching {
+            kotlinx.coroutines.runBlocking { repo.themeModeFlow.first() }
+        }.getOrDefault(AppThemeMode.SYSTEM)
+        return when (mode) {
+            AppThemeMode.DARK -> true
+            AppThemeMode.LIGHT -> false
+            AppThemeMode.SYSTEM -> {
+                val nightMode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+                nightMode == Configuration.UI_MODE_NIGHT_YES
+            }
+        }
+    }
+
+    private fun resolveNotificationLogo(isDark: Boolean): Bitmap? {
+        return if (isDark) {
+            cachedNotificationLogoDark ?: BitmapFactory.decodeResource(
+                resources,
+                R.drawable.vmerge_logo_dark
+            )?.also { cachedNotificationLogoDark = it }
+        } else {
+            cachedNotificationLogoLight ?: BitmapFactory.decodeResource(
+                resources,
+                R.drawable.vmerge_logo_light
+            )?.also { cachedNotificationLogoLight = it }
+        }
+    }
+
     private fun buildNotification(
         title: String,
         subtitle: String,
         bigText: String?
     ): Notification {
         val lCtx = localizedCtx()
+        val isDark = resolveNotificationThemeIsDark()
+        val state = VpnStateHolder.connectionState.value
+        val (accentColor, statusSubText) = when (state) {
+            is VpnConnectionState.KillSwitchActive ->
+                Color.parseColor(if (isDark) "#FF7B72" else "#DC4C42") to
+                    lCtx.getString(R.string.notification_status_killswitch)
+            is VpnConnectionState.Connecting ->
+                Color.parseColor(if (isDark) "#F28E82" else "#E36F63") to
+                    lCtx.getString(R.string.notification_status_connecting)
+            else ->
+                Color.parseColor(if (isDark) "#6EA8FF" else "#3B7CEB") to
+                    lCtx.getString(R.string.notification_status_connected)
+        }
         val openAppIntent = PendingIntent.getActivity(
             this,
             0,
@@ -965,8 +1021,14 @@ class VpnTunnelService : VpnService() {
 
         return NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_vpn_notification)
+            .setLargeIcon(resolveNotificationLogo(isDark))
+            .setColor(accentColor)
+            .setSubText(statusSubText)
             .setContentTitle(title)
             .setContentText(subtitle)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setShowWhen(true)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openAppIntent)

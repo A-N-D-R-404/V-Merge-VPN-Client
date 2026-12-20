@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/vmerge_vpn_icon_1797026719239"
+        android:width="74dp"
+        android:height="74dp"
+        android:drawable="@drawable/vmerge_logo_light"
         android:gravity="center" />
 </layer-list>

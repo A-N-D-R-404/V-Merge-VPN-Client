@@ -46,7 +46,7 @@ fun resolveIsDarkTheme(themeMode: AppThemeMode): Boolean {
 @Composable
 fun resolveMaterialYouColorScheme(
     isDark: Boolean,
-    dynamicColor: Boolean = true
+    dynamicColor: Boolean = false
 ): ColorScheme {
     val context = LocalContext.current
     return if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -59,7 +59,7 @@ fun resolveMaterialYouColorScheme(
 @Composable
 fun VMergeVpnTheme(
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
-    dynamicColor: Boolean = true,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val isDark = resolveIsDarkTheme(themeMode)

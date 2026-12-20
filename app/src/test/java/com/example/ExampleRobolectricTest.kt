@@ -53,7 +53,7 @@ class ExampleRobolectricTest {
     val appName = context.getString(R.string.app_name)
     val displayTitle = context.getString(R.string.app_name_display)
     assertEquals("V-Merge VPN", appName)
-    assertEquals("V-Merge VPN 🚀", displayTitle)
+    assertEquals("V-Merge VPN", displayTitle)
   }
 
   @Test
@@ -252,7 +252,7 @@ class ExampleRobolectricTest {
     }
 
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithText("V-Merge VPN 🚀").assertIsDisplayed()
+    composeTestRule.onNodeWithText("V-Merge VPN").assertIsDisplayed()
     composeTestRule.onNodeWithTag("refresh_button").assertIsDisplayed()
     composeTestRule.onNodeWithTag("telegram_bot_button").assertDoesNotExist()
     composeTestRule.onNodeWithTag("repo_update_info_banner").assertIsDisplayed()
@@ -2454,8 +2454,7 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `SettingsScreen renders collapsible About section with versions and Telegram bot button at bottom`() {
-    var telegramClicks = 0
+  fun `SettingsScreen renders collapsible About section with versions and no Telegram bot button`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     composeTestRule.setContent {
       VMergeVpnTheme {
@@ -2468,8 +2467,7 @@ class ExampleRobolectricTest {
           onSelectAllApps = {},
           onClearSelectedApps = {},
           onAppSearchQueryChange = {},
-          onReconnectVpn = {},
-          onOpenTelegramBot = { telegramClicks++ }
+          onReconnectVpn = {}
         )
       }
     }
@@ -2491,11 +2489,7 @@ class ExampleRobolectricTest {
       .assertIsDisplayed()
       .assertTextEquals(com.example.BuildConfig.VERSION_NAME)
     composeTestRule.onNodeWithTag("about_xray_version_value").assertIsDisplayed()
-
-    composeTestRule.onNodeWithTag("telegram_bot_button")
-      .assertIsDisplayed()
-      .performClick()
-    assertEquals(1, telegramClicks)
+    composeTestRule.onNodeWithTag("telegram_bot_button").assertDoesNotExist()
 
     composeTestRule.onNodeWithTag("settings_list")
       .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_section_about_header"))
@@ -3335,5 +3329,109 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithText(ruContext.getString(R.string.pin_field_confirm)).assertIsDisplayed()
     composeTestRule.onNodeWithText(ruContext.getString(R.string.action_save)).assertIsDisplayed()
     composeTestRule.onNodeWithText(ruContext.getString(R.string.action_cancel)).assertIsDisplayed()
+  }
+
+  @Test
+  fun `LauncherIconManager switches activity alias matching selected theme`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val pm = context.packageManager
+    val aliasSystem = android.content.ComponentName(context.packageName, "com.example.MainActivityAliasSystem")
+    val aliasLight = android.content.ComponentName(context.packageName, "com.example.MainActivityAliasLight")
+    val aliasDark = android.content.ComponentName(context.packageName, "com.example.MainActivityAliasDark")
+
+    com.example.ui.LauncherIconManager.applyForTheme(context, com.example.model.AppThemeMode.LIGHT)
+    assertEquals(android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED, pm.getComponentEnabledSetting(aliasLight))
+    assertEquals(android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED, pm.getComponentEnabledSetting(aliasDark))
+    assertEquals(android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED, pm.getComponentEnabledSetting(aliasSystem))
+
+    com.example.ui.LauncherIconManager.applyForTheme(context, com.example.model.AppThemeMode.DARK)
+    assertEquals(android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED, pm.getComponentEnabledSetting(aliasDark))
+    assertEquals(android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED, pm.getComponentEnabledSetting(aliasLight))
+    assertEquals(android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED, pm.getComponentEnabledSetting(aliasSystem))
+
+    com.example.ui.LauncherIconManager.applyForTheme(context, com.example.model.AppThemeMode.SYSTEM)
+    assertEquals(android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED, pm.getComponentEnabledSetting(aliasSystem))
+    assertEquals(android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED, pm.getComponentEnabledSetting(aliasLight))
+    assertEquals(android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED, pm.getComponentEnabledSetting(aliasDark))
+  }
+
+  @Test
+  fun `VpnToggleWidgetProvider adapts colors and labels for light and dark themes`() {
+    val baseContext = ApplicationProvider.getApplicationContext<Context>()
+    val ruContext = com.example.data.SubscriptionRepository.createLocalizedContext(
+      baseContext,
+      com.example.model.AppLanguage.RUSSIAN
+    )
+    val enContext = com.example.data.SubscriptionRepository.createLocalizedContext(
+      baseContext,
+      com.example.model.AppLanguage.ENGLISH
+    )
+
+    assertTrue(com.example.vpn.VpnToggleWidgetProvider.resolveIsDark(baseContext, com.example.model.AppThemeMode.DARK))
+    assertFalse(com.example.vpn.VpnToggleWidgetProvider.resolveIsDark(baseContext, com.example.model.AppThemeMode.LIGHT))
+
+    val darkDisconnected = com.example.vpn.VpnToggleWidgetProvider.buildRemoteViews(
+      context = baseContext,
+      localizedContext = ruContext,
+      themeMode = com.example.model.AppThemeMode.DARK,
+      connectionState = com.example.model.VpnConnectionState.Disconnected
+    )
+    val connectedServer = ServerConfig(
+      id = "w1",
+      name = "Germany Fast",
+      protocol = VpnProtocol.VLESS,
+      host = "de.example.com",
+      port = 443,
+      credential = "uuid-test",
+      rawUri = "vless://uuid-test@de.example.com:443"
+    )
+    try {
+      com.example.vpn.VpnStateHolder.setConnected(connectedServer, 1L, socksPort = 10808)
+      val lightConnectedView = com.example.vpn.VpnToggleWidgetProvider.buildRemoteViews(
+        context = baseContext,
+        localizedContext = enContext,
+        themeMode = com.example.model.AppThemeMode.LIGHT,
+        connectionState = com.example.vpn.VpnStateHolder.connectionState.value
+      )
+      val lightView = lightConnectedView.apply(baseContext, android.widget.FrameLayout(baseContext))
+      assertEquals(
+        enContext.getString(R.string.widget_action_disconnect),
+        lightView.findViewById<android.widget.TextView>(R.id.widget_toggle_button).text.toString()
+      )
+      assertEquals(
+        "Germany Fast",
+        lightView.findViewById<android.widget.TextView>(R.id.widget_status_text).text.toString()
+      )
+    } finally {
+      com.example.vpn.VpnStateHolder.setDisconnected()
+    }
+    val darkView = darkDisconnected.apply(baseContext, android.widget.FrameLayout(baseContext))
+    assertEquals(
+      ruContext.getString(R.string.widget_action_connect),
+      darkView.findViewById<android.widget.TextView>(R.id.widget_toggle_button).text.toString()
+    )
+    assertEquals(
+      ruContext.getString(R.string.widget_state_disconnected),
+      darkView.findViewById<android.widget.TextView>(R.id.widget_status_text).text.toString()
+    )
+  }
+
+  @Test
+  fun `online dialog copy no longer mentions Cloudflare Workers in Russian or English`() {
+    val baseContext = ApplicationProvider.getApplicationContext<Context>()
+    val ruContext = com.example.data.SubscriptionRepository.createLocalizedContext(
+      baseContext,
+      com.example.model.AppLanguage.RUSSIAN
+    )
+    val enContext = com.example.data.SubscriptionRepository.createLocalizedContext(
+      baseContext,
+      com.example.model.AppLanguage.ENGLISH
+    )
+    val ruBody = ruContext.getString(R.string.online_dialog_body).lowercase()
+    val enBody = enContext.getString(R.string.online_dialog_body).lowercase()
+    assertFalse(ruBody.contains("cloudflare"))
+    assertFalse(ruBody.contains("workers"))
+    assertFalse(enBody.contains("cloudflare"))
+    assertFalse(enBody.contains("workers"))
   }
 }

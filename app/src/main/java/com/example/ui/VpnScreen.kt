@@ -8,6 +8,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -55,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -84,7 +86,6 @@ fun VpnScreen(
     onTestAllClick: () -> Unit,
     onRemoveBrokenClick: () -> Unit = {},
     onOpenSettingsClick: () -> Unit = {},
-    onOpenTelegramBot: () -> Unit = {},
     onSearchQueryChange: (String) -> Unit,
     onProtocolFilterClick: (VpnProtocol?) -> Unit,
     onCountryFilterClick: (String?) -> Unit = {},
@@ -245,13 +246,27 @@ fun VpnScreen(
                         }
                     },
                     title = {
-                        Text(
-                            text = stringResource(R.string.app_name_display),
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.textEmphasis,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.app_name_display),
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.textEmphasis,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Image(
+                                painter = painterResource(
+                                    if (colors.isDark) R.drawable.vmerge_logo_dark else R.drawable.vmerge_logo_light
+                                ),
+                                contentDescription = null,
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                            )
+                        }
                     },
                     actions = {
                         IconButton(

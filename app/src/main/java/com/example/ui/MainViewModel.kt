@@ -1865,15 +1865,20 @@ class MainViewModel(
 
     fun setThemeMode(mode: AppThemeMode) {
         _uiState.update { it.copy(themeMode = mode) }
+        val appContext = getApplication<Application>()
+        LauncherIconManager.applyForTheme(appContext, mode)
         viewModelScope.launch {
             repository.saveThemeMode(mode)
+            com.example.vpn.VpnToggleWidgetProvider.updateAll(appContext)
         }
     }
 
     fun setAppLanguage(language: AppLanguage) {
         _uiState.update { it.copy(appLanguage = language) }
+        val appContext = getApplication<Application>()
         viewModelScope.launch {
             repository.saveAppLanguage(language)
+            com.example.vpn.VpnToggleWidgetProvider.updateAll(appContext)
         }
     }
 

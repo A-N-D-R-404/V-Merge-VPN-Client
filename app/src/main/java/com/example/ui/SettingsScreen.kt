@@ -30,7 +30,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
@@ -122,7 +121,6 @@ fun SettingsScreen(
     onChangePin: (String, String) -> Boolean = { _, _ -> true },
     onRemovePin: (String) -> Boolean = { true },
     onPingCheckUrlChange: (String) -> Unit = {},
-    onOpenTelegramBot: () -> Unit = {},
     onToggleGeoRule: (GeoRoutingRule, Boolean) -> Unit = { _, _ -> },
     onUpdateGeoFiles: () -> Unit = {},
     initialExpandRouting: Boolean = false,
@@ -1235,31 +1233,6 @@ fun SettingsScreen(
                                     value = xrayVersion ?: stringResource(R.string.settings_about_xray_version_unknown),
                                     tag = "about_xray_version_value"
                                 )
-                                HorizontalDivider(thickness = 1.dp, color = colors.border)
-                                Button(
-                                    onClick = onOpenTelegramBot,
-                                    shape = CircleShape,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = colors.blueAccent.copy(alpha = 0.14f),
-                                        contentColor = colors.blueAccent
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("telegram_bot_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.Send,
-                                        contentDescription = stringResource(R.string.cd_telegram_bot),
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = stringResource(R.string.action_telegram_bot),
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
-                                }
                             }
                         }
                     }
