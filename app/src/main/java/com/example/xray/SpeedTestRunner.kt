@@ -20,10 +20,10 @@ class SpeedTestRunner(
     private val latencyTester: ServerLatencyTester
 ) {
     companion object {
-        private const val META_URL = "https://speed.cloudflare.com/meta"
-        private const val PING_URL = "https://speed.cloudflare.com/__down?bytes=0"
-        private const val DOWNLOAD_URL = "https://speed.cloudflare.com/__down?bytes=12000000"
-        private const val UPLOAD_URL = "https://speed.cloudflare.com/__up"
+        private const val META_URL = "https://librespeed.org/backend/empty.php"
+        private const val PING_URL = "https://librespeed.org/backend/empty.php"
+        private const val DOWNLOAD_URL = "https://librespeed.org/backend/garbage.php?ckSize=12"
+        private const val UPLOAD_URL = "https://librespeed.org/backend/garbage.php"
 
         private const val PING_SAMPLES = 4
         private const val DOWNLOAD_MAX_DURATION_MS = 7_000L
