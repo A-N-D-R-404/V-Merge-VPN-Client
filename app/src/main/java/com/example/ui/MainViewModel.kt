@@ -28,11 +28,13 @@ import com.example.model.SubscriptionUpdatePreferences
 import com.example.model.VpnAppRoutingMode
 import com.example.model.VpnConnectionState
 import com.example.model.VpnProtocol
+import com.example.model.SpeedTestState
 import com.example.model.VpnTrafficSnapshot
 import com.example.parser.ShareLinkParser
 import com.example.vpn.AutoSwitchSelector
 import com.example.vpn.VpnStateHolder
 import com.example.xray.ServerLatencyTester
+import com.example.xray.SpeedTestRunner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -253,10 +255,16 @@ class MainViewModel(
 
     val trafficSnapshot: StateFlow<VpnTrafficSnapshot> = VpnStateHolder.trafficSnapshot
 
+    private val speedTestRunner = SpeedTestRunner(latencyTester)
+    private val _speedTestState = MutableStateFlow(SpeedTestState())
+    val speedTestState: StateFlow<SpeedTestState> = _speedTestState.asStateFlow()
+    private var speedTestJob: Job? = null
+
     private var testAllJob: Job? = null
     private var priorityCheckJob: Job? = null
     private val singleTestJobs = mutableMapOf<String, Job>()
     private var presenceJob: Job? = null
+    private var autoRefreshJob: Job? = null
     private var lastConnectedRawUri: String? = null
     private var lastRefreshStartedMs: Long = 0L
     private var initialCacheLoaded: Boolean = false
@@ -268,26 +276,67 @@ class MainViewModel(
 
     companion object {
         private const val FOREGROUND_REFRESH_COOLDOWN_MS = 3_000L
+        private const val AUTO_REFRESH_CHECK_INTERVAL_MIN_MS = 10_000L
         private const val LARGE_LIST_UI_THROTTLE_THRESHOLD = 50
         private const val LARGE_LIST_UI_THROTTLE_MS = 160L
+        private const val FUTURE_SKEW_TOLERANCE_MS = 5L * 60L * 1000L
+
+        internal fun parseRepoTimestampMs(
+            raw: String?,
+            nowMs: Long = System.currentTimeMillis()
+        ): Long {
+            val clean = raw?.trim().orEmpty()
+            if (clean.isEmpty()) return 0L
+            val patterns = listOf(
+                "dd.MM.yyyy HH:mm:ss",
+                "dd.MM.yyyy HH:mm",
+                "dd.MM.yyyy",
+                "yyyy-MM-dd HH:mm:ss",
+                "yyyy-MM-dd HH:mm",
+                "yyyy-MM-dd"
+            )
+            for (pattern in patterns) {
+                val parsed = runCatching {
+                    java.text.SimpleDateFormat(pattern, Locale.US).apply {
+                        isLenient = false
+                    }.parse(clean)?.time
+                }.getOrNull()
+                if (parsed != null && parsed > 0L && parsed <= nowMs + FUTURE_SKEW_TOLERANCE_MS) {
+                    return parsed.coerceAtMost(nowMs)
+                }
+            }
+            return 0L
+        }
+
+        internal fun effectiveLastUpdateMs(
+            lastUpdatedMs: Long,
+            repoUpdatedAtText: String?,
+            nowMs: Long = System.currentTimeMillis()
+        ): Long {
+            val validAppMs = if (lastUpdatedMs in 1L..(nowMs + FUTURE_SKEW_TOLERANCE_MS)) {
+                lastUpdatedMs.coerceAtMost(nowMs)
+            } else {
+                0L
+            }
+            val configMs = parseRepoTimestampMs(repoUpdatedAtText, nowMs)
+            return maxOf(validAppMs, configMs)
+        }
 
         internal fun shouldAutoUpdate(
             prefs: SubscriptionUpdatePreferences,
             lastUpdatedMs: Long,
             isWifiConnected: Boolean,
-            nowMs: Long = System.currentTimeMillis()
+            nowMs: Long = System.currentTimeMillis(),
+            repoUpdatedAtText: String? = null
         ): Boolean {
-            if (prefs.frequency == AutoUpdateFrequency.MANUAL) return false
+            if (prefs.frequency != AutoUpdateFrequency.AUTO_HOURLY) return false
             if (prefs.wifiOnly && !isWifiConnected) return false
-            return when (prefs.frequency) {
-                AutoUpdateFrequency.MANUAL -> false
-                AutoUpdateFrequency.ON_APP_START -> true
-                AutoUpdateFrequency.EVERY_6_HOURS,
-                AutoUpdateFrequency.EVERY_12_HOURS,
-                AutoUpdateFrequency.EVERY_24_HOURS -> {
-                    lastUpdatedMs <= 0L || (nowMs - lastUpdatedMs) >= prefs.frequency.intervalMs
-                }
-            }
+            val referenceMs = effectiveLastUpdateMs(
+                lastUpdatedMs = lastUpdatedMs,
+                repoUpdatedAtText = repoUpdatedAtText,
+                nowMs = nowMs
+            )
+            return referenceMs <= 0L || (nowMs - referenceMs) >= prefs.frequency.intervalMs
         }
 
         internal fun arrangeServers(
@@ -1009,7 +1058,13 @@ class MainViewModel(
 
             initialCacheLoaded = true
 
-            if (shouldAutoUpdate(updatePrefs, cached.lastUpdatedMs, repository.isWifiConnected())) {
+            if (shouldAutoUpdate(
+                    prefs = updatePrefs,
+                    lastUpdatedMs = cached.lastUpdatedMs,
+                    isWifiConnected = repository.isWifiConnected(),
+                    repoUpdatedAtText = cached.repoUpdatedAtText
+                )
+            ) {
                 refreshServers(autoCheckPriority = false)
             }
         }
@@ -1031,10 +1086,77 @@ class MainViewModel(
             wifiOnly = state.updateWifiOnly,
             autoTestAfterUpdate = state.autoTestAfterUpdate
         )
-        if (!shouldAutoUpdate(prefs, state.lastUpdatedMs, repository.isWifiConnected())) return
+        if (!shouldAutoUpdate(
+                prefs = prefs,
+                lastUpdatedMs = state.lastUpdatedMs,
+                isWifiConnected = repository.isWifiConnected(),
+                repoUpdatedAtText = state.repoUpdatedAtText
+            )
+        ) {
+            return
+        }
         val now = System.currentTimeMillis()
         if (now - lastRefreshStartedMs < FOREGROUND_REFRESH_COOLDOWN_MS) return
         refreshServers(autoCheckPriority = false)
+    }
+
+    fun startAutoRefreshLoop() {
+        if (autoRefreshJob?.isActive == true) return
+        autoRefreshJob = viewModelScope.launch {
+            while (isActive) {
+                val state = _uiState.value
+                if (state.updateFrequency != AutoUpdateFrequency.AUTO_HOURLY) {
+                    delay(AUTO_REFRESH_CHECK_INTERVAL_MIN_MS)
+                    continue
+                }
+                val now = System.currentTimeMillis()
+                val refMs = effectiveLastUpdateMs(
+                    lastUpdatedMs = state.lastUpdatedMs,
+                    repoUpdatedAtText = state.repoUpdatedAtText,
+                    nowMs = now
+                )
+                val waitMs = if (refMs <= 0L) {
+                    AutoUpdateFrequency.AUTO_HOURLY.intervalMs
+                } else {
+                    (refMs + AutoUpdateFrequency.AUTO_HOURLY.intervalMs - now)
+                }
+                if (waitMs > 0L) {
+                    delay(waitMs.coerceIn(AUTO_REFRESH_CHECK_INTERVAL_MIN_MS, AutoUpdateFrequency.AUTO_HOURLY.intervalMs))
+                    continue
+                }
+                val fresh = _uiState.value
+                val prefs = SubscriptionUpdatePreferences(
+                    frequency = fresh.updateFrequency,
+                    wifiOnly = fresh.updateWifiOnly,
+                    autoTestAfterUpdate = fresh.autoTestAfterUpdate
+                )
+                val canRefresh = initialCacheLoaded &&
+                    !fresh.isLoading &&
+                    !fresh.isResolvingCountries &&
+                    !fresh.isTestingAll &&
+                    fresh.connectionState !is VpnConnectionState.Connected &&
+                    fresh.connectionState !is VpnConnectionState.Connecting &&
+                    shouldAutoUpdate(
+                        prefs = prefs,
+                        lastUpdatedMs = fresh.lastUpdatedMs,
+                        isWifiConnected = repository.isWifiConnected(),
+                        nowMs = System.currentTimeMillis(),
+                        repoUpdatedAtText = fresh.repoUpdatedAtText
+                    ) &&
+                    (System.currentTimeMillis() - lastRefreshStartedMs >= FOREGROUND_REFRESH_COOLDOWN_MS)
+                if (canRefresh) {
+                    refreshServers(autoCheckPriority = false)
+                    delay(AutoUpdateFrequency.AUTO_HOURLY.intervalMs)
+                } else {
+                    delay(AUTO_REFRESH_CHECK_INTERVAL_MIN_MS)
+                }
+            }
+        }
+    }
+
+    fun stopAutoRefreshLoop() {
+        autoRefreshJob?.cancel()
+        autoRefreshJob = null
     }
 
     fun startPresenceTracking() {
@@ -1070,7 +1192,35 @@ class MainViewModel(
         }
     }
 
+    fun startSpeedTest() {
+        stopSpeedTest(resetState = false)
+        val socksPort = VpnStateHolder.activeSocksPort.value
+        val lCtx = localizedContext()
+        val noTunnelMsg = lCtx.getString(R.string.speed_test_error_no_tunnel)
+        val networkErrMsg = lCtx.getString(R.string.speed_test_error_network)
+        speedTestJob = viewModelScope.launch {
+            speedTestRunner.runSpeedTest(
+                socksPort = socksPort,
+                noTunnelError = noTunnelMsg,
+                networkError = networkErrMsg,
+                onStateUpdate = { next -> _speedTestState.value = next }
+            )
+        }
+    }
+
+    fun stopSpeedTest(resetState: Boolean = true) {
+        speedTestJob?.cancel()
+        speedTestJob = null
+        if (resetState) {
+            _speedTestState.value = SpeedTestState()
+        } else if (_speedTestState.value.isRunning) {
+            _speedTestState.value = SpeedTestState()
+        }
+    }
+
     override fun onCleared() {
+        stopSpeedTest()
+        stopAutoRefreshLoop()
         stopPresenceTracking(sendLeave = true)
         super.onCleared()
     }
@@ -1829,6 +1979,12 @@ class MainViewModel(
         viewModelScope.launch {
             repository.saveAutoUpdateFrequency(frequency)
         }
+        if (frequency == AutoUpdateFrequency.AUTO_HOURLY) {
+            stopAutoRefreshLoop()
+            startAutoRefreshLoop()
+        } else {
+            stopAutoRefreshLoop()
+        }
     }
 
     fun setUpdateWifiOnly(wifiOnly: Boolean) {
@@ -1866,7 +2022,6 @@ class MainViewModel(
     fun setThemeMode(mode: AppThemeMode) {
         _uiState.update { it.copy(themeMode = mode) }
         val appContext = getApplication<Application>()
-        LauncherIconManager.applyForTheme(appContext, mode)
         viewModelScope.launch {
             repository.saveThemeMode(mode)
             com.example.vpn.VpnToggleWidgetProvider.updateAll(appContext)

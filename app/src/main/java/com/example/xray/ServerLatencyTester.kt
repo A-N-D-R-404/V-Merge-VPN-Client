@@ -42,12 +42,12 @@ class ServerLatencyTester(private val context: Context) {
 
     companion object {
         private const val TAG = "ServerLatencyTester"
-        const val DEFAULT_TEST_URL = "https://www.google.com"
+        const val DEFAULT_TEST_URL = "https://cp.cloudflare.com/generate_204"
         const val TIMEOUT_MS = 8000L
-        const val DEFAULT_CONCURRENT_TESTS = 1
+        const val DEFAULT_CONCURRENT_TESTS = 5
         const val MIN_CONCURRENT_TESTS = 1
-        const val RECOMMENDED_MAX_CONCURRENT_TESTS = 5
-        const val MAX_CONCURRENT_TESTS = 50
+        const val RECOMMENDED_MAX_CONCURRENT_TESTS = 10
+        const val MAX_CONCURRENT_TESTS = 100
         private const val BATCH_SIZE = MAX_CONCURRENT_TESTS
 
         private const val DNS_PROBE_HOST = "www.google.com"
@@ -132,8 +132,8 @@ class ServerLatencyTester(private val context: Context) {
     private val coreMutex = Mutex()
     private val baseHttpClient: OkHttpClient by lazy {
         val dispatcher = Dispatcher().apply {
-            maxRequests = 32
-            maxRequestsPerHost = 32
+            maxRequests = 128
+            maxRequestsPerHost = 128
         }
         OkHttpClient.Builder()
             .dispatcher(dispatcher)
@@ -363,6 +363,23 @@ class ServerLatencyTester(private val context: Context) {
         return baseHttpClient.newBuilder()
             .dns(socksDns)
             .socketFactory(Socks5SocketFactory(socksPort, TIMEOUT_MS.toInt()))
+            .build()
+    }
+
+    internal fun buildSpeedTestSocks5Client(socksPort: Int, timeoutMs: Long = 12_000L): OkHttpClient {
+        val socksDns = object : Dns {
+            override fun lookup(hostname: String): List<InetAddress> {
+                return listOf(InetAddress.getByAddress(hostname, byteArrayOf(127, 0, 0, 1)))
+            }
+        }
+        return baseHttpClient.newBuilder()
+            .dns(socksDns)
+            .socketFactory(Socks5SocketFactory(socksPort, timeoutMs.toInt()))
+            .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            .writeTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            .callTimeout(timeoutMs + 15_000L, TimeUnit.MILLISECONDS)
+            .retryOnConnectionFailure(false)
             .build()
     }
 

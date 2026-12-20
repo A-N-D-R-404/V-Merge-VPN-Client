@@ -148,9 +148,14 @@ class SubscriptionRepository(
 
     val updatePreferencesFlow: Flow<SubscriptionUpdatePreferences> =
         context.vpnPrefsDataStore.data.map { prefs ->
-            val freq = prefs[KEY_UPDATE_FREQUENCY]?.let { raw ->
-                runCatching { AutoUpdateFrequency.valueOf(raw) }.getOrNull()
-            } ?: AutoUpdateFrequency.MANUAL
+            val freq = when (prefs[KEY_UPDATE_FREQUENCY]) {
+                AutoUpdateFrequency.AUTO_HOURLY.name,
+                "ON_APP_START",
+                "EVERY_6_HOURS",
+                "EVERY_12_HOURS",
+                "EVERY_24_HOURS" -> AutoUpdateFrequency.AUTO_HOURLY
+                else -> AutoUpdateFrequency.MANUAL
+            }
             SubscriptionUpdatePreferences(
                 frequency = freq,
                 wifiOnly = prefs[KEY_UPDATE_WIFI_ONLY] ?: false,

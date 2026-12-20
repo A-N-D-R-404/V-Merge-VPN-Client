@@ -4,11 +4,15 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,9 +43,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -93,9 +100,12 @@ fun OnlineUsersInfoDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 Surface(
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(18.dp),
                     color = colors.surfaceElevated,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -175,13 +185,19 @@ fun UserAgreementDialog(
             LocalContext provides localizedContext,
             LocalConfiguration provides localizedConfiguration
         ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 24.dp),
+            contentAlignment = Alignment.Center
+        ) {
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = colors.surface,
             tonalElevation = 0.dp,
             modifier = Modifier
+                .widthIn(max = 540.dp)
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 24.dp)
                 .testTag("user_agreement_dialog")
         ) {
             Column(
@@ -266,59 +282,121 @@ fun UserAgreementDialog(
                     Button(
                         onClick = onAccept,
                         shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = colors.greenPrimary,
                             contentColor = colors.onAccent
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .minimumInteractiveComponentSize()
                             .testTag("agreement_accept_button")
                     ) {
                         Text(
                             text = acceptText,
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            maxLines = 2,
+                            textAlign = TextAlign.Center,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedButton(
-                            onClick = onOpenRouting,
-                            shape = CircleShape,
-                            border = BorderStroke(1.dp, colors.border),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = colors.textEmphasis
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .minimumInteractiveComponentSize()
-                                .testTag("agreement_open_routing_button")
-                        ) {
-                            Text(
-                                text = openRoutingText,
-                                style = MaterialTheme.typography.labelLarge,
-                                maxLines = 1
-                            )
-                        }
+                    val fontScale = LocalDensity.current.fontScale
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        val stackSecondary = maxWidth < 290.dp || fontScale >= 1.25f
+                        if (stackSecondary) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                OutlinedButton(
+                                    onClick = onOpenRouting,
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                    border = BorderStroke(1.dp, colors.border),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        contentColor = colors.textEmphasis
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("agreement_open_routing_button")
+                                ) {
+                                    Text(
+                                        text = openRoutingText,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        maxLines = 2,
+                                        textAlign = TextAlign.Center,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
 
-                        TextButton(
-                            onClick = onExit,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("agreement_exit_button")
-                        ) {
-                            Text(
-                                text = exitText,
-                                color = colors.textSecondary
-                            )
+                                TextButton(
+                                    onClick = onExit,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("agreement_exit_button")
+                                ) {
+                                    Text(
+                                        text = exitText,
+                                        color = colors.textSecondary,
+                                        maxLines = 2,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedButton(
+                                    onClick = onOpenRouting,
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                    border = BorderStroke(1.dp, colors.border),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        contentColor = colors.textEmphasis
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("agreement_open_routing_button")
+                                ) {
+                                    Text(
+                                        text = openRoutingText,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        maxLines = 2,
+                                        textAlign = TextAlign.Center,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                TextButton(
+                                    onClick = onExit,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("agreement_exit_button")
+                                ) {
+                                    Text(
+                                        text = exitText,
+                                        color = colors.textSecondary,
+                                        maxLines = 2,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
+        }
         }
         }
     }

@@ -1,6 +1,6 @@
 <resources>
-    <string name="app_name">V-Merge VPN</string>
-    <string name="app_name_display">V-Merge VPN</string>
+    <string name="app_name">V-Merge</string>
+    <string name="app_name_display">V-Merge</string>
     <string name="action_refresh">Обновить</string>
     <string name="action_connect">Подключиться</string>
     <string name="action_disconnect">Отключиться</string>
@@ -110,15 +110,9 @@
     <string name="settings_update_when_label">Когда обновлять</string>
     <string name="settings_update_how_label">Как обновлять</string>
     <string name="settings_update_freq_manual_title">Только вручную</string>
-    <string name="settings_update_freq_manual_desc">Не обновлять при входе в приложение. Загрузка только по кнопке «Обновить».</string>
-    <string name="settings_update_freq_on_start_title">При каждом входе</string>
-    <string name="settings_update_freq_on_start_desc">Автоматически загружать свежие конфиги при запуске и возврате в приложение.</string>
-    <string name="settings_update_freq_6h_title">Каждые 6 часов</string>
-    <string name="settings_update_freq_6h_desc">Обновлять при входе, если с прошлой загрузки прошло 6 часов или больше.</string>
-    <string name="settings_update_freq_12h_title">Каждые 12 часов</string>
-    <string name="settings_update_freq_12h_desc">Обновлять при входе, если с прошлой загрузки прошло 12 часов или больше.</string>
-    <string name="settings_update_freq_24h_title">Раз в сутки (24 ч)</string>
-    <string name="settings_update_freq_24h_desc">Обновлять при входе не чаще одного раза в 24 часа.</string>
+    <string name="settings_update_freq_manual_desc">Не обновлять автоматически. Загрузка только по кнопке «Обновить».</string>
+    <string name="settings_update_freq_auto_title">Автоматически (раз в час)</string>
+    <string name="settings_update_freq_auto_desc">Пока приложение открыто — обновляет каждый час. При входе сравнивает время обновления в приложении и в конфиге и обновляет, только если прошёл час.</string>
     <string name="settings_update_wifi_only_title">Автообновление только по Wi‑Fi</string>
     <string name="settings_update_wifi_only_desc">Не тратить мобильный интернет при автоматическом обновлении. Кнопка «Обновить» работает всегда.</string>
     <string name="settings_update_auto_test_title">Проверять серверы после обновления</string>
@@ -128,7 +122,7 @@
     <string name="settings_section_testing">Проверка конфигов</string>
     <string name="settings_testing_concurrency_subtitle">%1$d за раз</string>
     <string name="settings_testing_concurrency_title">Одновременных проверок</string>
-    <string name="settings_testing_concurrency_desc">Введите, сколько конфигов проверять за раз. По умолчанию — 1.</string>
+    <string name="settings_testing_concurrency_desc">Введите, сколько конфигов проверять за раз. По умолчанию — 5.</string>
     <string name="settings_testing_concurrency_placeholder">Число (1–%1$d)</string>
     <string name="settings_testing_concurrency_invalid">Введите число от %1$d до %2$d.</string>
     <string name="settings_testing_concurrency_saved">Сейчас: %1$d за раз</string>
@@ -142,9 +136,9 @@
     <string name="cd_decrease_concurrency">Уменьшить количество проверок</string>
     <string name="cd_increase_concurrency">Увеличить количество проверок</string>
     <string name="settings_section_ping_url">Сайт для проверки пинга</string>
-    <string name="settings_ping_url_desc">Укажите любой сайт (например, google.com). При проверке конфигов приложение обращается к нему: если сайт отвечает — показывается пинг в мс, иначе конфиг считается нерабочим.</string>
-    <string name="settings_ping_url_placeholder">Сайт (например, https://www.google.com)</string>
-    <string name="settings_ping_url_invalid">Введите корректный домен или URL (например, google.com или https://example.com).</string>
+    <string name="settings_ping_url_desc">Укажите любой сайт (по умолчанию: cp.cloudflare.com/generate_204). При проверке конфигов приложение обращается к этому адресу: если он отвечает — показывается пинг в мс, иначе конфиг считается нерабочим.</string>
+    <string name="settings_ping_url_placeholder">URL (например, https://cp.cloudflare.com/generate_204)</string>
+    <string name="settings_ping_url_invalid">Введите корректный домен или URL (например, cp.cloudflare.com/generate_204 или https://example.com).</string>
     <string name="settings_ping_url_saved">Активный сайт: %1$s</string>
     <string name="action_reset_default">Сбросить</string>
     <string name="settings_section_routing">Маршрутизация приложений (VPN)</string>
@@ -171,7 +165,7 @@
     <string name="cd_clear_search">Очистить поиск</string>
     <string name="cd_expand_section">Развернуть раздел</string>
     <string name="cd_collapse_section">Свернуть раздел</string>
-    <string name="tile_vpn_label">V-Merge VPN</string>
+    <string name="tile_vpn_label">V-Merge</string>
     <string name="tile_state_disconnected">Выкл.</string>
     <string name="tile_state_connecting">Подключение…</string>
     <string name="tile_state_killswitch">Kill Switch активен</string>
@@ -213,7 +207,7 @@
     <string name="pin_error_mismatch">PIN-коды не совпадают.</string>
     <string name="pin_error_wrong_current">Неверный текущий PIN-код.</string>
     <string name="pin_lock_title">Введите PIN-код</string>
-    <string name="pin_lock_subtitle_app">Разблокируйте V-Merge VPN для продолжения</string>
+    <string name="pin_lock_subtitle_app">Разблокируйте V-Merge для продолжения</string>
     <string name="pin_lock_subtitle_tile">Введите PIN-код, чтобы включить VPN из шторки</string>
     <string name="pin_lock_error_wrong">Неверный PIN-код. Попробуйте снова.</string>
     <string name="action_unlock">Войти</string>
@@ -221,7 +215,7 @@
     <string name="action_save">Сохранить</string>
     <string name="cd_backspace">Удалить цифру</string>
     <string name="settings_section_about">О приложении</string>
-    <string name="settings_about_app_name">V-Merge VPN</string>
+    <string name="settings_about_app_name">V-Merge</string>
     <string name="settings_about_app_desc">Android VPN-клиент, который загружает конфиги VLESS, VMess, Trojan, Hysteria2, Shadowsocks, WireGuard и др. из GitHub и направляет трафик через ядро Xray-core.</string>
     <string name="settings_about_version_label">Версия приложения</string>
     <string name="settings_about_xray_version_label">Версия Xray-core</string>
@@ -262,12 +256,12 @@
     <string name="settings_geo_rule_bypass_cn_desc">Пускает китайские домены и IP мимо VPN (Loyalsoldier/v2ray-rules-dat).</string>
     <string name="settings_geo_rules_reconnect_hint">На устройстве хранятся только файлы включённых правил — при выключении тумблера они сразу удаляются. Переподключите VPN, чтобы применить изменения.</string>
     <string name="online_dialog_title">Онлайн сейчас</string>
-    <string name="online_dialog_body">Этот индикатор показывает примерное количество устройств, на которых сейчас открыто приложение V-Merge VPN.\n\nДля подсчёта приложение каждые 45 секунд отправляет анонимный временный ID сессии на сервер подсчёта и удаляет его при закрытии приложения (или автоматически через 2 минуты бездействия). IP-адреса, аккаунты и личные данные не сохраняются.</string>
+    <string name="online_dialog_body">Этот индикатор показывает примерное количество устройств, на которых сейчас открыто приложение V-Merge.\n\nДля подсчёта приложение каждые 45 секунд отправляет анонимный временный ID сессии на сервер подсчёта и удаляет его при закрытии приложения (или автоматически через 2 минуты бездействия). IP-адреса, аккаунты и личные данные не сохраняются.</string>
     <string name="online_dialog_status_live">Сейчас онлайн: %1$d</string>
     <string name="online_dialog_status_connecting">Статус: подключение к серверу…</string>
     <string name="action_got_it">Понятно</string>
     <string name="agreement_title">Пользовательское соглашение</string>
-    <string name="agreement_intro">Пожалуйста, ознакомьтесь с условиями перед началом использования V-Merge VPN:</string>
+    <string name="agreement_intro">Пожалуйста, ознакомьтесь с условиями перед началом использования V-Merge:</string>
     <string name="agreement_point_liability">Автор не несёт ответственности, если что-либо произойдёт с вашими данными, аккаунтами или устройством при использовании приложения или сторонних серверов.</string>
     <string name="agreement_point_banking">Не рекомендуется заходить в банковские приложения и работать с важными финансовыми сервисами при включённом VPN.</string>
     <string name="agreement_point_routing">Рекомендуем настроить маршрутизацию приложений в «Настройках», чтобы выбрать, какие приложения будут работать через VPN, а какие напрямую.</string>
@@ -275,7 +269,7 @@
     <string name="agreement_accept">Принять и продолжить</string>
     <string name="agreement_open_routing">Выбрать приложения</string>
     <string name="agreement_exit">Выйти</string>
-    <string name="widget_vpn_description">Быстрое включение и выключение V-Merge VPN с рабочего стола.</string>
+    <string name="widget_vpn_description">Быстрое включение и выключение V-Merge с рабочего стола.</string>
     <string name="widget_action_connect">ВКЛ</string>
     <string name="widget_action_disconnect">ВЫКЛ</string>
     <string name="widget_state_connected">Подключено</string>
@@ -298,4 +292,26 @@
     <string name="count_format_thousand_decimal">%1$.1f тыс.</string>
     <string name="count_format_thousand_int">%1$d тыс.</string>
     <string name="count_format_million_decimal">%1$.1f млн</string>
+    <string name="action_speed_test">Проверить скорость интернета</string>
+    <string name="speed_test_title">Проверка скорости</string>
+    <string name="speed_test_start">Начать проверку</string>
+    <string name="speed_test_retest">Проверить снова</string>
+    <string name="speed_test_stop">Остановить</string>
+    <string name="speed_test_close">Закрыть</string>
+    <string name="speed_test_unit_mbps">Мбит/с</string>
+    <string name="speed_test_unit_ms">мс</string>
+    <string name="speed_test_label_ping">Пинг</string>
+    <string name="speed_test_label_jitter">Джиттер</string>
+    <string name="speed_test_label_download">Входящая</string>
+    <string name="speed_test_label_upload">Исходящая</string>
+    <string name="speed_test_phase_idle">Готово к замеру</string>
+    <string name="speed_test_phase_ping">Измерение пинга…</string>
+    <string name="speed_test_phase_download">Проверка входящей скорости…</string>
+    <string name="speed_test_phase_upload">Проверка исходящей скорости…</string>
+    <string name="speed_test_phase_done">Проверка завершена</string>
+    <string name="speed_test_phase_error">Ошибка проверки</string>
+    <string name="speed_test_exit_ip">Внешний IP: %1$s</string>
+    <string name="speed_test_error_no_tunnel">VPN-туннель ещё не готов. Подождите секунду и попробуйте снова.</string>
+    <string name="speed_test_error_network">Не удалось связаться с сервером проверки скорости через VPN.</string>
+    <string name="cd_speed_test_close">Закрыть проверку скорости</string>
 </resources>

@@ -39,7 +39,6 @@ import com.example.model.ConnectivityIssue
 import com.example.model.ServerConfig
 import com.example.model.VpnAppRoutingMode
 import com.example.model.VpnConnectionState
-import com.example.ui.LauncherIconManager
 import com.example.ui.MainViewModel
 import com.example.ui.PinLockScreen
 import com.example.ui.SettingsScreen
@@ -104,7 +103,6 @@ class MainActivity : ComponentActivity() {
             }
 
             LaunchedEffect(uiState.themeMode, uiState.appLanguage) {
-                LauncherIconManager.applyForTheme(baseContext, uiState.themeMode)
                 VpnToggleWidgetProvider.updateAll(baseContext)
             }
 
@@ -122,6 +120,7 @@ class MainActivity : ComponentActivity() {
 
                     LifecycleEventEffect(Lifecycle.Event.ON_START) {
                         viewModel.startPresenceTracking()
+                        viewModel.startAutoRefreshLoop()
                         if (!uiState.awaitingSystemConsent) {
                             viewModel.onAppForegrounded()
                         }
@@ -130,6 +129,7 @@ class MainActivity : ComponentActivity() {
                     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
                         if (!isChangingConfigurations) {
                             viewModel.stopPresenceTracking()
+                            viewModel.stopAutoRefreshLoop()
                             if (!uiState.awaitingSystemConsent) {
                                 viewModel.lockAppIfPinEnabled()
                             }
@@ -195,6 +195,7 @@ class MainActivity : ComponentActivity() {
                         } else if (viewModel.checkConnectivityForConnect() != ConnectivityIssue.NONE) {
                             // Offline / Airplane warning rendered inside status panel
                         } else {
+                            viewModel.stopSpeedTest(resetState = true)
                             viewModel.cancelAllTests()
                             viewModel.setPendingConnectionServer(targetServer)
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -289,6 +290,9 @@ class MainActivity : ComponentActivity() {
                         VpnScreen(
                             uiState = uiState,
                             trafficFlow = viewModel.trafficSnapshot,
+                            speedTestFlow = viewModel.speedTestState,
+                            onStartSpeedTest = viewModel::startSpeedTest,
+                            onStopSpeedTest = { viewModel.stopSpeedTest(resetState = false) },
                             onRefresh = { viewModel.refreshServers(autoCheckPriority = false) },
                             onSelectServer = viewModel::selectServer,
                             onConnectClick = startConnection,

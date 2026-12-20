@@ -52,8 +52,8 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
     val displayTitle = context.getString(R.string.app_name_display)
-    assertEquals("V-Merge VPN", appName)
-    assertEquals("V-Merge VPN", displayTitle)
+    assertEquals("V-Merge", appName)
+    assertEquals("V-Merge", displayTitle)
   }
 
   @Test
@@ -252,7 +252,7 @@ class ExampleRobolectricTest {
     }
 
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithText("V-Merge VPN").assertIsDisplayed()
+    composeTestRule.onNodeWithText("V-Merge").assertIsDisplayed()
     composeTestRule.onNodeWithTag("refresh_button").assertIsDisplayed()
     composeTestRule.onNodeWithTag("telegram_bot_button").assertDoesNotExist()
     composeTestRule.onNodeWithTag("repo_update_info_banner").assertIsDisplayed()
@@ -313,12 +313,12 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `ServerLatencyTester defaults to 1 concurrent check and bounds 1 to 50 with recommended 5`() {
-    assertEquals(1, com.example.xray.ServerLatencyTester.DEFAULT_CONCURRENT_TESTS)
+  fun `ServerLatencyTester defaults to 5 concurrent checks and bounds 1 to 100 with recommended 10`() {
+    assertEquals(5, com.example.xray.ServerLatencyTester.DEFAULT_CONCURRENT_TESTS)
     assertEquals(1, com.example.xray.ServerLatencyTester.MIN_CONCURRENT_TESTS)
-    assertEquals(5, com.example.xray.ServerLatencyTester.RECOMMENDED_MAX_CONCURRENT_TESTS)
-    assertEquals(50, com.example.xray.ServerLatencyTester.MAX_CONCURRENT_TESTS)
-    assertEquals(1, MainUiState().concurrentTestsCount)
+    assertEquals(10, com.example.xray.ServerLatencyTester.RECOMMENDED_MAX_CONCURRENT_TESTS)
+    assertEquals(100, com.example.xray.ServerLatencyTester.MAX_CONCURRENT_TESTS)
+    assertEquals(5, MainUiState().concurrentTestsCount)
   }
 
   @Test
@@ -430,27 +430,56 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `shouldAutoUpdate respects manual, on-start, interval, and Wi-Fi-only settings`() {
-    val now = 1_000_000_000L
+  fun `shouldAutoUpdate respects manual, hourly interval, config timestamp, and Wi-Fi-only settings`() {
+    val oneHour = 3_600_000L
+    val cal = java.util.Calendar.getInstance().apply {
+      set(2026, java.util.Calendar.DECEMBER, 20, 12, 0, 0)
+      set(java.util.Calendar.MILLISECOND, 0)
+    }
+    val now = cal.timeInMillis
+
     val manual = com.example.model.SubscriptionUpdatePreferences(
       frequency = com.example.model.AutoUpdateFrequency.MANUAL,
       wifiOnly = false
     )
     assertFalse(MainViewModel.shouldAutoUpdate(manual, lastUpdatedMs = 0L, isWifiConnected = true, nowMs = now))
 
-    val onStartWifiOnly = com.example.model.SubscriptionUpdatePreferences(
-      frequency = com.example.model.AutoUpdateFrequency.ON_APP_START,
+    val autoWifiOnly = com.example.model.SubscriptionUpdatePreferences(
+      frequency = com.example.model.AutoUpdateFrequency.AUTO_HOURLY,
       wifiOnly = true
     )
-    assertFalse(MainViewModel.shouldAutoUpdate(onStartWifiOnly, lastUpdatedMs = now - 1000L, isWifiConnected = false, nowMs = now))
-    assertEquals(true, MainViewModel.shouldAutoUpdate(onStartWifiOnly, lastUpdatedMs = now - 1000L, isWifiConnected = true, nowMs = now))
+    assertFalse(MainViewModel.shouldAutoUpdate(autoWifiOnly, lastUpdatedMs = 0L, isWifiConnected = false, nowMs = now))
+    assertEquals(true, MainViewModel.shouldAutoUpdate(autoWifiOnly, lastUpdatedMs = 0L, isWifiConnected = true, nowMs = now))
 
-    val every6h = com.example.model.SubscriptionUpdatePreferences(
-      frequency = com.example.model.AutoUpdateFrequency.EVERY_6_HOURS,
+    val autoHourly = com.example.model.SubscriptionUpdatePreferences(
+      frequency = com.example.model.AutoUpdateFrequency.AUTO_HOURLY,
       wifiOnly = false
     )
-    assertFalse(MainViewModel.shouldAutoUpdate(every6h, lastUpdatedMs = now - 3_600_000L, isWifiConnected = false, nowMs = now))
-    assertEquals(true, MainViewModel.shouldAutoUpdate(every6h, lastUpdatedMs = now - 6L * 3_600_000L, isWifiConnected = false, nowMs = now))
+    // Less than 1 hour since app update -> do not refresh
+    assertFalse(MainViewModel.shouldAutoUpdate(autoHourly, lastUpdatedMs = now - 30 * 60_000L, isWifiConnected = false, nowMs = now))
+    // More than 1 hour since app update, no config time -> refresh
+    assertEquals(true, MainViewModel.shouldAutoUpdate(autoHourly, lastUpdatedMs = now - oneHour, isWifiConnected = false, nowMs = now))
+    // App update is old (2h), but config timestamp is fresh (30m ago) -> do not refresh
+    assertFalse(
+      MainViewModel.shouldAutoUpdate(
+        prefs = autoHourly,
+        lastUpdatedMs = now - 2 * oneHour,
+        isWifiConnected = false,
+        nowMs = now,
+        repoUpdatedAtText = "20.12.2026 11:30:00"
+      )
+    )
+    // Both app update (2h) and config timestamp (90m) are older than 1h -> refresh
+    assertEquals(
+      true,
+      MainViewModel.shouldAutoUpdate(
+        prefs = autoHourly,
+        lastUpdatedMs = now - 2 * oneHour,
+        isWifiConnected = false,
+        nowMs = now,
+        repoUpdatedAtText = "20.12.2026 10:30:00"
+      )
+    )
   }
 
   @Test
@@ -486,6 +515,9 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("settings_list")
       .performScrollToNode(androidx.compose.ui.test.hasTestTag("update_freq_manual"))
     composeTestRule.onNodeWithTag("update_freq_manual").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("update_freq_auto"))
+    composeTestRule.onNodeWithTag("update_freq_auto").assertIsDisplayed()
     composeTestRule.onNodeWithTag("settings_list")
       .performScrollToNode(androidx.compose.ui.test.hasTestTag("update_wifi_only_switch"))
     composeTestRule.onNodeWithTag("update_wifi_only_switch").assertIsDisplayed()
@@ -1426,10 +1458,10 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `SettingsScreen renders Server Testing concurrency selector defaulting to 1 and persists updates`() {
+  fun `SettingsScreen renders Server Testing concurrency selector defaulting to 5 and persists updates`() {
     val selectedCounts = mutableListOf<Int>()
     val state = MainUiState()
-    assertEquals(1, state.concurrentTestsCount)
+    assertEquals(5, state.concurrentTestsCount)
 
     composeTestRule.setContent {
       VMergeVpnTheme {
@@ -1462,25 +1494,25 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("concurrency_input").assertIsDisplayed()
     composeTestRule.onNodeWithTag("concurrency_hint_text").assertIsDisplayed()
 
-    composeTestRule.onNodeWithTag("concurrency_input").performTextReplacement("99")
+    composeTestRule.onNodeWithTag("concurrency_input").performTextReplacement("101")
     composeTestRule.onNodeWithTag("concurrency_save_button").performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("concurrency_error_text").assertIsDisplayed()
     assertEquals(emptyList<Int>(), selectedCounts)
 
-    composeTestRule.onNodeWithTag("concurrency_input").performTextReplacement("25")
+    composeTestRule.onNodeWithTag("concurrency_input").performTextReplacement("100")
     composeTestRule.onNodeWithTag("concurrency_save_button").performClick()
     composeTestRule.waitForIdle()
-    assertEquals(listOf(25), selectedCounts)
+    assertEquals(listOf(100), selectedCounts)
 
     val context = ApplicationProvider.getApplicationContext<Context>()
     val repo = com.example.data.SubscriptionRepository(context)
     kotlinx.coroutines.runBlocking {
       repo.saveConcurrentTestsCount(4)
       assertEquals(4, repo.concurrentTestsFlow.first())
-      repo.saveConcurrentTestsCount(99)
-      assertEquals(50, repo.concurrentTestsFlow.first())
-      repo.saveConcurrentTestsCount(1)
+      repo.saveConcurrentTestsCount(150)
+      assertEquals(100, repo.concurrentTestsFlow.first())
+      repo.saveConcurrentTestsCount(5)
     }
   }
 
@@ -1938,7 +1970,7 @@ class ExampleRobolectricTest {
     )
     assertEquals("localhost", batchJson.getJSONObject("dns").getJSONArray("servers").getString(0))
 
-    assertEquals("https://www.google.com", com.example.xray.ServerLatencyTester.DEFAULT_TEST_URL)
+    assertEquals("https://cp.cloudflare.com/generate_204", com.example.xray.ServerLatencyTester.DEFAULT_TEST_URL)
     assertEquals(true, com.example.xray.ServerLatencyTester.isValidTestUrl("example.com"))
     assertEquals("https://example.com", com.example.xray.ServerLatencyTester.normalizeTestUrl("example.com"))
     assertFalse(com.example.xray.ServerLatencyTester.isValidTestUrl("not a url"))
@@ -2242,7 +2274,7 @@ class ExampleRobolectricTest {
       assertEquals(thirdServer.id, orderAfterFirstConnect.first())
 
       // While connected, foreground refresh must not reset or scramble the list
-      vm.setAutoUpdateFrequency(com.example.model.AutoUpdateFrequency.ON_APP_START)
+      vm.setAutoUpdateFrequency(com.example.model.AutoUpdateFrequency.AUTO_HOURLY)
       vm.onAppForegrounded()
       org.robolectric.shadows.ShadowLooper.idleMainLooper()
       assertEquals(orderAfterFirstConnect, vm.uiState.value.servers.map { it.id })

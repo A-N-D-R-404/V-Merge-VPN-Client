@@ -195,6 +195,7 @@ class VpnTunnelService : VpnService() {
     private var statsJob: Job? = null
     private var pingJob: Job? = null
     private var tunInterface: ParcelFileDescriptor? = null
+    private var activeRoutingSignature: String? = null
     private var activeServer: ServerConfig? = null
     private var activeSocksPort: Int = 0
     private val isHevRunning = AtomicBoolean(false)
@@ -276,14 +277,26 @@ class VpnTunnelService : VpnService() {
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                startForegroundWithStatus(
-                    title = localizedCtx().getString(R.string.notification_connecting_title, server.name),
-                    subtitle = server.protocol.displayName,
-                    bigText = null
-                )
+                val isHotSwitch = activeServer != null &&
+                    tunInterface != null &&
+                    !isKillSwitchLockdown.get()
+                if (isHotSwitch) {
+                    updateNotification(
+                        title = localizedCtx().getString(R.string.notification_switching_title, server.name),
+                        subtitle = server.protocol.displayName,
+                        bigText = null
+                    )
+                } else {
+                    startForegroundWithStatus(
+                        title = localizedCtx().getString(R.string.notification_connecting_title, server.name),
+                        subtitle = server.protocol.displayName,
+                        bigText = null
+                    )
+                }
                 startTunnel(
                     server = server,
-                    resetAutoSwitchHistory = true
+                    resetAutoSwitchHistory = true,
+                    preserveExistingTun = isHotSwitch
                 )
                 return START_STICKY
             }
@@ -296,7 +309,8 @@ class VpnTunnelService : VpnService() {
 
     private fun startTunnel(
         server: ServerConfig,
-        resetAutoSwitchHistory: Boolean = true
+        resetAutoSwitchHistory: Boolean = true,
+        preserveExistingTun: Boolean = false
     ) {
         if (resetAutoSwitchHistory) {
             autoSwitchTriedIds.clear()
@@ -313,12 +327,12 @@ class VpnTunnelService : VpnService() {
             runCatching { currentLanguage = repo.appLanguageFlow.first() }
             ensureNotificationChannel()
 
-            teardownEnginesOnly()
+            teardownEnginesOnly(closeTun = !preserveExistingTun)
             activeServer = server
             isKillSwitchLockdown.set(false)
             VpnStateHolder.setConnecting(server)
             VpnQuickTileService.requestSync(applicationContext)
-        VpnToggleWidgetProvider.updateAll(applicationContext)
+            VpnToggleWidgetProvider.updateAll(applicationContext)
 
             runCatching {
                 repo.saveLastConnectedServer(server)
@@ -368,44 +382,63 @@ class VpnTunnelService : VpnService() {
             }
 
             val routingPrefs = runCatching { repo.vpnRoutingFlow.first() }.getOrNull()
-            val pfd = runCatching {
-                Builder()
-                    .setSession(server.name)
-                    .setMtu(TUN_MTU)
-                    .addAddress(TUN_IPV4, 30)
-                    .addRoute("0.0.0.0", 0)
-                    .addAddress(TUN_IPV6, 128)
-                    .addRoute("::", 0)
-                    .addDnsServer("1.1.1.1")
-                    .addDnsServer("8.8.8.8")
-                    .apply {
-                        val useSelectedOnly = routingPrefs?.mode == VpnAppRoutingMode.SELECTED_APPS &&
-                            routingPrefs.allowedPackages.any { it != packageName }
-                        if (useSelectedOnly) {
-                            var addedCount = 0
-                            for (pkg in routingPrefs!!.allowedPackages) {
-                                if (pkg == packageName) continue
-                                val ok = runCatching {
-                                    addAllowedApplication(pkg)
-                                    true
-                                }.getOrDefault(false)
-                                if (ok) addedCount++
-                            }
-                            if (addedCount == 0) {
+            val selectedPackages = if (routingPrefs?.mode == VpnAppRoutingMode.SELECTED_APPS) {
+                routingPrefs.allowedPackages.filter { it != packageName }.sorted()
+            } else {
+                emptyList()
+            }
+            val routingSignature = "${routingPrefs?.mode?.name.orEmpty()}|${selectedPackages.joinToString(",")}"
+            val reusableTun = tunInterface?.takeIf {
+                preserveExistingTun &&
+                    activeRoutingSignature == routingSignature &&
+                    runCatching { it.fileDescriptor.valid() }.getOrDefault(false)
+            }
+            val pfd = if (reusableTun != null) {
+                reusableTun
+            } else {
+                val previousTun = tunInterface
+                val freshTun = runCatching {
+                    Builder()
+                        .setSession(server.name)
+                        .setMtu(TUN_MTU)
+                        .addAddress(TUN_IPV4, 30)
+                        .addRoute("0.0.0.0", 0)
+                        .addAddress(TUN_IPV6, 128)
+                        .addRoute("::", 0)
+                        .addDnsServer("1.1.1.1")
+                        .addDnsServer("8.8.8.8")
+                        .apply {
+                            if (selectedPackages.isNotEmpty()) {
+                                var addedCount = 0
+                                for (pkg in selectedPackages) {
+                                    val ok = runCatching {
+                                        addAllowedApplication(pkg)
+                                        true
+                                    }.getOrDefault(false)
+                                    if (ok) addedCount++
+                                }
+                                if (addedCount == 0) {
+                                    runCatching { addDisallowedApplication(packageName) }
+                                }
+                            } else {
                                 runCatching { addDisallowedApplication(packageName) }
                             }
-                        } else {
-                            runCatching { addDisallowedApplication(packageName) }
                         }
-                    }
-                    .establish()
-            }.getOrNull()
+                        .establish()
+                }.getOrNull()
+
+                if (freshTun != null && previousTun != null && previousTun !== freshTun) {
+                    runCatching { previousTun.close() }
+                }
+                freshTun
+            }
 
             if (pfd == null) {
                 failAndStop(localizedCtx().getString(R.string.error_tun_establish_failed), server)
                 return@launch
             }
             tunInterface = pfd
+            activeRoutingSignature = routingSignature
 
             val hevConfigFile = runCatching {
                 File(cacheDir, "tproxy.conf").apply {
@@ -715,7 +748,7 @@ class VpnTunnelService : VpnService() {
                                     subtitle = nextServer.protocol.displayName,
                                     bigText = null
                                 )
-                                startTunnel(nextServer, resetAutoSwitchHistory = false)
+                                startTunnel(nextServer, resetAutoSwitchHistory = false, preserveExistingTun = true)
                                 return@launch
                             }
                         }
@@ -747,7 +780,7 @@ class VpnTunnelService : VpnService() {
                                 subtitle = nextServer.protocol.displayName,
                                 bigText = null
                             )
-                            startTunnel(nextServer, resetAutoSwitchHistory = false)
+                            startTunnel(nextServer, resetAutoSwitchHistory = false, preserveExistingTun = true)
                             return@launch
                         }
                     } else if (killSwitch) {
@@ -863,7 +896,7 @@ class VpnTunnelService : VpnService() {
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
     }
 
-    private fun teardownEnginesOnly() {
+    private fun teardownEnginesOnly(closeTun: Boolean = true) {
         isTunnelActive.set(false)
         pingJob?.cancel()
         pingJob = null
@@ -884,8 +917,11 @@ class VpnTunnelService : VpnService() {
             }
         }
 
-        runCatching { tunInterface?.close() }
-        tunInterface = null
+        if (closeTun) {
+            runCatching { tunInterface?.close() }
+            tunInterface = null
+            activeRoutingSignature = null
+        }
         activeServer = null
         activeSocksPort = 0
         latestConnectedPing = null

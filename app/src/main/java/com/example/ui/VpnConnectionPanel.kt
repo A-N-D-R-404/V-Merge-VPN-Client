@@ -15,6 +15,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -23,10 +24,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -53,9 +56,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -79,7 +84,8 @@ internal fun GitHubConnectionPanel(
     onTestServerClick: (ServerConfig) -> Unit,
     onTestAllClick: () -> Unit,
     onSwitchServerClick: () -> Unit,
-    onDisconnectClick: () -> Unit = {}
+    onDisconnectClick: () -> Unit = {},
+    onSpeedTestClick: () -> Unit = {}
 ) {
     val colors = GhTheme.colors
     val connectionState = uiState.connectionState
@@ -173,7 +179,7 @@ internal fun GitHubConnectionPanel(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Surface(
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(18.dp),
                     color = colors.surfaceElevated
                 ) {
                     Row(
@@ -206,77 +212,114 @@ internal fun GitHubConnectionPanel(
                                 isConnecting -> colors.yellow
                                 isError -> colors.red
                                 else -> colors.textPrimary
-                            }
+                            },
+                            maxLines = 2
                         )
                     }
                 }
             }
 
             if (targetServer != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Text(
-                            text = targetServer.name,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.textEmphasis,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                val fontScale = LocalDensity.current.fontScale
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val stackControls = maxWidth < 245.dp || fontScale >= 1.25f
+                    val serverActions: @Composable () -> Unit = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            ProtocolBadge(protocol = targetServer.protocol)
-                            if (targetServer.id == uiState.pinnedServerId && !isConnected && !isConnecting && !isKillSwitch) {
-                                InfoTagChip(
-                                    text = stringResource(R.string.badge_last_connected),
-                                    fg = colors.blueAccent,
-                                    bg = colors.blueAccent.copy(alpha = 0.14f)
-                                )
+                            LatencyBadge(latencyResult = targetLatency)
+                            if (!isConnected && !isConnecting && !isKillSwitch) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = colors.surfaceElevated
+                                ) {
+                                    IconButton(
+                                        onClick = { onTestServerClick(targetServer) },
+                                        enabled = targetLatency !is LatencyResult.Testing && !uiState.isTestingAll,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("hero_ping_button")
+                                    ) {
+                                        if (targetLatency is LatencyResult.Testing) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp,
+                                                color = colors.greenText
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Default.Speed,
+                                                contentDescription = stringResource(R.string.cd_ping_hero),
+                                                tint = colors.greenText,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        LatencyBadge(latencyResult = targetLatency)
-                        if (!isConnected && !isConnecting && !isKillSwitch) {
-                            Surface(
-                                shape = CircleShape,
-                                color = colors.surfaceElevated
+                    if (stackControls) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = targetServer.name,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.textEmphasis,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                IconButton(
-                                    onClick = { onTestServerClick(targetServer) },
-                                    enabled = targetLatency !is LatencyResult.Testing && !uiState.isTestingAll,
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("hero_ping_button")
+                                ProtocolBadge(protocol = targetServer.protocol)
+                                if (targetServer.id == uiState.pinnedServerId && !isConnected && !isConnecting && !isKillSwitch) {
+                                    InfoTagChip(
+                                        text = stringResource(R.string.badge_last_connected),
+                                        fg = colors.blueAccent,
+                                        bg = colors.blueAccent.copy(alpha = 0.14f)
+                                    )
+                                }
+                                serverActions()
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text(
+                                    text = targetServer.name,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.textEmphasis,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    if (targetLatency is LatencyResult.Testing) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
-                                            strokeWidth = 2.dp,
-                                            color = colors.greenText
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.Default.Speed,
-                                            contentDescription = stringResource(R.string.cd_ping_hero),
-                                            tint = colors.greenText,
-                                            modifier = Modifier.size(18.dp)
+                                    ProtocolBadge(protocol = targetServer.protocol)
+                                    if (targetServer.id == uiState.pinnedServerId && !isConnected && !isConnecting && !isKillSwitch) {
+                                        InfoTagChip(
+                                            text = stringResource(R.string.badge_last_connected),
+                                            fg = colors.blueAccent,
+                                            bg = colors.blueAccent.copy(alpha = 0.14f)
                                         )
                                     }
                                 }
                             }
+                            serverActions()
                         }
                     }
                 }
@@ -313,7 +356,8 @@ internal fun GitHubConnectionPanel(
                             Text(
                                 text = stringResource(R.string.warning_tunnel_not_ready_title),
                                 style = MaterialTheme.typography.titleMedium,
-                                color = colors.red
+                                color = colors.red,
+                                modifier = Modifier.weight(1f)
                             )
                         }
                         Text(
@@ -350,7 +394,8 @@ internal fun GitHubConnectionPanel(
                             Text(
                                 text = stringResource(R.string.warning_kill_switch_title),
                                 style = MaterialTheme.typography.titleMedium,
-                                color = colors.red
+                                color = colors.red,
+                                modifier = Modifier.weight(1f)
                             )
                         }
                         Text(
@@ -361,15 +406,20 @@ internal fun GitHubConnectionPanel(
                         Button(
                             onClick = onDisconnectClick,
                             shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = colors.surface,
                                 contentColor = colors.red
                             ),
-                            modifier = Modifier.testTag("disable_kill_switch_button")
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("disable_kill_switch_button")
                         ) {
                             Text(
                                 text = stringResource(R.string.action_disable_kill_switch),
-                                style = MaterialTheme.typography.labelLarge
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 2,
+                                textAlign = TextAlign.Center
                             )
                         }
                     }
@@ -424,7 +474,8 @@ internal fun GitHubConnectionPanel(
                             Text(
                                 text = warningTitle,
                                 style = MaterialTheme.typography.titleMedium,
-                                color = colors.red
+                                color = colors.red,
+                                modifier = Modifier.weight(1f)
                             )
                         }
                         Text(
@@ -440,7 +491,8 @@ internal fun GitHubConnectionPanel(
                                     containerColor = colors.surface,
                                     contentColor = colors.textEmphasis
                                 ),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                modifier = Modifier.heightIn(min = 48.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.SwapHoriz,
@@ -451,7 +503,9 @@ internal fun GitHubConnectionPanel(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = stringResource(R.string.action_switch_server),
-                                    style = MaterialTheme.typography.labelLarge
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 2,
+                                    textAlign = TextAlign.Center
                                 )
                             }
                         } else if (!hasConnectivityIssue && !isConnected && !isConnecting && uiState.visibleServers.size > 1) {
@@ -463,7 +517,8 @@ internal fun GitHubConnectionPanel(
                                     containerColor = colors.surface,
                                     contentColor = colors.textEmphasis
                                 ),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                modifier = Modifier.heightIn(min = 48.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Speed,
@@ -474,7 +529,9 @@ internal fun GitHubConnectionPanel(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = stringResource(R.string.action_find_working_server),
-                                    style = MaterialTheme.typography.labelLarge
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 2,
+                                    textAlign = TextAlign.Center
                                 )
                             }
                         }
@@ -501,7 +558,9 @@ internal fun GitHubConnectionPanel(
                 ConnectedTrafficSection(
                     fallbackConnection = connectionState,
                     trafficFlow = trafficFlow,
-                    language = uiState.appLanguage
+                    language = uiState.appLanguage,
+                    speedTestEnabled = !tunnelNotReady,
+                    onSpeedTestClick = onSpeedTestClick
                 )
             }
         }
@@ -512,7 +571,9 @@ internal fun GitHubConnectionPanel(
 private fun ConnectedTrafficSection(
     fallbackConnection: VpnConnectionState.Connected,
     trafficFlow: StateFlow<VpnTrafficSnapshot>?,
-    language: AppLanguage
+    language: AppLanguage,
+    speedTestEnabled: Boolean,
+    onSpeedTestClick: () -> Unit
 ) {
     val liveSnapshot = trafficFlow?.collectAsStateWithLifecycle()?.value
     val snapshot = liveSnapshot?.takeIf {
@@ -527,136 +588,198 @@ private fun ConnectedTrafficSection(
     )
 
     val colors = GhTheme.colors
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(colors.surfaceElevated)
-                .padding(horizontal = 14.dp, vertical = 10.dp)
-                .testTag("traffic_totals_section"),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text(
-                text = stringResource(R.string.label_traffic_total_title),
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.textSecondary
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val stackMetrics = maxWidth < 245.dp || fontScale >= 1.25f
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(colors.surfaceElevated)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                    .testTag("traffic_totals_section"),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ArrowDownward,
-                        contentDescription = null,
-                        tint = colors.greenText,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = "${stringResource(R.string.label_traffic_incoming)}: ${
-                            TrafficFormatter.formatByteCount(snapshot.rxBytes, language)
-                        }",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("traffic_total_rx_text")
-                    )
+                Text(
+                    text = stringResource(R.string.label_traffic_total_title),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary
+                )
+                val rxTotalMetric: @Composable (Modifier) -> Unit = { m ->
+                    Row(
+                        modifier = m,
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ArrowDownward,
+                            contentDescription = null,
+                            tint = colors.greenText,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "${stringResource(R.string.label_traffic_incoming)}: ${
+                                TrafficFormatter.formatByteCount(snapshot.rxBytes, language)
+                            }",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.textPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("traffic_total_rx_text")
+                        )
+                    }
                 }
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ArrowUpward,
-                        contentDescription = null,
-                        tint = colors.blueAccent,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = "${stringResource(R.string.label_traffic_outgoing)}: ${
-                            TrafficFormatter.formatByteCount(snapshot.txBytes, language)
-                        }",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("traffic_total_tx_text")
-                    )
+                val txTotalMetric: @Composable (Modifier) -> Unit = { m ->
+                    Row(
+                        modifier = m,
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ArrowUpward,
+                            contentDescription = null,
+                            tint = colors.blueAccent,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "${stringResource(R.string.label_traffic_outgoing)}: ${
+                                TrafficFormatter.formatByteCount(snapshot.txBytes, language)
+                            }",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.textPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("traffic_total_tx_text")
+                        )
+                    }
+                }
+                if (stackMetrics) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        rxTotalMetric(Modifier.fillMaxWidth())
+                        txTotalMetric(Modifier.fillMaxWidth())
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        rxTotalMetric(Modifier.weight(1f))
+                        txTotalMetric(Modifier.weight(1f))
+                    }
                 }
             }
-        }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(colors.surfaceElevated)
-                .padding(horizontal = 14.dp, vertical = 10.dp)
-                .testTag("traffic_live_section"),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text(
-                text = stringResource(R.string.label_traffic_live_title),
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.textSecondary
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(colors.surfaceElevated)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                    .testTag("traffic_live_section"),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ArrowDownward,
-                        contentDescription = null,
-                        tint = colors.greenText,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = "${stringResource(R.string.label_traffic_speed_in)}: ${
-                            TrafficFormatter.formatSpeed(snapshot.rxSpeedBps, language)
-                        }",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("traffic_rx_text")
-                    )
+                Text(
+                    text = stringResource(R.string.label_traffic_live_title),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary
+                )
+                val rxSpeedMetric: @Composable (Modifier) -> Unit = { m ->
+                    Row(
+                        modifier = m,
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ArrowDownward,
+                            contentDescription = null,
+                            tint = colors.greenText,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "${stringResource(R.string.label_traffic_speed_in)}: ${
+                                TrafficFormatter.formatSpeed(snapshot.rxSpeedBps, language)
+                            }",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.textPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("traffic_rx_text")
+                        )
+                    }
                 }
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ArrowUpward,
-                        contentDescription = null,
-                        tint = colors.blueAccent,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = "${stringResource(R.string.label_traffic_speed_out)}: ${
-                            TrafficFormatter.formatSpeed(snapshot.txSpeedBps, language)
-                        }",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("traffic_tx_text")
-                    )
+                val txSpeedMetric: @Composable (Modifier) -> Unit = { m ->
+                    Row(
+                        modifier = m,
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ArrowUpward,
+                            contentDescription = null,
+                            tint = colors.blueAccent,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "${stringResource(R.string.label_traffic_speed_out)}: ${
+                                TrafficFormatter.formatSpeed(snapshot.txSpeedBps, language)
+                            }",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.textPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("traffic_tx_text")
+                        )
+                    }
                 }
+                if (stackMetrics) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        rxSpeedMetric(Modifier.fillMaxWidth())
+                        txSpeedMetric(Modifier.fillMaxWidth())
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        rxSpeedMetric(Modifier.weight(1f))
+                        txSpeedMetric(Modifier.weight(1f))
+                    }
+                }
+            }
+
+            Button(
+                onClick = onSpeedTestClick,
+                enabled = speedTestEnabled,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.surfaceElevated,
+                    contentColor = colors.textEmphasis,
+                    disabledContainerColor = colors.surfaceElevated.copy(alpha = 0.55f),
+                    disabledContentColor = colors.textSecondary
+                ),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("speed_test_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Speed,
+                    contentDescription = null,
+                    tint = if (speedTestEnabled) colors.greenText else colors.textSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.action_speed_test),
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 2,
+                    textAlign = TextAlign.Center,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
@@ -692,10 +815,16 @@ internal fun BottomConnectBar(
         tonalElevation = 0.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
+                .navigationBarsPadding(),
+            contentAlignment = Alignment.Center
+        ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 720.dp)
+                .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -718,7 +847,7 @@ internal fun BottomConnectBar(
                         targetServer != null -> colors.textEmphasis
                         else -> colors.textSecondary
                     },
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
@@ -733,9 +862,10 @@ internal fun BottomConnectBar(
                     if (isStoppable) onDisconnectClick() else onConnectClick()
                 },
                 enabled = isStoppable || uiState.selectedServer != null,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .heightIn(min = 52.dp)
                     .testTag("connect_disconnect_button"),
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(
@@ -754,7 +884,10 @@ internal fun BottomConnectBar(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "${stringResource(R.string.action_connecting)} (${stringResource(R.string.action_disconnect)})",
-                        style = MaterialTheme.typography.labelLarge
+                        style = MaterialTheme.typography.labelLarge,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 } else {
                     Icon(
@@ -770,10 +903,14 @@ internal fun BottomConnectBar(
                             isConnected -> stringResource(R.string.action_disconnect)
                             else -> stringResource(R.string.action_connect)
                         },
-                        style = MaterialTheme.typography.labelLarge
+                        style = MaterialTheme.typography.labelLarge,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
+        }
         }
     }
 }

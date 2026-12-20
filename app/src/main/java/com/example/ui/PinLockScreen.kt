@@ -6,12 +6,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -43,6 +45,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.PinSecurityManager
@@ -84,7 +88,8 @@ fun PinLockScreen(
             contentAlignment = Alignment.Center
         ) {
             val isCompactHeight = maxHeight < 680.dp
-            val keySize = if (isCompactHeight) 52.dp else 70.dp
+            val widthKeyCap = (maxWidth - 28.dp) / 3f
+            val keySize = minOf(if (isCompactHeight) 56.dp else 70.dp, widthKeyCap).coerceAtLeast(48.dp)
             Column(
                 modifier = Modifier
                     .widthIn(max = 380.dp)
@@ -170,7 +175,7 @@ fun PinLockScreen(
                                 PinDigitKey(
                                     label = digit,
                                     onClick = { appendDigit(digit) },
-                                    compact = isCompactHeight,
+                                    keySize = keySize,
                                     modifier = Modifier.testTag("pin_key_$digit")
                                 )
                             }
@@ -185,7 +190,7 @@ fun PinLockScreen(
                         PinDigitKey(
                             label = "0",
                             onClick = { appendDigit("0") },
-                            compact = isCompactHeight,
+                            keySize = keySize,
                             modifier = Modifier.testTag("pin_key_0")
                         )
                         Button(
@@ -197,6 +202,7 @@ fun PinLockScreen(
                             },
                             enabled = enteredPin.isNotEmpty(),
                             shape = CircleShape,
+                            contentPadding = PaddingValues(0.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = colors.surface,
                                 contentColor = colors.textEmphasis,
@@ -221,6 +227,7 @@ fun PinLockScreen(
                     onClick = attemptUnlock,
                     enabled = PinSecurityManager.isValidPinFormat(enteredPin),
                     shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.greenPrimary,
                         contentColor = colors.onAccent,
@@ -229,12 +236,15 @@ fun PinLockScreen(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp)
+                        .heightIn(min = 52.dp)
                         .testTag("pin_unlock_button")
                 ) {
                     Text(
                         text = stringResource(R.string.action_unlock),
-                        style = MaterialTheme.typography.titleMedium
+                        style = MaterialTheme.typography.titleMedium,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -277,24 +287,27 @@ private fun PinDotsRow(
 private fun PinDigitKey(
     label: String,
     onClick: () -> Unit,
-    compact: Boolean,
+    keySize: Dp,
     modifier: Modifier = Modifier
 ) {
     val colors = GhTheme.colors
     Button(
         onClick = onClick,
         shape = CircleShape,
+        contentPadding = PaddingValues(0.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = colors.surface,
             contentColor = colors.textEmphasis
         ),
         modifier = modifier
-            .size(if (compact) 52.dp else 70.dp)
+            .size(keySize)
             .minimumInteractiveComponentSize()
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium)
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
+            maxLines = 1,
+            softWrap = false
         )
     }
 }

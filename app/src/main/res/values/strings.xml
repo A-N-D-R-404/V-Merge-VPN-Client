@@ -1,6 +1,6 @@
 <resources>
-    <string name="app_name">V-Merge VPN</string>
-    <string name="app_name_display">V-Merge VPN</string>
+    <string name="app_name">V-Merge</string>
+    <string name="app_name_display">V-Merge</string>
     <string name="action_refresh">Refresh</string>
     <string name="action_connect">Connect</string>
     <string name="action_disconnect">Disconnect</string>
@@ -110,15 +110,9 @@
     <string name="settings_update_when_label">When to update</string>
     <string name="settings_update_how_label">How to update</string>
     <string name="settings_update_freq_manual_title">Manual only</string>
-    <string name="settings_update_freq_manual_desc">Do not update on launch. Fetch only when tapping Refresh.</string>
-    <string name="settings_update_freq_on_start_title">Every app launch</string>
-    <string name="settings_update_freq_on_start_desc">Automatically fetch fresh configs on launch and resume.</string>
-    <string name="settings_update_freq_6h_title">Every 6 hours</string>
-    <string name="settings_update_freq_6h_desc">Update on launch if 6 hours or more passed since last fetch.</string>
-    <string name="settings_update_freq_12h_title">Every 12 hours</string>
-    <string name="settings_update_freq_12h_desc">Update on launch if 12 hours or more passed since last fetch.</string>
-    <string name="settings_update_freq_24h_title">Once a day (24h)</string>
-    <string name="settings_update_freq_24h_desc">Update on launch at most once every 24 hours.</string>
+    <string name="settings_update_freq_manual_desc">Do not update automatically. Fetch only when tapping Refresh.</string>
+    <string name="settings_update_freq_auto_title">Automatic (hourly)</string>
+    <string name="settings_update_freq_auto_desc">Updates every hour while the app is open. On launch, compares the app and config update times and refreshes only if at least 1 hour has passed.</string>
     <string name="settings_update_wifi_only_title">Auto-update on Wi‑Fi only</string>
     <string name="settings_update_wifi_only_desc">Save mobile data during background refreshes. Manual Refresh always works.</string>
     <string name="settings_update_auto_test_title">Test servers after update</string>
@@ -128,7 +122,7 @@
     <string name="settings_section_testing">Server Testing</string>
     <string name="settings_testing_concurrency_subtitle">%1$d at a time</string>
     <string name="settings_testing_concurrency_title">Simultaneous config checks</string>
-    <string name="settings_testing_concurrency_desc">Enter how many configs to check at once. Default is 1.</string>
+    <string name="settings_testing_concurrency_desc">Enter how many configs to check at once. Default is 5.</string>
     <string name="settings_testing_concurrency_placeholder">Number (1–%1$d)</string>
     <string name="settings_testing_concurrency_invalid">Enter a number between %1$d and %2$d.</string>
     <string name="settings_testing_concurrency_saved">Active: %1$d at a time</string>
@@ -142,9 +136,9 @@
     <string name="cd_decrease_concurrency">Decrease simultaneous checks</string>
     <string name="cd_increase_concurrency">Increase simultaneous checks</string>
     <string name="settings_section_ping_url">Ping check website</string>
-    <string name="settings_ping_url_desc">Enter any website (e.g. google.com). When testing configs, the app connects to this site: if it opens, ping in ms is shown; otherwise, the config is marked unreachable.</string>
-    <string name="settings_ping_url_placeholder">Website URL (e.g. https://www.google.com)</string>
-    <string name="settings_ping_url_invalid">Enter a valid domain or URL (for example, google.com or https://example.com).</string>
+    <string name="settings_ping_url_desc">Enter any website (default: cp.cloudflare.com/generate_204). When testing configs, the app connects to this address: if it responds, ping in ms is shown; otherwise, the config is marked unreachable.</string>
+    <string name="settings_ping_url_placeholder">URL (e.g. https://cp.cloudflare.com/generate_204)</string>
+    <string name="settings_ping_url_invalid">Enter a valid domain or URL (for example, cp.cloudflare.com/generate_204 or https://example.com).</string>
     <string name="settings_ping_url_saved">Active site: %1$s</string>
     <string name="action_reset_default">Reset</string>
     <string name="settings_section_routing">App Routing (VPN)</string>
@@ -171,7 +165,7 @@
     <string name="cd_clear_search">Clear search</string>
     <string name="cd_expand_section">Expand section</string>
     <string name="cd_collapse_section">Collapse section</string>
-    <string name="tile_vpn_label">V-Merge VPN</string>
+    <string name="tile_vpn_label">V-Merge</string>
     <string name="tile_state_disconnected">Off</string>
     <string name="tile_state_connecting">Connecting…</string>
     <string name="tile_state_killswitch">Kill Switch active</string>
@@ -213,7 +207,7 @@
     <string name="pin_error_mismatch">PIN codes do not match.</string>
     <string name="pin_error_wrong_current">Incorrect current PIN.</string>
     <string name="pin_lock_title">Enter PIN code</string>
-    <string name="pin_lock_subtitle_app">Unlock V-Merge VPN to continue</string>
+    <string name="pin_lock_subtitle_app">Unlock V-Merge to continue</string>
     <string name="pin_lock_subtitle_tile">Enter your PIN code to turn on VPN from Quick Settings</string>
     <string name="pin_lock_error_wrong">Incorrect PIN. Try again.</string>
     <string name="action_unlock">Unlock</string>
@@ -221,7 +215,7 @@
     <string name="action_save">Save</string>
     <string name="cd_backspace">Delete digit</string>
     <string name="settings_section_about">About</string>
-    <string name="settings_about_app_name">V-Merge VPN</string>
+    <string name="settings_about_app_name">V-Merge</string>
     <string name="settings_about_app_desc">Android VPN client that loads VLESS, VMess, Trojan, Hysteria2, Shadowsocks, WireGuard and other configs from GitHub and routes device traffic through Xray-core.</string>
     <string name="settings_about_version_label">App version</string>
     <string name="settings_about_xray_version_label">Xray-core version</string>
@@ -262,12 +256,12 @@
     <string name="settings_geo_rule_bypass_cn_desc">Routes Chinese domains and IPs without VPN (Loyalsoldier/v2ray-rules-dat).</string>
     <string name="settings_geo_rules_reconnect_hint">Only files for enabled rules are kept on your device — turning a switch off deletes them immediately. Reconnect VPN to apply changes.</string>
     <string name="online_dialog_title">Online Devices</string>
-    <string name="online_dialog_body">This counter shows the approximate number of devices with V-Merge VPN currently open.\n\nThe app sends an anonymous temporary session ID to a remote counter server every 45 seconds and removes it when you close the app (or automatically after 2 minutes of inactivity). No IP addresses, accounts, or personal data are stored.</string>
+    <string name="online_dialog_body">This counter shows the approximate number of devices with V-Merge currently open.\n\nThe app sends an anonymous temporary session ID to a remote counter server every 45 seconds and removes it when you close the app (or automatically after 2 minutes of inactivity). No IP addresses, accounts, or personal data are stored.</string>
     <string name="online_dialog_status_live">Currently online: %1$d</string>
     <string name="online_dialog_status_connecting">Status: connecting to server…</string>
     <string name="action_got_it">Got it</string>
     <string name="agreement_title">User Agreement</string>
-    <string name="agreement_intro">Please read and accept the following terms before using V-Merge VPN:</string>
+    <string name="agreement_intro">Please read and accept the following terms before using V-Merge:</string>
     <string name="agreement_point_liability">The author is not responsible if anything happens to your data, accounts, or device while using this app or third-party servers.</string>
     <string name="agreement_point_banking">Do not open banking apps or access sensitive financial services while the VPN is enabled.</string>
     <string name="agreement_point_routing">We recommend using App Routing in Settings to choose which apps go through the VPN and which connect directly.</string>
@@ -275,7 +269,7 @@
     <string name="agreement_accept">Accept &amp; Continue</string>
     <string name="agreement_open_routing">Choose Apps</string>
     <string name="agreement_exit">Exit</string>
-    <string name="widget_vpn_description">Quickly turn V-Merge VPN on or off from your home screen.</string>
+    <string name="widget_vpn_description">Quickly turn V-Merge on or off from your home screen.</string>
     <string name="widget_action_connect">ON</string>
     <string name="widget_action_disconnect">OFF</string>
     <string name="widget_state_connected">Connected</string>
@@ -298,4 +292,26 @@
     <string name="count_format_thousand_decimal">%1$.1fK</string>
     <string name="count_format_thousand_int">%1$dK</string>
     <string name="count_format_million_decimal">%1$.1fM</string>
+    <string name="action_speed_test">Check internet speed</string>
+    <string name="speed_test_title">Speed Test</string>
+    <string name="speed_test_start">Start test</string>
+    <string name="speed_test_retest">Test again</string>
+    <string name="speed_test_stop">Stop</string>
+    <string name="speed_test_close">Close</string>
+    <string name="speed_test_unit_mbps">Mbps</string>
+    <string name="speed_test_unit_ms">ms</string>
+    <string name="speed_test_label_ping">Ping</string>
+    <string name="speed_test_label_jitter">Jitter</string>
+    <string name="speed_test_label_download">Download</string>
+    <string name="speed_test_label_upload">Upload</string>
+    <string name="speed_test_phase_idle">Ready to measure</string>
+    <string name="speed_test_phase_ping">Measuring ping…</string>
+    <string name="speed_test_phase_download">Testing download…</string>
+    <string name="speed_test_phase_upload">Testing upload…</string>
+    <string name="speed_test_phase_done">Test completed</string>
+    <string name="speed_test_phase_error">Test failed</string>
+    <string name="speed_test_exit_ip">Exit IP: %1$s</string>
+    <string name="speed_test_error_no_tunnel">VPN tunnel is not ready yet. Wait a second and retry.</string>
+    <string name="speed_test_error_network">Could not reach the speed test server through VPN.</string>
+    <string name="cd_speed_test_close">Close speed test</string>
 </resources>

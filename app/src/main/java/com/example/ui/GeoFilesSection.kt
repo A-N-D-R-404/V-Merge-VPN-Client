@@ -2,9 +2,11 @@ package com.example.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.GeoFilesRepository
@@ -116,7 +119,9 @@ internal fun GeoFilesSettingsCard(
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textPrimary,
-                        modifier = Modifier.testTag("geo_storage_usage_text")
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("geo_storage_usage_text")
                     )
                 }
 
@@ -140,7 +145,9 @@ internal fun GeoFilesSettingsCard(
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textPrimary,
-                        modifier = Modifier.testTag("geo_last_local_update_text")
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("geo_last_local_update_text")
                     )
                 }
 
@@ -162,7 +169,9 @@ internal fun GeoFilesSettingsCard(
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (geoPrefs.hasUpdateAvailable) colors.blueAccent else colors.textSecondary,
-                        modifier = Modifier.testTag("geo_repo_updated_at_text")
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("geo_repo_updated_at_text")
                     )
                 }
 
@@ -179,6 +188,7 @@ internal fun GeoFilesSettingsCard(
                     onClick = onUpdateGeoFiles,
                     enabled = canUpdate,
                     shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (geoPrefs.hasUpdateAvailable) colors.blueAccent else colors.greenPrimary,
                         contentColor = colors.onAccent,
@@ -187,6 +197,7 @@ internal fun GeoFilesSettingsCard(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .minimumInteractiveComponentSize()
                         .testTag("geo_update_button")
                 ) {
@@ -198,7 +209,11 @@ internal fun GeoFilesSettingsCard(
                                 color = colors.greenText
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(text = stringResource(R.string.settings_geo_updating))
+                            Text(
+                                text = stringResource(R.string.settings_geo_updating),
+                                maxLines = 2,
+                                textAlign = TextAlign.Center
+                            )
                         }
                         geoPrefs.hasUpdateAvailable -> {
                             Icon(
@@ -207,7 +222,11 @@ internal fun GeoFilesSettingsCard(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(text = stringResource(R.string.settings_geo_update_button))
+                            Text(
+                                text = stringResource(R.string.settings_geo_update_button),
+                                maxLines = 2,
+                                textAlign = TextAlign.Center
+                            )
                         }
                         geoPrefs.hasMissingFiles -> {
                             Icon(
@@ -216,7 +235,11 @@ internal fun GeoFilesSettingsCard(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(text = stringResource(R.string.settings_geo_update_button_download))
+                            Text(
+                                text = stringResource(R.string.settings_geo_update_button_download),
+                                maxLines = 2,
+                                textAlign = TextAlign.Center
+                            )
                         }
                         else -> {
                             Icon(
@@ -225,7 +248,11 @@ internal fun GeoFilesSettingsCard(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(text = stringResource(R.string.settings_geo_update_button_none))
+                            Text(
+                                text = stringResource(R.string.settings_geo_update_button_none),
+                                maxLines = 2,
+                                textAlign = TextAlign.Center
+                            )
                         }
                     }
                 }

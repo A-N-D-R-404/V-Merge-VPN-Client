@@ -257,6 +257,7 @@ class VpnQuickTileService : TileService() {
         return byUri ?: visible.firstOrNull()
     }
 
+    @android.annotation.SuppressLint("StartActivityAndCollapseDeprecated")
     private fun launchMainForTileConnect() {
         val intent = MainActivity.createTileConnectIntent(applicationContext).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)

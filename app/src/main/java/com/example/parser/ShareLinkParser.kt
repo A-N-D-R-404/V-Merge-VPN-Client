@@ -11,7 +11,6 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
-import java.util.Base64
 
 object ShareLinkParser {
 
@@ -933,7 +932,7 @@ object ShareLinkParser {
                     put("alpn", streamParams["alpn"].orEmpty())
                     put("fp", streamParams["fp"].orEmpty())
                 }
-                val b64 = Base64.getEncoder().encodeToString(vmessJson.toString().toByteArray(StandardCharsets.UTF_8))
+                val b64 = encodeBase64(vmessJson.toString().toByteArray(StandardCharsets.UTF_8), urlSafe = false, padding = true)
                 parseVmess("vmess://$b64")
             }
             "trojan" -> {
@@ -961,8 +960,7 @@ object ShareLinkParser {
                 val method = srv.optCleanString("method")
                 val password = srv.optCleanString("password")
                 if (host.isEmpty() || method.isEmpty() || password.isEmpty() || port !in 1..65535) return null
-                val credsB64 = Base64.getUrlEncoder().withoutPadding()
-                    .encodeToString("$method:$password".toByteArray(StandardCharsets.UTF_8))
+                val credsB64 = encodeBase64("$method:$password".toByteArray(StandardCharsets.UTF_8), urlSafe = true, padding = false)
                 val params = extractStreamQueryParams(stream)
                 val uri = buildStandardSchemeUri(
                     scheme = "ss",
@@ -1070,7 +1068,7 @@ object ShareLinkParser {
     private fun parseFlatJsonServer(obj: JSONObject, fallbackRemark: String): ServerConfig? {
         if (obj.has("add") && obj.has("id") && obj.has("port")) {
             val raw = obj.toString()
-            val b64 = Base64.getEncoder().encodeToString(raw.toByteArray(StandardCharsets.UTF_8))
+            val b64 = encodeBase64(raw.toByteArray(StandardCharsets.UTF_8), urlSafe = false, padding = true)
             return runCatching { parseVmess("vmess://$b64") }.getOrNull()
         }
         val rawLink = obj.optCleanString("uri").ifBlank { obj.optCleanString("link") }
@@ -1123,8 +1121,7 @@ object ShareLinkParser {
                 val method = obj.optCleanString("method").ifBlank { obj.optCleanString("cipher") }
                 val pass = obj.optCleanString("password")
                 if (method.isEmpty() || pass.isEmpty()) return null
-                val creds = Base64.getUrlEncoder().withoutPadding()
-                    .encodeToString("$method:$pass".toByteArray(StandardCharsets.UTF_8))
+                val creds = encodeBase64("$method:$pass".toByteArray(StandardCharsets.UTF_8), urlSafe = true, padding = false)
                 parseShadowsocks(buildStandardSchemeUri("ss", creds, host, port, params, remark, encodeUserInfo = false))
             }
             else -> null
@@ -1354,23 +1351,71 @@ object ShareLinkParser {
         }.getOrDefault(value)
     }
 
-    private fun decodeBase64Flexible(input: String): String {
-        val cleaned = input.replace("\\s+".toRegex(), "")
-        val padded = when (cleaned.length % 4) {
-            2 -> "$cleaned=="
-            3 -> "$cleaned="
-            else -> cleaned
-        }
-        val bytes = try {
-            Base64.getDecoder().decode(padded)
-        } catch (_: IllegalArgumentException) {
-            try {
-                Base64.getUrlDecoder().decode(padded)
-            } catch (_: IllegalArgumentException) {
-                Base64.getMimeDecoder().decode(padded)
+    private const val BASE64_STD_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    private const val BASE64_URL_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+    private val BASE64_DECODE_TABLE = IntArray(128) { -1 }.apply {
+        for (i in BASE64_STD_ALPHABET.indices) this[BASE64_STD_ALPHABET[i].code] = i
+        this['-'.code] = 62
+        this['_'.code] = 63
+    }
+
+    private fun encodeBase64(bytes: ByteArray, urlSafe: Boolean, padding: Boolean): String {
+        val alphabet = if (urlSafe) BASE64_URL_ALPHABET else BASE64_STD_ALPHABET
+        val out = StringBuilder(((bytes.size + 2) / 3) * 4)
+        var i = 0
+        while (i < bytes.size) {
+            val b0 = bytes[i++].toInt() and 0xFF
+            val hasB1 = i < bytes.size
+            val b1 = if (hasB1) bytes[i++].toInt() and 0xFF else 0
+            val hasB2 = i < bytes.size
+            val b2 = if (hasB2) bytes[i++].toInt() and 0xFF else 0
+
+            val triplet = (b0 shl 16) or (b1 shl 8) or b2
+            out.append(alphabet[(triplet ushr 18) and 0x3F])
+            out.append(alphabet[(triplet ushr 12) and 0x3F])
+            if (hasB1) {
+                out.append(alphabet[(triplet ushr 6) and 0x3F])
+            } else if (padding) {
+                out.append('=')
+            }
+            if (hasB2) {
+                out.append(alphabet[triplet and 0x3F])
+            } else if (padding) {
+                out.append('=')
             }
         }
-        return String(bytes, StandardCharsets.UTF_8)
+        return out.toString()
+    }
+
+    private fun decodeBase64Flexible(input: String): String {
+        val cleaned = buildString(input.length) {
+            for (ch in input) {
+                if (!ch.isWhitespace()) append(ch)
+            }
+        }
+        if (cleaned.isEmpty()) return ""
+        val unpaddedLen = cleaned.trimEnd('=').length
+        val out = ByteArray((unpaddedLen * 3) / 4)
+        var outIdx = 0
+        var buffer = 0
+        var bits = 0
+        for (i in 0 until unpaddedLen) {
+            val ch = cleaned[i]
+            val value = if (ch.code in 0..127) BASE64_DECODE_TABLE[ch.code] else -1
+            if (value < 0) {
+                throw IllegalArgumentException("Invalid Base64 character: $ch")
+            }
+            buffer = (buffer shl 6) or value
+            bits += 6
+            if (bits >= 8) {
+                bits -= 8
+                if (outIdx < out.size) {
+                    out[outIdx++] = ((buffer ushr bits) and 0xFF).toByte()
+                }
+            }
+        }
+        return String(out, 0, outIdx, StandardCharsets.UTF_8)
     }
 
     internal fun sanitizeSni(raw: String, fallback: String): String {

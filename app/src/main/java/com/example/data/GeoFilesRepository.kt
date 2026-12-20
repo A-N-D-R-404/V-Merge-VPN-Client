@@ -448,8 +448,9 @@ class GeoFilesRepository(
                     .onFailure { if (firstError == null) firstError = it }
             }
 
-            if (fetched.isEmpty() && firstError != null) {
-                throw firstError!!
+            val errorToThrow = firstError
+            if (fetched.isEmpty() && errorToThrow != null) {
+                throw errorToThrow
             }
 
             context.geoPrefsDataStore.edit { prefs ->

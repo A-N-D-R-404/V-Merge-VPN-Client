@@ -143,10 +143,7 @@ enum class AppLanguage(val code: String) {
 
 enum class AutoUpdateFrequency(val intervalMs: Long) {
     MANUAL(0L),
-    ON_APP_START(0L),
-    EVERY_6_HOURS(6L * 60L * 60L * 1000L),
-    EVERY_12_HOURS(12L * 60L * 60L * 1000L),
-    EVERY_24_HOURS(24L * 60L * 60L * 1000L)
+    AUTO_HOURLY(60L * 60L * 1000L)
 }
 
 data class SubscriptionUpdatePreferences(

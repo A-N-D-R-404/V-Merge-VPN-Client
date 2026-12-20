@@ -10,18 +10,24 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -70,12 +76,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
@@ -94,7 +102,7 @@ import com.example.xray.ServerLatencyTester
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     uiState: MainUiState,
@@ -194,10 +202,7 @@ fun SettingsScreen(
 
     val updateFreqTitle = when (uiState.updateFrequency) {
         AutoUpdateFrequency.MANUAL -> stringResource(R.string.settings_update_freq_manual_title)
-        AutoUpdateFrequency.ON_APP_START -> stringResource(R.string.settings_update_freq_on_start_title)
-        AutoUpdateFrequency.EVERY_6_HOURS -> stringResource(R.string.settings_update_freq_6h_title)
-        AutoUpdateFrequency.EVERY_12_HOURS -> stringResource(R.string.settings_update_freq_12h_title)
-        AutoUpdateFrequency.EVERY_24_HOURS -> stringResource(R.string.settings_update_freq_24h_title)
+        AutoUpdateFrequency.AUTO_HOURLY -> stringResource(R.string.settings_update_freq_auto_title)
     }
     val concurrencySubtitle = stringResource(
         R.string.settings_testing_concurrency_subtitle,
@@ -255,21 +260,30 @@ fun SettingsScreen(
                     Text(
                         text = stringResource(R.string.settings_title),
                         style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.textEmphasis
+                        color = colors.textEmphasis,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background)
             )
         }
     ) { innerPadding ->
-        LazyColumn(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .testTag("settings_list"),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter
         ) {
+            LazyColumn(
+                modifier = Modifier
+                    .widthIn(max = 720.dp)
+                    .fillMaxWidth()
+                    .fillMaxHeight()
+                    .testTag("settings_list"),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
             // 1. Appearance & Language (System/Light/Dark + Material You + Language)
             item(key = "appearance_section") {
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -372,29 +386,64 @@ fun SettingsScreen(
                                     color = colors.yellowSubtle,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.settings_reconnect_hint),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = colors.yellow,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        TextButton(onClick = onReconnectVpn) {
-                                            Icon(
-                                                imageVector = Icons.Default.Refresh,
-                                                contentDescription = null,
-                                                tint = colors.textEmphasis,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text(
-                                                text = stringResource(R.string.action_reconnect),
-                                                color = colors.textEmphasis
-                                            )
+                                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                        val fontScale = LocalDensity.current.fontScale
+                                        val stackReconnect = maxWidth < 290.dp || fontScale >= 1.25f
+
+                                        val reconnectButton: @Composable () -> Unit = {
+                                            TextButton(
+                                                onClick = onReconnectVpn,
+                                                modifier = Modifier.minimumInteractiveComponentSize()
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Refresh,
+                                                    contentDescription = null,
+                                                    tint = colors.textEmphasis,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text(
+                                                    text = stringResource(R.string.action_reconnect),
+                                                    color = colors.textEmphasis,
+                                                    maxLines = 2,
+                                                    textAlign = TextAlign.Center
+                                                )
+                                            }
+                                        }
+
+                                        if (stackReconnect) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = stringResource(R.string.settings_reconnect_hint),
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = colors.yellow
+                                                )
+                                                Box(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    contentAlignment = Alignment.CenterEnd
+                                                ) {
+                                                    reconnectButton()
+                                                }
+                                            }
+                                        } else {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Text(
+                                                    text = stringResource(R.string.settings_reconnect_hint),
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = colors.yellow,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                reconnectButton()
+                                            }
                                         }
                                     }
                                 }
@@ -446,7 +495,8 @@ fun SettingsScreen(
                             Text(
                                 text = stringResource(R.string.settings_routing_no_apps_warning),
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = colors.yellow
+                                color = colors.yellow,
+                                modifier = Modifier.weight(1f)
                             )
                         }
                     }
@@ -478,40 +528,42 @@ fun SettingsScreen(
                                 modifier = Modifier.padding(top = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Row(
+                                FlowRow(
                                     modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.End
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        OutlinedButton(
-                                            onClick = onSelectAllApps,
-                                            enabled = uiState.installedApps.isNotEmpty(),
-                                            shape = CircleShape,
-                                            border = BorderStroke(1.dp, colors.border),
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                            modifier = Modifier.minimumInteractiveComponentSize()
-                                        ) {
-                                            Text(
-                                                text = stringResource(R.string.settings_apps_select_all),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = colors.textPrimary
-                                            )
-                                        }
-                                        OutlinedButton(
-                                            onClick = onClearSelectedApps,
-                                            enabled = uiState.allowedPackages.isNotEmpty(),
-                                            shape = CircleShape,
-                                            border = BorderStroke(1.dp, colors.border),
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                            modifier = Modifier.minimumInteractiveComponentSize()
-                                        ) {
-                                            Text(
-                                                text = stringResource(R.string.settings_apps_clear_all),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = colors.textSecondary
-                                            )
-                                        }
+                                    OutlinedButton(
+                                        onClick = onSelectAllApps,
+                                        enabled = uiState.installedApps.isNotEmpty(),
+                                        shape = CircleShape,
+                                        border = BorderStroke(1.dp, colors.border),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.settings_apps_select_all),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.textPrimary,
+                                            maxLines = 2,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = onClearSelectedApps,
+                                        enabled = uiState.allowedPackages.isNotEmpty(),
+                                        shape = CircleShape,
+                                        border = BorderStroke(1.dp, colors.border),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.settings_apps_clear_all),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.textSecondary,
+                                            maxLines = 2,
+                                            textAlign = TextAlign.Center
+                                        )
                                     }
                                 }
 
@@ -658,7 +710,9 @@ fun SettingsScreen(
                                         colors.greenPrimary
                                     } else {
                                         colors.textSecondary
-                                    }
+                                    },
+                                    maxLines = 2,
+                                    textAlign = TextAlign.Center
                                 )
                             }
                         }
@@ -760,32 +814,11 @@ fun SettingsScreen(
                             modifier = Modifier.testTag("update_freq_manual")
                         )
                         RadioOptionCard(
-                            title = stringResource(R.string.settings_update_freq_on_start_title),
-                            description = stringResource(R.string.settings_update_freq_on_start_desc),
-                            selected = uiState.updateFrequency == AutoUpdateFrequency.ON_APP_START,
-                            onClick = { onSelectUpdateFrequency(AutoUpdateFrequency.ON_APP_START) },
-                            modifier = Modifier.testTag("update_freq_on_start")
-                        )
-                        RadioOptionCard(
-                            title = stringResource(R.string.settings_update_freq_6h_title),
-                            description = stringResource(R.string.settings_update_freq_6h_desc),
-                            selected = uiState.updateFrequency == AutoUpdateFrequency.EVERY_6_HOURS,
-                            onClick = { onSelectUpdateFrequency(AutoUpdateFrequency.EVERY_6_HOURS) },
-                            modifier = Modifier.testTag("update_freq_6h")
-                        )
-                        RadioOptionCard(
-                            title = stringResource(R.string.settings_update_freq_12h_title),
-                            description = stringResource(R.string.settings_update_freq_12h_desc),
-                            selected = uiState.updateFrequency == AutoUpdateFrequency.EVERY_12_HOURS,
-                            onClick = { onSelectUpdateFrequency(AutoUpdateFrequency.EVERY_12_HOURS) },
-                            modifier = Modifier.testTag("update_freq_12h")
-                        )
-                        RadioOptionCard(
-                            title = stringResource(R.string.settings_update_freq_24h_title),
-                            description = stringResource(R.string.settings_update_freq_24h_desc),
-                            selected = uiState.updateFrequency == AutoUpdateFrequency.EVERY_24_HOURS,
-                            onClick = { onSelectUpdateFrequency(AutoUpdateFrequency.EVERY_24_HOURS) },
-                            modifier = Modifier.testTag("update_freq_24h")
+                            title = stringResource(R.string.settings_update_freq_auto_title),
+                            description = stringResource(R.string.settings_update_freq_auto_desc),
+                            selected = uiState.updateFrequency == AutoUpdateFrequency.AUTO_HOURLY,
+                            onClick = { onSelectUpdateFrequency(AutoUpdateFrequency.AUTO_HOURLY) },
+                            modifier = Modifier.testTag("update_freq_auto")
                         )
 
                         HyperOsSubSectionLabel(text = stringResource(R.string.settings_update_how_label))
@@ -918,67 +951,90 @@ fun SettingsScreen(
                                         ),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = colors.greenText,
-                                        maxLines = 1,
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
 
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Button(
-                                        onClick = applyPingUrlDraft,
-                                        shape = CircleShape,
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = colors.greenPrimary,
-                                            contentColor = colors.onAccent
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .minimumInteractiveComponentSize()
-                                            .testTag("ping_url_save_button")
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.action_save),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                    val fontScale = LocalDensity.current.fontScale
+                                    val stackButtons = maxWidth < 280.dp || fontScale >= 1.25f
+
+                                    val saveButton: @Composable (Modifier) -> Unit = { btnModifier ->
+                                        Button(
+                                            onClick = applyPingUrlDraft,
+                                            shape = CircleShape,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = colors.greenPrimary,
+                                                contentColor = colors.onAccent
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                            modifier = btnModifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("ping_url_save_button")
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.action_save),
+                                                maxLines = 2,
+                                                textAlign = TextAlign.Center,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    val resetButton: @Composable (Modifier) -> Unit = { btnModifier ->
+                                        OutlinedButton(
+                                            onClick = {
+                                                val defaultUrl = ServerLatencyTester.DEFAULT_TEST_URL
+                                                pingUrlDraft = defaultUrl
+                                                showPingUrlError = false
+                                                onPingCheckUrlChange(defaultUrl)
+                                                keyboardController?.hide()
+                                            },
+                                            enabled = uiState.pingCheckUrl != ServerLatencyTester.DEFAULT_TEST_URL ||
+                                                pingUrlDraft != ServerLatencyTester.DEFAULT_TEST_URL,
+                                            shape = CircleShape,
+                                            border = BorderStroke(1.dp, colors.border),
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                containerColor = colors.surfaceElevated,
+                                                contentColor = colors.textPrimary,
+                                                disabledContentColor = colors.textSecondary
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                            modifier = btnModifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("ping_url_reset_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Refresh,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = stringResource(R.string.action_reset_default),
+                                                maxLines = 2,
+                                                textAlign = TextAlign.Center,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
 
-                                    OutlinedButton(
-                                        onClick = {
-                                            val defaultUrl = ServerLatencyTester.DEFAULT_TEST_URL
-                                            pingUrlDraft = defaultUrl
-                                            showPingUrlError = false
-                                            onPingCheckUrlChange(defaultUrl)
-                                            keyboardController?.hide()
-                                        },
-                                        enabled = uiState.pingCheckUrl != ServerLatencyTester.DEFAULT_TEST_URL ||
-                                            pingUrlDraft != ServerLatencyTester.DEFAULT_TEST_URL,
-                                        shape = CircleShape,
-                                        border = BorderStroke(1.dp, colors.border),
-                                        colors = ButtonDefaults.outlinedButtonColors(
-                                            containerColor = colors.surfaceElevated,
-                                            contentColor = colors.textPrimary,
-                                            disabledContentColor = colors.textSecondary
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .minimumInteractiveComponentSize()
-                                            .testTag("ping_url_reset_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Refresh,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = stringResource(R.string.action_reset_default),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                    if (stackButtons) {
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            saveButton(Modifier.fillMaxWidth())
+                                            resetButton(Modifier.fillMaxWidth())
+                                        }
+                                    } else {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            saveButton(Modifier.weight(1f))
+                                            resetButton(Modifier.weight(1f))
+                                        }
                                     }
                                 }
                             }
@@ -1043,7 +1099,8 @@ fun SettingsScreen(
                                     Text(
                                         text = uiState.killSwitchConflictMessage,
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = colors.red
+                                        color = colors.red,
+                                        modifier = Modifier.weight(1f)
                                     )
                                 }
                             }
@@ -1086,47 +1143,71 @@ fun SettingsScreen(
                                         Text(text = stringResource(R.string.action_set_pin))
                                     }
                                 } else {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        OutlinedButton(
-                                            onClick = { showChangePinDialog = true },
-                                            shape = CircleShape,
-                                            border = BorderStroke(1.dp, colors.border),
-                                            colors = ButtonDefaults.outlinedButtonColors(
-                                                containerColor = colors.surface,
-                                                contentColor = colors.textEmphasis
-                                            ),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .minimumInteractiveComponentSize()
-                                                .testTag("pin_change_button")
-                                        ) {
-                                            Text(
-                                                text = stringResource(R.string.action_change_pin),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                        val fontScale = LocalDensity.current.fontScale
+                                        val stackPinButtons = maxWidth < 280.dp || fontScale >= 1.25f
+
+                                        val changeBtn: @Composable (Modifier) -> Unit = { btnModifier ->
+                                            OutlinedButton(
+                                                onClick = { showChangePinDialog = true },
+                                                shape = CircleShape,
+                                                border = BorderStroke(1.dp, colors.border),
+                                                colors = ButtonDefaults.outlinedButtonColors(
+                                                    containerColor = colors.surface,
+                                                    contentColor = colors.textEmphasis
+                                                ),
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                                modifier = btnModifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("pin_change_button")
+                                            ) {
+                                                Text(
+                                                    text = stringResource(R.string.action_change_pin),
+                                                    maxLines = 2,
+                                                    textAlign = TextAlign.Center,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
-                                        OutlinedButton(
-                                            onClick = { showRemovePinDialog = true },
-                                            shape = CircleShape,
-                                            border = BorderStroke(1.dp, colors.red.copy(alpha = 0.55f)),
-                                            colors = ButtonDefaults.outlinedButtonColors(
-                                                containerColor = colors.surface,
-                                                contentColor = colors.red
-                                            ),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .minimumInteractiveComponentSize()
-                                                .testTag("pin_remove_button")
-                                        ) {
-                                            Text(
-                                                text = stringResource(R.string.action_remove_pin),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                        val removeBtn: @Composable (Modifier) -> Unit = { btnModifier ->
+                                            OutlinedButton(
+                                                onClick = { showRemovePinDialog = true },
+                                                shape = CircleShape,
+                                                border = BorderStroke(1.dp, colors.red.copy(alpha = 0.55f)),
+                                                colors = ButtonDefaults.outlinedButtonColors(
+                                                    containerColor = colors.surface,
+                                                    contentColor = colors.red
+                                                ),
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                                modifier = btnModifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("pin_remove_button")
+                                            ) {
+                                                Text(
+                                                    text = stringResource(R.string.action_remove_pin),
+                                                    maxLines = 2,
+                                                    textAlign = TextAlign.Center,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+
+                                        if (stackPinButtons) {
+                                            Column(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                changeBtn(Modifier.fillMaxWidth())
+                                                removeBtn(Modifier.fillMaxWidth())
+                                            }
+                                        } else {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                changeBtn(Modifier.weight(1f))
+                                                removeBtn(Modifier.weight(1f))
+                                            }
                                         }
                                     }
                                 }
@@ -1243,6 +1324,7 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(16.dp))
             }
         }
+        }
     }
 
     if (showSetPinDialog) {
@@ -1276,25 +1358,54 @@ private fun AboutInfoRow(
     tag: String
 ) {
     val colors = GhTheme.colors
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = colors.textSecondary,
-            modifier = Modifier.weight(1f)
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.labelMedium,
-            color = colors.textEmphasis,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.testTag(tag)
-        )
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val fontScale = LocalDensity.current.fontScale
+        val stack = maxWidth < 260.dp || fontScale >= 1.25f
+
+        if (stack) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textSecondary
+                )
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.textEmphasis,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag(tag)
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textSecondary,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.textEmphasis,
+                    textAlign = TextAlign.End,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .testTag(tag)
+                )
+            }
+        }
     }
 }

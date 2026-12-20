@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "V-Merge VPN"
+rootProject.name = "V-Merge"
 
 include(":app")

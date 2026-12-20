@@ -6,17 +6,21 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Android
@@ -53,11 +57,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
@@ -153,14 +159,14 @@ internal fun SectionHeaderRow(
                     text = title,
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = colors.textEmphasis,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.textSecondary,
-                    maxLines = 2,
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -341,7 +347,7 @@ internal fun ExcludedCountryRow(
             style = MaterialTheme.typography.bodyLarge,
             color = colors.textEmphasis,
             modifier = Modifier.weight(1f),
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
         Surface(
@@ -402,65 +408,87 @@ internal fun ConcurrentTestingCard(
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = { input ->
-                        draft = input.filter { it.isDigit() }.take(3)
-                        showError = false
-                    },
-                    label = {
+            val fontScale = LocalDensity.current.fontScale
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val stackInput = maxWidth < 260.dp || fontScale >= 1.25f
+                val field: @Composable (Modifier) -> Unit = { m ->
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { input ->
+                            draft = input.filter { it.isDigit() }.take(3)
+                            showError = false
+                        },
+                        label = {
+                            Text(
+                                text = stringResource(
+                                    R.string.settings_testing_concurrency_placeholder,
+                                    ServerLatencyTester.MAX_CONCURRENT_TESTS
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        isError = showError,
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = androidx.compose.ui.text.input.ImeAction.Done
+                        ),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                            onDone = { applyDraft() }
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = colors.greenPrimary,
+                            unfocusedBorderColor = Color.Transparent,
+                            errorBorderColor = colors.red,
+                            focusedContainerColor = colors.surfaceElevated,
+                            unfocusedContainerColor = colors.surfaceElevated,
+                            focusedTextColor = colors.textPrimary,
+                            unfocusedTextColor = colors.textPrimary,
+                            focusedLabelColor = colors.greenPrimary,
+                            unfocusedLabelColor = colors.textSecondary
+                        ),
+                        modifier = m.testTag("concurrency_input")
+                    )
+                }
+                val saveBtn: @Composable (Modifier) -> Unit = { m ->
+                    Button(
+                        onClick = { applyDraft() },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.greenPrimary,
+                            contentColor = colors.onAccent
+                        ),
+                        modifier = m
+                            .heightIn(min = 48.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("concurrency_save_button")
+                    ) {
                         Text(
-                            text = stringResource(
-                                R.string.settings_testing_concurrency_placeholder,
-                                ServerLatencyTester.MAX_CONCURRENT_TESTS
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            text = stringResource(R.string.action_save),
+                            maxLines = 2,
+                            textAlign = TextAlign.Center
                         )
-                    },
-                    isError = showError,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Number,
-                        imeAction = androidx.compose.ui.text.input.ImeAction.Done
-                    ),
-                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(
-                        onDone = { applyDraft() }
-                    ),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = colors.greenPrimary,
-                        unfocusedBorderColor = Color.Transparent,
-                        errorBorderColor = colors.red,
-                        focusedContainerColor = colors.surfaceElevated,
-                        unfocusedContainerColor = colors.surfaceElevated,
-                        focusedTextColor = colors.textPrimary,
-                        unfocusedTextColor = colors.textPrimary,
-                        focusedLabelColor = colors.greenPrimary,
-                        unfocusedLabelColor = colors.textSecondary
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("concurrency_input")
-                )
-
-                Button(
-                    onClick = { applyDraft() },
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.greenPrimary,
-                        contentColor = colors.onAccent
-                    ),
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("concurrency_save_button")
-                ) {
-                    Text(text = stringResource(R.string.action_save))
+                    }
+                }
+                if (stackInput) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        field(Modifier.fillMaxWidth())
+                        saveBtn(Modifier.fillMaxWidth())
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        field(Modifier.weight(1f))
+                        saveBtn(Modifier)
+                    }
                 }
             }
 
@@ -554,14 +582,14 @@ internal fun InstalledAppRow(
                     text = app.label,
                     style = MaterialTheme.typography.titleMedium,
                     color = colors.textEmphasis,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = app.packageName,
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.textSecondary,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -620,7 +648,10 @@ internal fun PinSetupOrChangeDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 if (isChanging) {
                     OutlinedTextField(
                         value = currentPin,
@@ -755,7 +786,10 @@ internal fun PinRemoveDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 OutlinedTextField(
                     value = currentPin,
                     onValueChange = { input ->

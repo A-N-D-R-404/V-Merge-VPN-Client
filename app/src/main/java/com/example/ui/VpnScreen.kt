@@ -8,7 +8,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,15 +22,19 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.rounded.People
@@ -46,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,7 +60,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -67,10 +70,12 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.LatencyResult
 import com.example.model.ServerConfig
+import com.example.model.SpeedTestState
 import com.example.model.VpnConnectionState
 import com.example.model.VpnProtocol
 import com.example.model.VpnTrafficSnapshot
 import com.example.ui.theme.GhTheme
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
@@ -94,11 +99,15 @@ fun VpnScreen(
     onDeleteServers: (Set<String>) -> Unit = {},
     onUpdateGeoFiles: () -> Unit = {},
     trafficFlow: StateFlow<VpnTrafficSnapshot>? = null,
+    speedTestFlow: StateFlow<SpeedTestState>? = null,
+    onStartSpeedTest: () -> Unit = {},
+    onStopSpeedTest: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showInvalidDetails by rememberSaveable { mutableStateOf(false) }
     var isServerListExpanded by rememberSaveable { mutableStateOf(true) }
     var showOnlineInfoDialog by rememberSaveable { mutableStateOf(false) }
+    var showSpeedTestDialog by rememberSaveable { mutableStateOf(false) }
     var selectedIdsForDelete by remember { mutableStateOf(emptySet<String>()) }
     val isSelectionMode = selectedIdsForDelete.isNotEmpty()
     val colors = GhTheme.colors
@@ -136,6 +145,22 @@ fun VpnScreen(
             selectedIdsForDelete - server.id
         } else {
             selectedIdsForDelete + server.id
+        }
+    }
+
+    val handleServerTap: (ServerConfig) -> Unit = { server ->
+        if (isSelectionMode) {
+            toggleSelection(server)
+        } else {
+            val activeServerId = when (val cs = uiState.connectionState) {
+                is VpnConnectionState.Connected -> cs.server.id
+                is VpnConnectionState.Connecting -> cs.server.id
+                else -> null
+            }
+            onSelectServer(server)
+            if (activeServerId != null && activeServerId != server.id) {
+                onConnectClick(server)
+            }
         }
     }
 
@@ -210,10 +235,10 @@ fun VpnScreen(
                             ) {
                                 Row(
                                     modifier = Modifier
-                                        .height(36.dp)
+                                        .heightIn(min = 36.dp)
                                         .clip(RoundedCornerShape(50))
                                         .background(colors.surface)
-                                        .padding(horizontal = 10.dp),
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
@@ -239,34 +264,22 @@ fun VpnScreen(
                                             fontWeight = FontWeight.SemiBold
                                         ),
                                         color = if (count != null) colors.textEmphasis else colors.textSecondary,
-                                        maxLines = 1
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
                         }
                     },
                     title = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.app_name_display),
-                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.textEmphasis,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Image(
-                                painter = painterResource(
-                                    if (colors.isDark) R.drawable.vmerge_logo_dark else R.drawable.vmerge_logo_light
-                                ),
-                                contentDescription = null,
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(CircleShape)
-                            )
-                        }
+                        Text(
+                            text = stringResource(R.string.app_name_display),
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.textEmphasis,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 6.dp)
+                        )
                     },
                     actions = {
                         IconButton(
@@ -312,6 +325,7 @@ fun VpnScreen(
                 .padding(innerPadding)
         ) {
             val isWide = maxWidth >= 720.dp
+            val isCompactHeight = maxHeight < 540.dp
             if (isWide) {
                 Row(
                     modifier = Modifier
@@ -322,7 +336,8 @@ fun VpnScreen(
                     Column(
                         modifier = Modifier
                             .weight(0.42f)
-                            .fillMaxHeight(),
+                            .fillMaxHeight()
+                            .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         TopHeaderActionsBlock(
@@ -335,7 +350,11 @@ fun VpnScreen(
                             onTestServerClick = onTestServerClick,
                             onTestAllClick = onTestAllClick,
                             onSwitchServerClick = { isServerListExpanded = true },
-                            onDisconnectClick = onDisconnectClick
+                            onDisconnectClick = onDisconnectClick,
+                            onSpeedTestClick = {
+                                showSpeedTestDialog = true
+                                onStartSpeedTest()
+                            }
                         )
                         StatusBanners(
                             uiState = uiState,
@@ -347,57 +366,149 @@ fun VpnScreen(
                             onUpdateGeoFiles = onUpdateGeoFiles
                         )
                     }
-                    Column(
-                        modifier = Modifier
-                            .weight(0.58f)
-                            .fillMaxHeight(),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        if (uiState.isLoading || uiState.isResolvingCountries) {
-                            CountryResolutionBanner(uiState = uiState)
-                        } else {
-                            ServerFilterBar(
-                                uiState = uiState,
-                                filteredCount = filteredServers.size,
-                                onSearchQueryChange = onSearchQueryChange,
-                                onProtocolFilterClick = onProtocolFilterClick,
-                                onCountryFilterClick = onCountryFilterClick,
-                                onTestAllClick = onTestAllClick
-                            )
-                            if (uiState.isTestingAll && uiState.testingTotalCount > 0) {
-                                TestAllProgressBanner(
-                                    completed = uiState.testingProgressCount,
-                                    total = uiState.testingTotalCount
+                    if (isCompactHeight) {
+                        LazyColumn(
+                            modifier = Modifier
+                                .weight(0.58f)
+                                .fillMaxHeight()
+                                .testTag("server_list"),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (uiState.isLoading || uiState.isResolvingCountries) {
+                                item(key = "wide_country_resolving") {
+                                    CountryResolutionBanner(uiState = uiState)
+                                }
+                            } else {
+                                item(key = "wide_filter_bar") {
+                                    ServerFilterBar(
+                                        uiState = uiState,
+                                        filteredCount = filteredServers.size,
+                                        onSearchQueryChange = onSearchQueryChange,
+                                        onProtocolFilterClick = onProtocolFilterClick,
+                                        onCountryFilterClick = onCountryFilterClick,
+                                        onTestAllClick = onTestAllClick
+                                    )
+                                }
+                                if (uiState.isTestingAll && uiState.testingTotalCount > 0) {
+                                    item(key = "wide_test_progress") {
+                                        TestAllProgressBanner(
+                                            completed = uiState.testingProgressCount,
+                                            total = uiState.testingTotalCount
+                                        )
+                                    }
+                                }
+                                item(key = "wide_collapse_header") {
+                                    ServerListCollapseHeader(
+                                        count = filteredServers.size,
+                                        expanded = isServerListExpanded,
+                                        onToggle = { isServerListExpanded = !isServerListExpanded }
+                                    )
+                                }
+                                if (isServerListExpanded) {
+                                    if (filteredServers.isEmpty()) {
+                                        item(key = "wide_empty_state") {
+                                            EmptyServerState(
+                                                hasAnyServers = uiState.visibleServers.isNotEmpty(),
+                                                onRefresh = onRefresh
+                                            )
+                                        }
+                                    } else {
+                                        if (shouldShowRepoListHeader(uiState, brokenServerCount)) {
+                                            item(key = "wide_repo_list_header") {
+                                                RepoListHeaderBar(
+                                                    isSortedByLatency = uiState.isSortedByLatency,
+                                                    brokenServerCount = brokenServerCount,
+                                                    isTestingAll = uiState.isTestingAll,
+                                                    onRemoveBrokenClick = onRemoveBrokenClick
+                                                )
+                                            }
+                                        }
+                                        itemsIndexed(
+                                            items = filteredServers,
+                                            key = { _, item -> item.id },
+                                            contentType = { _, _ -> "server_row" }
+                                        ) { _, server ->
+                                            val isActiveServer = when (val cs = uiState.connectionState) {
+                                                is VpnConnectionState.Connected -> cs.server.id == server.id
+                                                is VpnConnectionState.Connecting -> cs.server.id == server.id
+                                                else -> false
+                                            }
+                                            RepoServerRow(
+                                                server = server,
+                                                isSelected = server.id == uiState.selectedServerId,
+                                                isActiveTunnel = isActiveServer,
+                                                isPinned = server.id == uiState.pinnedServerId,
+                                                isFastest = server.id == fastestServerId,
+                                                latencyResult = uiState.latencies[server.id] ?: LatencyResult.Idle,
+                                                isMultiSelectMode = isSelectionMode,
+                                                isCheckedForDeletion = server.id in selectedIdsForDelete,
+                                                onSelectClick = { handleServerTap(server) },
+                                                onLongClick = {
+                                                    selectedIdsForDelete = selectedIdsForDelete + server.id
+                                                },
+                                                onTestClick = { onTestServerClick(server) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .weight(0.58f)
+                                .fillMaxHeight(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            if (uiState.isLoading || uiState.isResolvingCountries) {
+                                CountryResolutionBanner(uiState = uiState)
+                            } else {
+                                ServerFilterBar(
+                                    uiState = uiState,
+                                    filteredCount = filteredServers.size,
+                                    onSearchQueryChange = onSearchQueryChange,
+                                    onProtocolFilterClick = onProtocolFilterClick,
+                                    onCountryFilterClick = onCountryFilterClick,
+                                    onTestAllClick = onTestAllClick
+                                )
+                                if (uiState.isTestingAll && uiState.testingTotalCount > 0) {
+                                    TestAllProgressBanner(
+                                        completed = uiState.testingProgressCount,
+                                        total = uiState.testingTotalCount
+                                    )
+                                }
+                                WideServerListContainer(
+                                    uiState = uiState,
+                                    filteredServers = filteredServers,
+                                    fastestServerId = fastestServerId,
+                                    brokenServerCount = brokenServerCount,
+                                    animateRows = animateRows,
+                                    isExpanded = isServerListExpanded,
+                                    isMultiSelectMode = isSelectionMode,
+                                    selectedIdsForDelete = selectedIdsForDelete,
+                                    onToggleExpanded = { isServerListExpanded = !isServerListExpanded },
+                                    onSelectServer = handleServerTap,
+                                    onLongClickServer = { srv ->
+                                        selectedIdsForDelete = selectedIdsForDelete + srv.id
+                                    },
+                                    onTestServerClick = onTestServerClick,
+                                    onRemoveBrokenClick = onRemoveBrokenClick,
+                                    onRefresh = onRefresh,
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
-                            WideServerListContainer(
-                                uiState = uiState,
-                                filteredServers = filteredServers,
-                                fastestServerId = fastestServerId,
-                                brokenServerCount = brokenServerCount,
-                                animateRows = animateRows,
-                                isExpanded = isServerListExpanded,
-                                isMultiSelectMode = isSelectionMode,
-                                selectedIdsForDelete = selectedIdsForDelete,
-                                onToggleExpanded = { isServerListExpanded = !isServerListExpanded },
-                                onSelectServer = { srv ->
-                                    if (isSelectionMode) toggleSelection(srv) else onSelectServer(srv)
-                                },
-                                onLongClickServer = { srv ->
-                                    selectedIdsForDelete = selectedIdsForDelete + srv.id
-                                },
-                                onTestServerClick = onTestServerClick,
-                                onRemoveBrokenClick = onRemoveBrokenClick,
-                                onRefresh = onRefresh,
-                                modifier = Modifier.weight(1f)
-                            )
                         }
                     }
                 }
             } else {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.TopCenter
+                ) {
                 LazyColumn(
                     state = narrowListState,
                     modifier = Modifier
+                        .widthIn(max = 680.dp)
                         .fillMaxSize()
                         .testTag("server_list"),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
@@ -439,7 +550,11 @@ fun VpnScreen(
                                     narrowListState.animateScrollToItem(targetIndex)
                                 }
                             },
-                            onDisconnectClick = onDisconnectClick
+                            onDisconnectClick = onDisconnectClick,
+                            onSpeedTestClick = {
+                                showSpeedTestDialog = true
+                                onStartSpeedTest()
+                            }
                         )
                     }
 
@@ -530,9 +645,7 @@ fun VpnScreen(
                                         latencyResult = latencyResult,
                                         isMultiSelectMode = isSelectionMode,
                                         isCheckedForDeletion = server.id in selectedIdsForDelete,
-                                        onSelectClick = {
-                                            if (isSelectionMode) toggleSelection(server) else onSelectServer(server)
-                                        },
+                                        onSelectClick = { handleServerTap(server) },
                                         onLongClick = {
                                             selectedIdsForDelete = selectedIdsForDelete + server.id
                                         },
@@ -556,6 +669,7 @@ fun VpnScreen(
                         Spacer(modifier = Modifier.height(12.dp))
                     }
                 }
+                }
             }
         }
     }
@@ -564,6 +678,27 @@ fun VpnScreen(
         OnlineUsersInfoDialog(
             onlineUsersCount = uiState.onlineUsersCount,
             onDismiss = { showOnlineInfoDialog = false }
+        )
+    }
+
+    val connectedServer = (uiState.connectionState as? VpnConnectionState.Connected)?.server
+    LaunchedEffect(connectedServer, showSpeedTestDialog) {
+        if (showSpeedTestDialog && connectedServer == null) {
+            showSpeedTestDialog = false
+            onStopSpeedTest()
+        }
+    }
+    if (showSpeedTestDialog && connectedServer != null) {
+        val currentSpeedState = speedTestFlow?.collectAsStateWithLifecycle()?.value ?: SpeedTestState()
+        SpeedTestDialog(
+            server = connectedServer,
+            state = currentSpeedState,
+            onStart = onStartSpeedTest,
+            onStop = { onStopSpeedTest() },
+            onDismiss = {
+                showSpeedTestDialog = false
+                onStopSpeedTest()
+            }
         )
     }
 }

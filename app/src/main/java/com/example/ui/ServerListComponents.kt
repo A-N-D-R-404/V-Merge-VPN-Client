@@ -12,12 +12,16 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -66,9 +70,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -103,95 +109,121 @@ internal fun ServerFilterBar(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedTextField(
-                value = uiState.searchQuery,
-                onValueChange = onSearchQueryChange,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("server_search_input"),
-                singleLine = true,
-                placeholder = {
-                    Text(
-                        text = stringResource(R.string.search_placeholder),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = null,
-                        tint = colors.textSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                },
-                trailingIcon = {
-                    if (uiState.searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { onSearchQueryChange("") }) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = stringResource(R.string.cd_clear_search),
-                                tint = colors.textSecondary
-                            )
-                        }
-                    }
-                },
-                shape = RoundedCornerShape(22.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = colors.greenPrimary,
-                    unfocusedBorderColor = Color.Transparent,
-                    focusedContainerColor = colors.surface,
-                    unfocusedContainerColor = colors.surface,
-                    focusedTextColor = colors.textPrimary,
-                    unfocusedTextColor = colors.textPrimary
-                )
-            )
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val fontScale = LocalDensity.current.fontScale
+            val stackControls = maxWidth < 310.dp || fontScale >= 1.25f
 
-            Button(
-                onClick = onTestAllClick,
-                enabled = filteredCount > 0 || uiState.isTestingAll,
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (uiState.isTestingAll) colors.redSubtle else colors.surface,
-                    contentColor = if (uiState.isTestingAll) colors.red else colors.textEmphasis,
-                    disabledContainerColor = colors.surface.copy(alpha = 0.6f),
-                    disabledContentColor = colors.textSecondary
-                ),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                modifier = Modifier
-                    .height(52.dp)
-                    .testTag("test_all_button")
-            ) {
-                if (uiState.isTestingAll) {
-                    Icon(
-                        imageVector = Icons.Default.Stop,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
+            val searchField: @Composable (Modifier) -> Unit = { fieldModifier ->
+                OutlinedTextField(
+                    value = uiState.searchQuery,
+                    onValueChange = onSearchQueryChange,
+                    modifier = fieldModifier.testTag("server_search_input"),
+                    singleLine = true,
+                    placeholder = {
+                        Text(
+                            text = stringResource(R.string.search_placeholder),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    trailingIcon = {
+                        if (uiState.searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { onSearchQueryChange("") }) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = stringResource(R.string.cd_clear_search),
+                                    tint = colors.textSecondary
+                                )
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(22.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = colors.greenPrimary,
+                        unfocusedBorderColor = Color.Transparent,
+                        focusedContainerColor = colors.surface,
+                        unfocusedContainerColor = colors.surface,
+                        focusedTextColor = colors.textPrimary,
+                        unfocusedTextColor = colors.textPrimary
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.action_stop_test),
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.Speed,
-                        contentDescription = null,
-                        tint = colors.greenText,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.action_test_all),
-                        style = MaterialTheme.typography.labelLarge
-                    )
+                )
+            }
+
+            val testAllButton: @Composable (Modifier) -> Unit = { btnModifier ->
+                Button(
+                    onClick = onTestAllClick,
+                    enabled = filteredCount > 0 || uiState.isTestingAll,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (uiState.isTestingAll) colors.redSubtle else colors.surface,
+                        contentColor = if (uiState.isTestingAll) colors.red else colors.textEmphasis,
+                        disabledContainerColor = colors.surface.copy(alpha = 0.6f),
+                        disabledContentColor = colors.textSecondary
+                    ),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    modifier = btnModifier
+                        .heightIn(min = 52.dp)
+                        .testTag("test_all_button")
+                ) {
+                    if (uiState.isTestingAll) {
+                        Icon(
+                            imageVector = Icons.Default.Stop,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.action_stop_test),
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 2,
+                            textAlign = TextAlign.Center,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Speed,
+                            contentDescription = null,
+                            tint = colors.greenText,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.action_test_all),
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 2,
+                            textAlign = TextAlign.Center,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            if (stackControls) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    searchField(Modifier.fillMaxWidth())
+                    testAllButton(Modifier.fillMaxWidth())
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    searchField(Modifier.weight(1f))
+                    testAllButton(Modifier)
                 }
             }
         }
@@ -331,18 +363,23 @@ internal fun TestAllProgressBanner(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = stringResource(R.string.label_testing_progress, completed, total),
                     style = MaterialTheme.typography.labelMedium,
-                    color = colors.textPrimary
+                    color = colors.textPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
                 Text(
                     text = "${(progress * 100).toInt()}%",
                     style = MaterialTheme.typography.labelSmall,
-                    color = colors.greenText
+                    color = colors.greenText,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
             LinearProgressIndicator(
@@ -362,6 +399,7 @@ internal fun shouldShowRepoListHeader(uiState: MainUiState, brokenServerCount: I
     return uiState.isSortedByLatency || (brokenServerCount > 0 && !uiState.isTestingAll)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RepoListHeaderBar(
     isSortedByLatency: Boolean,
@@ -375,12 +413,12 @@ internal fun RepoListHeaderBar(
         shape = RoundedCornerShape(18.dp),
         color = colors.surface
     ) {
-        Row(
+        FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (isSortedByLatency) {
                 Row(
@@ -396,11 +434,10 @@ internal fun RepoListHeaderBar(
                     Text(
                         text = stringResource(R.string.label_sorted_by_ping),
                         style = MaterialTheme.typography.labelSmall,
-                        color = colors.greenText
+                        color = colors.greenText,
+                        maxLines = 2
                     )
                 }
-            } else {
-                Spacer(modifier = Modifier.width(1.dp))
             }
 
             if (brokenServerCount > 0 && !isTestingAll) {
@@ -408,12 +445,13 @@ internal fun RepoListHeaderBar(
                     shape = CircleShape,
                     color = colors.redSubtle,
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clip(CircleShape)
                         .clickable(onClick = onRemoveBrokenClick)
                         .testTag("remove_broken_button")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -426,7 +464,8 @@ internal fun RepoListHeaderBar(
                         Text(
                             text = stringResource(R.string.action_remove_broken, brokenServerCount),
                             style = MaterialTheme.typography.labelSmall,
-                            color = colors.red
+                            color = colors.red,
+                            maxLines = 2
                         )
                     }
                 }
@@ -457,10 +496,11 @@ internal fun CountryResolutionBanner(uiState: MainUiState) {
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -478,14 +518,18 @@ internal fun CountryResolutionBanner(uiState: MainUiState) {
                             stringResource(R.string.label_loading_configs)
                         },
                         style = MaterialTheme.typography.labelLarge,
-                        color = colors.textEmphasis
+                        color = colors.textEmphasis,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 if (hasProgress) {
                     Text(
                         text = "${(progress * 100).toInt()}%",
                         style = MaterialTheme.typography.labelSmall,
-                        color = colors.greenText
+                        color = colors.greenText,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -538,6 +582,7 @@ internal fun ServerListCollapseHeader(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
+                modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -558,7 +603,10 @@ internal fun ServerListCollapseHeader(
                 Text(
                     text = stringResource(R.string.label_servers_list_header),
                     style = MaterialTheme.typography.titleSmall,
-                    color = colors.textEmphasis
+                    color = colors.textEmphasis,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
                 Surface(
                     shape = CircleShape,
@@ -568,6 +616,8 @@ internal fun ServerListCollapseHeader(
                         text = count.toString(),
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.textSecondary,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                     )
                 }
@@ -584,7 +634,7 @@ internal fun ServerListCollapseHeader(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun RepoServerRow(
     server: ServerConfig,
@@ -621,124 +671,135 @@ internal fun RepoServerRow(
         shape = RoundedCornerShape(20.dp),
         color = rowBg
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .background(
-                        when {
-                            isMultiSelectMode && isCheckedForDeletion -> colors.red
-                            isMultiSelectMode -> colors.surfaceElevated
-                            isActiveTunnel -> colors.greenActive
-                            isSelected -> colors.greenPrimary.copy(alpha = 0.22f)
-                            else -> colors.surfaceElevated
-                        }
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                if ((isMultiSelectMode && isCheckedForDeletion) || (!isMultiSelectMode && (isSelected || isActiveTunnel))) {
-                    Icon(
-                        imageVector = Icons.Default.Check,
-                        contentDescription = stringResource(R.string.label_selected_server),
-                        tint = when {
-                            isMultiSelectMode && isCheckedForDeletion -> colors.onError
-                            isActiveTunnel -> colors.onAccent
-                            else -> colors.greenText
-                        },
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-            }
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val fontScale = LocalDensity.current.fontScale
+            val stackLatencyBelow = maxWidth < 285.dp || fontScale >= 1.3f
 
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                isMultiSelectMode && isCheckedForDeletion -> colors.red
+                                isMultiSelectMode -> colors.surfaceElevated
+                                isActiveTunnel -> colors.greenActive
+                                isSelected -> colors.greenPrimary.copy(alpha = 0.22f)
+                                else -> colors.surfaceElevated
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
                 ) {
-                    if (isPinned) {
+                    if ((isMultiSelectMode && isCheckedForDeletion) || (!isMultiSelectMode && (isSelected || isActiveTunnel))) {
                         Icon(
-                            imageVector = Icons.Default.PushPin,
-                            contentDescription = null,
-                            tint = if (isActiveTunnel) colors.greenText else colors.blueAccent,
+                            imageVector = Icons.Default.Check,
+                            contentDescription = stringResource(R.string.label_selected_server),
+                            tint = when {
+                                isMultiSelectMode && isCheckedForDeletion -> colors.onError
+                                isActiveTunnel -> colors.onAccent
+                                else -> colors.greenText
+                            },
                             modifier = Modifier.size(14.dp)
                         )
                     }
-                    Text(
-                        text = server.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = if (isSelected || isActiveTunnel) colors.textEmphasis else colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (isActiveTunnel) {
-                        InfoTagChip(
-                            text = stringResource(R.string.badge_connected),
-                            fg = colors.greenText,
-                            bg = colors.greenPrimary.copy(alpha = 0.16f)
-                        )
-                    } else if (isPinned) {
-                        InfoTagChip(
-                            text = stringResource(R.string.badge_last_connected),
-                            fg = colors.blueAccent,
-                            bg = colors.blueAccent.copy(alpha = 0.14f)
-                        )
-                    }
-                    if (isFastest && !isTimeout) {
-                        InfoTagChip(
-                            text = stringResource(R.string.badge_fastest),
-                            fg = colors.greenText,
-                            bg = colors.greenSubtle
-                        )
-                    }
-                    if (isTimeout) {
-                        InfoTagChip(
-                            text = stringResource(R.string.badge_broken_server),
-                            fg = colors.red,
-                            bg = colors.redSubtle
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (isPinned) {
+                            Icon(
+                                imageVector = Icons.Default.PushPin,
+                                contentDescription = null,
+                                tint = if (isActiveTunnel) colors.greenText else colors.blueAccent,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                        Text(
+                            text = server.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (isSelected || isActiveTunnel) colors.textEmphasis else colors.textPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                     }
-                    ProtocolBadge(protocol = server.protocol)
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (isActiveTunnel) {
+                            InfoTagChip(
+                                text = stringResource(R.string.badge_connected),
+                                fg = colors.greenText,
+                                bg = colors.greenPrimary.copy(alpha = 0.16f)
+                            )
+                        } else if (isPinned) {
+                            InfoTagChip(
+                                text = stringResource(R.string.badge_last_connected),
+                                fg = colors.blueAccent,
+                                bg = colors.blueAccent.copy(alpha = 0.14f)
+                            )
+                        }
+                        if (isFastest && !isTimeout) {
+                            InfoTagChip(
+                                text = stringResource(R.string.badge_fastest),
+                                fg = colors.greenText,
+                                bg = colors.greenSubtle
+                            )
+                        }
+                        if (isTimeout) {
+                            InfoTagChip(
+                                text = stringResource(R.string.badge_broken_server),
+                                fg = colors.red,
+                                bg = colors.redSubtle
+                            )
+                        }
+                        ProtocolBadge(protocol = server.protocol)
+                        if (stackLatencyBelow) {
+                            LatencyBadge(latencyResult = latencyResult)
+                        }
+                    }
                 }
-            }
 
-            LatencyBadge(latencyResult = latencyResult)
+                if (!stackLatencyBelow) {
+                    LatencyBadge(latencyResult = latencyResult)
+                }
 
-            IconButton(
-                onClick = onTestClick,
-                enabled = latencyResult !is LatencyResult.Testing,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("test_server_button_${server.id}")
-            ) {
-                if (latencyResult is LatencyResult.Testing) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = colors.greenText
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.Speed,
-                        contentDescription = stringResource(R.string.cd_test_server, server.name),
-                        tint = colors.textSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
+                IconButton(
+                    onClick = onTestClick,
+                    enabled = latencyResult !is LatencyResult.Testing,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("test_server_button_${server.id}")
+                ) {
+                    if (latencyResult is LatencyResult.Testing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = colors.greenText
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Speed,
+                            contentDescription = stringResource(R.string.cd_test_server, server.name),
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }
@@ -846,6 +907,7 @@ internal fun LatencyBadge(latencyResult: LatencyResult) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SelectionActionBar(
     selectedCount: Int,
@@ -863,68 +925,116 @@ internal fun SelectionActionBar(
             .padding(horizontal = 16.dp, vertical = 8.dp)
             .testTag("selection_action_bar")
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            IconButton(
-                onClick = onCancel,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("selection_cancel_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = stringResource(R.string.cd_cancel_selection),
-                    tint = colors.textEmphasis
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val fontScale = LocalDensity.current.fontScale
+            val compactLayout = maxWidth < 340.dp || fontScale >= 1.2f
+
+            val cancelButton: @Composable () -> Unit = {
+                IconButton(
+                    onClick = onCancel,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("selection_cancel_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = stringResource(R.string.cd_cancel_selection),
+                        tint = colors.textEmphasis
+                    )
+                }
+            }
+            val countText: @Composable (Modifier) -> Unit = { textModifier ->
+                Text(
+                    text = stringResource(R.string.selection_count, selectedCount),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.textEmphasis,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = textModifier.testTag("selection_count_text")
                 )
             }
-            Text(
-                text = stringResource(R.string.selection_count, selectedCount),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.textEmphasis,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("selection_count_text")
-            )
-            TextButton(
-                onClick = onSelectAll,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("selection_select_all_button")
-            ) {
-                Text(
-                    text = stringResource(R.string.action_select_all),
-                    color = colors.blueAccent
-                )
+            val selectAllButton: @Composable () -> Unit = {
+                TextButton(
+                    onClick = onSelectAll,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("selection_select_all_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_select_all),
+                        color = colors.blueAccent,
+                        maxLines = 2,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
-            Button(
-                onClick = onDeleteSelected,
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.redButton,
-                    contentColor = colors.onError
-                ),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("selection_delete_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.DeleteOutline,
-                    contentDescription = stringResource(R.string.cd_delete_selected_configs),
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = stringResource(R.string.action_delete),
-                    style = MaterialTheme.typography.labelLarge
-                )
+            val deleteButton: @Composable () -> Unit = {
+                Button(
+                    onClick = onDeleteSelected,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.redButton,
+                        contentColor = colors.onError
+                    ),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("selection_delete_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DeleteOutline,
+                        contentDescription = stringResource(R.string.cd_delete_selected_configs),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.action_delete),
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (compactLayout) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        cancelButton()
+                        countText(Modifier.weight(1f))
+                    }
+                    FlowRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        selectAllButton()
+                        deleteButton()
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    cancelButton()
+                    countText(Modifier.weight(1f))
+                    selectAllButton()
+                    deleteButton()
+                }
             }
         }
     }
@@ -950,62 +1060,108 @@ internal fun StatusBanners(
                     .fillMaxWidth()
                     .testTag("geo_update_banner")
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Public,
-                        contentDescription = null,
-                        tint = colors.blueAccent,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    val globalPackLabel = stringResource(R.string.geo_pack_global)
-                    val ruPackLabel = stringResource(R.string.geo_pack_ru)
-                    val irPackLabel = stringResource(R.string.geo_pack_ir)
-                    val localizedOutdatedSummary = uiState.geoPrefs.outdatedPacks.joinToString(", ") { pack ->
-                        when (pack) {
-                            GeoPack.GLOBAL -> globalPackLabel
-                            GeoPack.RU -> ruPackLabel
-                            GeoPack.IR -> irPackLabel
+                val globalPackLabel = stringResource(R.string.geo_pack_global)
+                val ruPackLabel = stringResource(R.string.geo_pack_ru)
+                val irPackLabel = stringResource(R.string.geo_pack_ir)
+                val localizedOutdatedSummary = uiState.geoPrefs.outdatedPacks.joinToString(", ") { pack ->
+                    when (pack) {
+                        GeoPack.GLOBAL -> globalPackLabel
+                        GeoPack.RU -> ruPackLabel
+                        GeoPack.IR -> irPackLabel
+                    }
+                }
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val fontScale = LocalDensity.current.fontScale
+                    val stackButton = maxWidth < 290.dp || fontScale >= 1.25f
+                    val updateButton: @Composable () -> Unit = {
+                        Button(
+                            onClick = onUpdateGeoFiles,
+                            enabled = !uiState.isUpdatingGeoFiles,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.blueAccent,
+                                contentColor = colors.onAccent
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("geo_update_banner_button")
+                        ) {
+                            if (uiState.isUpdatingGeoFiles) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = colors.onAccent
+                                )
+                            } else {
+                                Text(
+                                    text = stringResource(R.string.action_update_geo),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 2,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                         }
                     }
-                    Text(
-                        text = stringResource(
-                            R.string.banner_geo_update_available,
-                            uiState.geoPrefs.latestRepoUpdatedAtText.orEmpty(),
-                            localizedOutdatedSummary
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textEmphasis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Button(
-                        onClick = onUpdateGeoFiles,
-                        enabled = !uiState.isUpdatingGeoFiles,
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.blueAccent,
-                            contentColor = colors.onAccent
-                        ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("geo_update_banner_button")
-                    ) {
-                        if (uiState.isUpdatingGeoFiles) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(14.dp),
-                                strokeWidth = 2.dp,
-                                color = colors.onAccent
+
+                    if (stackButton) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Public,
+                                    contentDescription = null,
+                                    tint = colors.blueAccent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = stringResource(
+                                        R.string.banner_geo_update_available,
+                                        uiState.geoPrefs.latestRepoUpdatedAtText.orEmpty(),
+                                        localizedOutdatedSummary
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.textEmphasis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.CenterEnd
+                            ) {
+                                updateButton()
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Public,
+                                contentDescription = null,
+                                tint = colors.blueAccent,
+                                modifier = Modifier.size(18.dp)
                             )
-                        } else {
                             Text(
-                                text = stringResource(R.string.action_update_geo),
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1
+                                text = stringResource(
+                                    R.string.banner_geo_update_available,
+                                    uiState.geoPrefs.latestRepoUpdatedAtText.orEmpty(),
+                                    localizedOutdatedSummary
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textEmphasis,
+                                modifier = Modifier.weight(1f)
                             )
+                            updateButton()
                         }
                     }
                 }
@@ -1088,35 +1244,100 @@ internal fun StatusBanners(
                     .fillMaxWidth()
                     .testTag("fetch_error_banner")
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.CloudOff,
-                        contentDescription = null,
-                        tint = colors.red,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = uiState.fetchError,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.red,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(onClick = onRefresh) {
-                        Text(
-                            text = stringResource(R.string.action_retry),
-                            color = colors.textEmphasis
-                        )
-                    }
-                    IconButton(onClick = onDismissFetchError) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = stringResource(R.string.action_dismiss),
-                            tint = colors.red
-                        )
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val fontScale = LocalDensity.current.fontScale
+                    val stackActions = maxWidth < 300.dp || fontScale >= 1.25f
+
+                    if (stackActions) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.CloudOff,
+                                    contentDescription = null,
+                                    tint = colors.red,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = uiState.fetchError,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.red,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TextButton(
+                                    onClick = onRefresh,
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.action_retry),
+                                        color = colors.textEmphasis,
+                                        maxLines = 2
+                                    )
+                                }
+                                IconButton(
+                                    onClick = onDismissFetchError,
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = stringResource(R.string.action_dismiss),
+                                        tint = colors.red
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.CloudOff,
+                                contentDescription = null,
+                                tint = colors.red,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = uiState.fetchError,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.red,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = onRefresh,
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.action_retry),
+                                    color = colors.textEmphasis,
+                                    maxLines = 1
+                                )
+                            }
+                            IconButton(
+                                onClick = onDismissFetchError,
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = stringResource(R.string.action_dismiss),
+                                    tint = colors.red
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1131,44 +1352,91 @@ internal fun StatusBanners(
                     .testTag("invalid_configs_banner")
             ) {
                 Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.WarningAmber,
-                            contentDescription = null,
-                            tint = colors.yellow,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = stringResource(
-                                R.string.label_invalid_configs_warning,
-                                uiState.parseErrors.size
-                            ),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.yellow,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(
-                            onClick = onToggleInvalidDetails,
-                            modifier = Modifier.testTag("toggle_invalid_details_button")
-                        ) {
-                            Text(
-                                text = stringResource(
-                                    if (showInvalidDetails) R.string.label_hide_details
-                                    else R.string.label_show_details
-                                ),
-                                color = colors.textEmphasis
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Icon(
-                                imageVector = if (showInvalidDetails) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                contentDescription = null,
-                                tint = colors.textEmphasis,
-                                modifier = Modifier.size(16.dp)
-                            )
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        val fontScale = LocalDensity.current.fontScale
+                        val stackToggle = maxWidth < 290.dp || fontScale >= 1.25f
+
+                        val detailsButton: @Composable () -> Unit = {
+                            TextButton(
+                                onClick = onToggleInvalidDetails,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("toggle_invalid_details_button")
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        if (showInvalidDetails) R.string.label_hide_details
+                                        else R.string.label_show_details
+                                    ),
+                                    color = colors.textEmphasis,
+                                    maxLines = 2
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Icon(
+                                    imageVector = if (showInvalidDetails) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = null,
+                                    tint = colors.textEmphasis,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+
+                        if (stackToggle) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.WarningAmber,
+                                        contentDescription = null,
+                                        tint = colors.yellow,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(
+                                            R.string.label_invalid_configs_warning,
+                                            uiState.parseErrors.size
+                                        ),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = colors.yellow,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    contentAlignment = Alignment.CenterEnd
+                                ) {
+                                    detailsButton()
+                                }
+                            }
+                        } else {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.WarningAmber,
+                                    contentDescription = null,
+                                    tint = colors.yellow,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = stringResource(
+                                        R.string.label_invalid_configs_warning,
+                                        uiState.parseErrors.size
+                                    ),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.yellow,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                detailsButton()
+                            }
                         }
                     }
 
@@ -1206,26 +1474,21 @@ private fun ParseErrorRow(
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = stringResource(R.string.label_line_number, error.lineNumber),
-                style = MaterialTheme.typography.labelMedium,
-                color = colors.yellow
-            )
-            Text(
-                text = error.localizedReason(language),
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.textPrimary
-            )
-        }
+        Text(
+            text = stringResource(R.string.label_line_number, error.lineNumber),
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.yellow
+        )
+        Text(
+            text = error.localizedReason(language),
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.textPrimary
+        )
         Text(
             text = error.rawPreview,
             style = MaterialTheme.typography.labelSmall,
             color = colors.textSecondary,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
     }
@@ -1260,14 +1523,16 @@ internal fun EmptyServerState(
                     if (hasAnyServers) R.string.empty_filter_title else R.string.empty_state_title
                 ),
                 style = MaterialTheme.typography.titleMedium,
-                color = colors.textPrimary
+                color = colors.textPrimary,
+                textAlign = TextAlign.Center
             )
             Text(
                 text = stringResource(
                     if (hasAnyServers) R.string.empty_filter_subtitle else R.string.empty_state_subtitle
                 ),
                 style = MaterialTheme.typography.bodyMedium,
-                color = colors.textSecondary
+                color = colors.textSecondary,
+                textAlign = TextAlign.Center
             )
             if (!hasAnyServers) {
                 Spacer(modifier = Modifier.height(4.dp))
@@ -1277,7 +1542,9 @@ internal fun EmptyServerState(
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.greenPrimary,
                         contentColor = colors.onAccent
-                    )
+                    ),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Refresh,
@@ -1285,7 +1552,11 @@ internal fun EmptyServerState(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(R.string.action_refresh))
+                    Text(
+                        text = stringResource(R.string.action_refresh),
+                        maxLines = 2,
+                        textAlign = TextAlign.Center
+                    )
                 }
             }
         }
@@ -1309,14 +1580,18 @@ internal fun TopHeaderActionsBlock(
                 disabledContainerColor = colors.surface.copy(alpha = 0.65f),
                 disabledContentColor = colors.textSecondary
             ),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(50.dp)
+                .heightIn(min = 50.dp)
                 .testTag("refresh_button")
         ) {
             Text(
                 text = stringResource(R.string.action_refresh),
-                style = MaterialTheme.typography.labelLarge
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 2,
+                textAlign = TextAlign.Center,
+                overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.width(8.dp))
             if (uiState.isLoading) {
@@ -1361,8 +1636,9 @@ internal fun TopHeaderActionsBlock(
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.textPrimary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
             }
         }
