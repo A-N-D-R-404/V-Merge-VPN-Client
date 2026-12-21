@@ -63,9 +63,16 @@ object XrayConfigBuilder {
                     put("skipFallback", true)
                 })
             }
-            put("1.1.1.1")
-            put("8.8.8.8")
+            put("tcp://1.1.1.1")
+            put("tcp://8.8.8.8")
         }
+
+        val geoRules = buildGeoRoutingRules(
+            inboundTag = TAG_SOCKS_IN,
+            geoRoutingRules = geoRoutingRules,
+            installedGeoTags = installedGeoTags
+        )
+        val hasGeoIpRules = geoRules.any { it.has("ip") }
 
         val root = JSONObject().apply {
             if (!assetDir.isNullOrBlank()) {
@@ -86,7 +93,7 @@ object XrayConfigBuilder {
             })
             put("outbounds", outbounds)
             put("routing", JSONObject().apply {
-                put("domainStrategy", "IPIfNonMatch")
+                put("domainStrategy", if (hasGeoIpRules) "IPIfNonMatch" else "AsIs")
                 put("rules", JSONArray().apply {
                     put(JSONObject().apply {
                         put("type", "field")
@@ -94,12 +101,13 @@ object XrayConfigBuilder {
                         put("port", "53")
                         put("outboundTag", TAG_DNS_OUT)
                     })
+                    put(JSONObject().apply {
+                        put("type", "field")
+                        put("inboundTag", JSONArray().apply { put(TAG_DNS_INTERNAL) })
+                        put("outboundTag", TAG_PROXY)
+                    })
                     put(privateIpDirectRule(TAG_SOCKS_IN))
-                    buildGeoRoutingRules(
-                        inboundTag = TAG_SOCKS_IN,
-                        geoRoutingRules = geoRoutingRules,
-                        installedGeoTags = installedGeoTags
-                    ).forEach { put(it) }
+                    geoRules.forEach { put(it) }
                     put(JSONObject().apply {
                         put("type", "field")
                         put("inboundTag", JSONArray().apply { put(TAG_SOCKS_IN) })

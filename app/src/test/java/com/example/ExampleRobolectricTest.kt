@@ -2768,12 +2768,12 @@ class ExampleRobolectricTest {
     assertEquals("/tmp/custom_dat", injected.getJSONObject("env").getString("xray.location.asset"))
     val routingRules = rootObj.getJSONObject("routing").getJSONArray("rules")
     val tags = (0 until routingRules.length()).map { routingRules.getJSONObject(it).getString("outboundTag") }
-    assertEquals(listOf("dns-out", "direct", "block", "direct", "direct", "proxy"), tags)
+    assertEquals(listOf("dns-out", "proxy", "direct", "block", "direct", "direct", "proxy"), tags)
 
-    val blockRule = routingRules.getJSONObject(2)
+    val blockRule = routingRules.getJSONObject(3)
     assertEquals("ext:geosite_global.dat:category-ads-all", blockRule.getJSONArray("domain").getString(0))
 
-    val directDomainRule = routingRules.getJSONObject(3)
+    val directDomainRule = routingRules.getJSONObject(4)
     val directDomains = (0 until directDomainRule.getJSONArray("domain").length())
       .map { directDomainRule.getJSONArray("domain").getString(it) }
     assertEquals(
@@ -2786,7 +2786,7 @@ class ExampleRobolectricTest {
     )
     assertFalse(directDomainRule.has("ip"))
 
-    val directIpRule = routingRules.getJSONObject(4)
+    val directIpRule = routingRules.getJSONObject(5)
     val directIps = (0 until directIpRule.getJSONArray("ip").length())
       .map { directIpRule.getJSONArray("ip").getString(it) }
     assertEquals(listOf("ext:geoip_ru.dat:ru", "ext:geoip_cn.dat:cn"), directIps)
