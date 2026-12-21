@@ -20,10 +20,16 @@ class SpeedTestRunner(
     private val latencyTester: ServerLatencyTester
 ) {
     companion object {
-        private const val META_URL = "https://librespeed.org/backend/empty.php"
-        private const val PING_URL = "https://librespeed.org/backend/empty.php"
-        private const val DOWNLOAD_URL = "https://librespeed.org/backend/garbage.php?ckSize=12"
-        private const val UPLOAD_URL = "https://librespeed.org/backend/garbage.php"
+        private const val META_URL = "https://speed.cloudflare.com/meta"
+        private const val PING_URL = "https://speed.cloudflare.com/__down?bytes=0"
+        private val DOWNLOAD_URLS = listOf(
+            "https://speed.cloudflare.com/__down?bytes=10000000",
+            "https://speed.cloudflare.com/__down?bytes=5000000",
+            "https://cachefly.cachefly.net/10mb.test",
+            "https://proof.ovh.net/files/10Mb.dat"
+        )
+        private const val UPLOAD_URL = "https://speed.cloudflare.com/__up"
+        private const val REFERER_URL = "https://speed.cloudflare.com/"
 
         private const val PING_SAMPLES = 4
         private const val DOWNLOAD_MAX_DURATION_MS = 7_000L
@@ -197,6 +203,7 @@ class SpeedTestRunner(
                 .url(META_URL)
                 .get()
                 .header("User-Agent", USER_AGENT)
+                .header("Referer", REFERER_URL)
                 .header("Connection", "close")
                 .build()
             client.newCall(req).execute().use { res ->
@@ -219,6 +226,7 @@ class SpeedTestRunner(
                 .url(PING_URL)
                 .get()
                 .header("User-Agent", USER_AGENT)
+                .header("Referer", REFERER_URL)
                 .header("Cache-Control", "no-store")
                 .build()
             val startNs = System.nanoTime()
@@ -235,10 +243,25 @@ class SpeedTestRunner(
         onProgress: (liveMbps: Double, phaseFraction: Float) -> Unit
     ): Double? {
         val ctx = currentCoroutineContext()
+        for (url in DOWNLOAD_URLS) {
+            if (!ctx.isActive) return null
+            val result = measureDownloadFromUrl(client, url, onProgress)
+            if (result != null) return result
+        }
+        return null
+    }
+
+    private suspend fun measureDownloadFromUrl(
+        client: OkHttpClient,
+        url: String,
+        onProgress: (liveMbps: Double, phaseFraction: Float) -> Unit
+    ): Double? {
+        val ctx = currentCoroutineContext()
         val req = Request.Builder()
-            .url(DOWNLOAD_URL)
+            .url(url)
             .get()
             .header("User-Agent", USER_AGENT)
+            .header("Referer", REFERER_URL)
             .header("Cache-Control", "no-store")
             .header("Accept-Encoding", "identity")
             .build()
@@ -248,7 +271,7 @@ class SpeedTestRunner(
                 if (!res.isSuccessful) return null
                 val body = res.body ?: return null
                 val stream = body.byteStream()
-                val expectedBytes = body.contentLength().takeIf { it > 0L } ?: 12_000_000L
+                val expectedBytes = body.contentLength().takeIf { it > 0L } ?: 10_000_000L
                 val buffer = ByteArray(16 * 1024)
                 var totalBytes = 0L
                 val startNs = System.nanoTime()
@@ -333,6 +356,7 @@ class SpeedTestRunner(
             .url(UPLOAD_URL)
             .post(requestBody)
             .header("User-Agent", USER_AGENT)
+            .header("Referer", REFERER_URL)
             .header("Cache-Control", "no-store")
             .build()
         val call = client.newCall(req)

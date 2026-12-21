@@ -373,6 +373,7 @@ class ServerLatencyTester(private val context: Context) {
             }
         }
         return baseHttpClient.newBuilder()
+            .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
             .dns(socksDns)
             .socketFactory(Socks5SocketFactory(socksPort, timeoutMs.toInt()))
             .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)

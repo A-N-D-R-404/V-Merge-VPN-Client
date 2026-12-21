@@ -39,37 +39,37 @@ data class GhColorPalette(
     val protoHttp: Color
 )
 
-// V-Merge icon-inspired palettes (obsidian slate-navy dark & pearlescent ice-white light with sky-blue & coral-salmon accents)
+// V-Merge palettes: true pitch-black AMOLED dark & pearlescent ice-white light with sky-blue & coral-salmon accents
 val MaterialYouDarkColorScheme: ColorScheme = darkColorScheme(
     primary = Color(0xFF6EA8FF),
     onPrimary = Color(0xFF0A2142),
-    primaryContainer = Color(0xFF1F3554),
+    primaryContainer = Color(0xFF15263D),
     onPrimaryContainer = Color(0xFFD9E9FF),
     secondary = Color(0xFFF28E82),
     onSecondary = Color(0xFF3E1412),
-    secondaryContainer = Color(0xFF42262A),
+    secondaryContainer = Color(0xFF331B1E),
     onSecondaryContainer = Color(0xFFFFDAD5),
     tertiary = Color(0xFF56D4B8),
     onTertiary = Color(0xFF04362B),
-    tertiaryContainer = Color(0xFF123E35),
+    tertiaryContainer = Color(0xFF0F2E27),
     onTertiaryContainer = Color(0xFFBDF5E6),
     error = Color(0xFFFF7B72),
     onError = Color(0xFF470B08),
-    errorContainer = Color(0xFF472022),
+    errorContainer = Color(0xFF361618),
     onErrorContainer = Color(0xFFFFDAD6),
-    background = Color(0xFF151A24),
-    onBackground = Color(0xFFEEF2F8),
-    surface = Color(0xFF1F2735),
-    onSurface = Color(0xFFEEF2F8),
-    surfaceVariant = Color(0xFF2B3548),
-    onSurfaceVariant = Color(0xFF9EAAC0),
-    surfaceContainerLowest = Color(0xFF151A24),
-    surfaceContainerLow = Color(0xFF1B2230),
-    surfaceContainer = Color(0xFF212A3A),
-    surfaceContainerHigh = Color(0xFF293345),
-    surfaceContainerHighest = Color(0xFF333E50),
-    outline = Color(0xFF51607A),
-    outlineVariant = Color(0xFF3A465C)
+    background = Color(0xFF000000),
+    onBackground = Color(0xFFF2F2F2),
+    surface = Color(0xFF121212),
+    onSurface = Color(0xFFF2F2F2),
+    surfaceVariant = Color(0xFF1F1F1F),
+    onSurfaceVariant = Color(0xFFA0A0A0),
+    surfaceContainerLowest = Color(0xFF000000),
+    surfaceContainerLow = Color(0xFF0A0A0A),
+    surfaceContainer = Color(0xFF121212),
+    surfaceContainerHigh = Color(0xFF1C1C1C),
+    surfaceContainerHighest = Color(0xFF262626),
+    outline = Color(0xFF404040),
+    outlineVariant = Color(0xFF2A2A2A)
 )
 
 val MaterialYouLightColorScheme: ColorScheme = lightColorScheme(
@@ -130,7 +130,7 @@ fun materialYouPaletteFromScheme(
         onAccent = colorScheme.onPrimary,
         onError = colorScheme.onError,
         yellow = if (isDark) Color(0xFFF6C667) else Color(0xFF9A6200),
-        yellowSubtle = if (isDark) Color(0xFF352A14) else Color(0xFFFFF4DC),
+        yellowSubtle = if (isDark) Color(0xFF261E0D) else Color(0xFFFFF4DC),
         red = colorScheme.error,
         redButton = colorScheme.error,
         redSubtle = colorScheme.errorContainer,
