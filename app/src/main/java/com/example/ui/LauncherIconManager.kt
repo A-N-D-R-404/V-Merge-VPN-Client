@@ -26,11 +26,17 @@ object LauncherIconManager {
 
         runCatching {
             val targetComponent = ComponentName(context.packageName, targetAlias)
-            val alreadyTargetEnabled = pm.getComponentEnabledSetting(targetComponent) ==
-                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            val alreadyTargetEnabled = isEffectivelyEnabled(
+                pm = pm,
+                component = targetComponent,
+                defaultEnabled = targetAlias == ALIAS_SYSTEM
+            )
             val othersDisabled = allAliases.filter { it != targetAlias }.all { alias ->
-                val state = pm.getComponentEnabledSetting(ComponentName(context.packageName, alias))
-                state == PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                !isEffectivelyEnabled(
+                    pm = pm,
+                    component = ComponentName(context.packageName, alias),
+                    defaultEnabled = alias == ALIAS_SYSTEM
+                )
             }
             if (alreadyTargetEnabled && othersDisabled) return
 
@@ -47,6 +53,18 @@ object LauncherIconManager {
                     PackageManager.DONT_KILL_APP
                 )
             }
+        }
+    }
+
+    private fun isEffectivelyEnabled(
+        pm: PackageManager,
+        component: ComponentName,
+        defaultEnabled: Boolean
+    ): Boolean {
+        return when (pm.getComponentEnabledSetting(component)) {
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED -> false
+            else -> defaultEnabled
         }
     }
 }

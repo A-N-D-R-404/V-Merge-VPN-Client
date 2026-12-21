@@ -652,9 +652,13 @@ class MainViewModel(
         }
     }
 
+    @Volatile
+    private var isThemeModeLoaded: Boolean = false
+
     private fun observeThemeMode() {
         viewModelScope.launch {
             repository.themeModeFlow.collect { mode ->
+                isThemeModeLoaded = true
                 _uiState.update { it.copy(themeMode = mode) }
             }
         }
@@ -2114,12 +2118,23 @@ class MainViewModel(
     }
 
     fun setThemeMode(mode: AppThemeMode) {
+        isThemeModeLoaded = true
         _uiState.update { it.copy(themeMode = mode) }
         val appContext = getApplication<Application>()
         viewModelScope.launch {
             repository.saveThemeMode(mode)
             com.example.vpn.VpnToggleWidgetProvider.updateAll(appContext)
         }
+    }
+
+    /**
+     * Switches the launcher activity-alias once the app leaves the foreground
+     * so changing themes never closes the app mid-session.
+     */
+    fun applyPendingLauncherIcon() {
+        if (!isThemeModeLoaded) return
+        val appContext = getApplication<Application>()
+        LauncherIconManager.applyForTheme(appContext, _uiState.value.themeMode)
     }
 
     fun setAppLanguage(language: AppLanguage) {

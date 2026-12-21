@@ -132,6 +132,7 @@ class MainActivity : ComponentActivity() {
                             viewModel.stopAutoRefreshLoop()
                             if (!uiState.awaitingSystemConsent) {
                                 viewModel.lockAppIfPinEnabled()
+                                viewModel.applyPendingLauncherIcon()
                             }
                         }
                     }
