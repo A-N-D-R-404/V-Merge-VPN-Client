@@ -4,6 +4,7 @@ import android.content.Context
 import android.system.Os
 import android.system.OsConstants
 import android.util.Log
+import com.example.data.AppLogStore
 import go.Seq
 import libXray.DialerController
 import libXray.LibXray
@@ -34,6 +35,7 @@ object LibXrayBridge {
     private val stderrFilterInstalled = AtomicBoolean(false)
 
     fun initContext(context: Context) {
+        AppLogStore.init(context)
         val initialized = runCatching {
             Seq.setContext(context.applicationContext)
         }.isSuccess
@@ -71,6 +73,7 @@ object LibXrayBridge {
                                 val line = reader.readLine() ?: break
                                 if (!shouldSuppressNativeStderrLine(line)) {
                                     runCatching { Log.e(TAG_GO_LOG, line) }
+                                    AppLogStore.appendXrayCoreLine(line)
                                 }
                             }
                         }
@@ -174,10 +177,12 @@ object LibXrayBridge {
             val result = invokeMethod(METHOD_RUN_XRAY, payload)
             if (!result.success) {
                 runCatching { Log.e(TAG_XRAY_CONFIG, "Xray start failed: ${result.error}") }
+                AppLogStore.error(TAG_XRAY_CONFIG, "Xray start failed: ${result.error}")
             }
             result
         }.getOrElse { e ->
             runCatching { Log.e(TAG_XRAY_CONFIG, "Xray start exception: ${e.message}", e) }
+            AppLogStore.error(TAG_XRAY_CONFIG, "Xray start exception: ${e.message ?: "unknown"}")
             LibXrayCallResult(success = false, error = e.message ?: "Failed to start Xray core")
         }
     }

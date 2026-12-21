@@ -7,6 +7,7 @@ import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
+import com.example.data.AppLogStore
 import com.example.data.CountryResolver
 import com.example.data.GeoFilesRepository
 import com.example.data.GeoPreferencesState
@@ -517,6 +518,7 @@ class MainViewModel(
     }
 
     init {
+        AppLogStore.init(application)
         _uiState.update {
             it.copy(
                 isPinStateResolved = false,
@@ -1223,6 +1225,7 @@ class MainViewModel(
         stopSpeedTest(resetState = false)
         val socksPort = VpnStateHolder.activeSocksPort.value
         val connectedAtStart = activeConnectionServer()
+        AppLogStore.info("SPEEDTEST", "Speed test started")
         val lCtx = localizedContext()
         val noTunnelMsg = lCtx.getString(R.string.speed_test_error_no_tunnel)
         val networkErrMsg = lCtx.getString(R.string.speed_test_error_network)
@@ -1234,6 +1237,14 @@ class MainViewModel(
                 networkError = networkErrMsg,
                 onStateUpdate = { next ->
                     _speedTestState.value = next
+                    if (next.phase == com.example.model.SpeedTestPhase.COMPLETED) {
+                        AppLogStore.info(
+                            "SPEEDTEST",
+                            "Completed: down=${String.format(Locale.US, "%.2f", next.downloadMbps)} Mbps, up=${String.format(Locale.US, "%.2f", next.uploadMbps)} Mbps, ping=${next.pingMs ?: -1} ms"
+                        )
+                    } else if (next.phase == com.example.model.SpeedTestPhase.ERROR && !next.errorMessage.isNullOrBlank()) {
+                        AppLogStore.error("SPEEDTEST", next.errorMessage)
+                    }
                     val exitCode = next.exitCountryCode
                     val target = connectedAtStart
                     if (!exitCode.isNullOrBlank() && target != null && exitCode != appliedExitCode) {
@@ -1270,6 +1281,7 @@ class MainViewModel(
         }
 
         val updatedServer = server.copy(name = localizedName)
+        AppLogStore.info("COUNTRY", "Exit country verified for ${server.host}: $code ($localizedName)")
         VpnStateHolder.updateConnectedServerName(server.id, localizedName)
 
         _uiState.update { state ->
@@ -1330,6 +1342,7 @@ class MainViewModel(
         refreshGeneration++
         cancelAllTests()
         lastRefreshStartedMs = System.currentTimeMillis()
+        AppLogStore.info("SUB", "Refreshing servers...")
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -1342,6 +1355,7 @@ class MainViewModel(
             }
             val result = repository.fetchAndParseSubscription()
             result.onSuccess { parsed ->
+                AppLogStore.info("SUB", "Loaded ${parsed.servers.size} configs (errors=${parsed.errors.size})")
                 _uiState.update {
                     it.copy(
                         isLoading = false,
@@ -1477,13 +1491,15 @@ class MainViewModel(
                 }
             }.onFailure { err ->
                 val lCtx = localizedContext()
+                val errMsg = localizeRepositoryError(err, lCtx)
+                AppLogStore.error("SUB", "Refresh failed: $errMsg")
                 _uiState.update {
                     it.copy(
                         isLoading = false,
                         isResolvingCountries = false,
                         fetchError = lCtx.getString(
                             R.string.error_fetch_failed,
-                            localizeRepositoryError(err, lCtx)
+                            errMsg
                         )
                     )
                 }
@@ -1652,6 +1668,7 @@ class MainViewModel(
 
         priorityCheckJob?.cancel()
         testAllJob?.cancel()
+        AppLogStore.info("PING", "Testing ${targets.size} servers (concurrency=${snapshot.concurrentTestsCount})")
         testAllJob = viewModelScope.launch {
             val workingCount = AtomicInteger(0)
             val brokenRemovedCount = AtomicInteger(0)
@@ -1801,6 +1818,7 @@ class MainViewModel(
                             allLoadedServers = allLoadedServers.filterNot { it.id in removedSet }
                         }
 
+                        AppLogStore.info("PING", "Test finished: working=$working, failed=$broken")
                         val summaryMessage = if (finalized.restoredBecauseAllFailed) {
                             lCtx.getString(R.string.msg_test_all_none_working_kept, broken)
                         } else {
@@ -1892,6 +1910,7 @@ class MainViewModel(
             .filter { it.id in serverIds }
         if (toRemove.isEmpty()) return
         val removedIds = toRemove.map { it.id }.toSet()
+        AppLogStore.info("CONFIG", "Deleted ${removedIds.size} config(s)")
 
         _uiState.update { state ->
             val remainingServers = state.servers.filterNot { it.id in removedIds }
@@ -1993,6 +2012,9 @@ class MainViewModel(
             val lCtx = localizedContext()
             result.onSuccess { updatedInfos ->
                 val latestDisplay = updatedInfos.firstOrNull()?.publishedAtDisplay
+                if (updatedInfos.isNotEmpty()) {
+                    AppLogStore.info("GEO", "Geo files updated: ${updatedInfos.size} file(s)")
+                }
                 val msg = if (latestDisplay != null) {
                     lCtx.getString(R.string.msg_geo_updated, latestDisplay)
                 } else {
@@ -2009,6 +2031,7 @@ class MainViewModel(
                 }
             }.onFailure { err ->
                 val reason = localizeRepositoryError(err, lCtx)
+                AppLogStore.error("GEO", "Geo update failed: $reason")
                 val msg = lCtx.getString(R.string.error_geo_update_failed, reason)
                 _uiState.update {
                     it.copy(
@@ -2121,6 +2144,7 @@ class MainViewModel(
 
     fun setThemeMode(mode: AppThemeMode) {
         isThemeModeLoaded = true
+        AppLogStore.info("THEME", "Theme changed to ${mode.name}")
         _uiState.update { it.copy(themeMode = mode) }
         val appContext = getApplication<Application>()
         viewModelScope.launch {
@@ -2140,6 +2164,7 @@ class MainViewModel(
     }
 
     fun setAppLanguage(language: AppLanguage) {
+        AppLogStore.info("LANG", "Language changed to ${language.code}")
         _uiState.update { it.copy(appLanguage = language) }
         val appContext = getApplication<Application>()
         viewModelScope.launch {

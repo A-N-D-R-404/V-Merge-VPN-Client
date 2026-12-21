@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.net.VpnService
+import android.view.View
 import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
@@ -20,6 +21,7 @@ import com.example.data.SubscriptionRepository
 import com.example.model.AppLanguage
 import com.example.model.AppThemeMode
 import com.example.model.ConnectivityIssue
+import com.example.model.LatencyResult
 import com.example.model.ServerConfig
 import com.example.model.VpnAppRoutingMode
 import com.example.model.VpnConnectionState
@@ -61,11 +63,18 @@ class VpnToggleWidgetProvider : AppWidgetProvider() {
             }
         }
 
+        private fun resolveConnectedPing(connectionState: VpnConnectionState): LatencyResult? {
+            if (connectionState !is VpnConnectionState.Connected) return null
+            val update = VpnStateHolder.connectedPing.value ?: return null
+            return if (update.serverId == connectionState.server.id) update.result else null
+        }
+
         internal fun buildRemoteViews(
             context: Context,
             localizedContext: Context,
             themeMode: AppThemeMode,
-            connectionState: VpnConnectionState
+            connectionState: VpnConnectionState,
+            connectedPing: LatencyResult? = resolveConnectedPing(connectionState)
         ): RemoteViews {
             val isDark = resolveIsDark(context, themeMode)
             val views = RemoteViews(context.packageName, R.layout.widget_vpn_toggle)
@@ -136,6 +145,39 @@ class VpnToggleWidgetProvider : AppWidgetProvider() {
             views.setTextViewText(R.id.widget_status_text, statusText)
             views.setInt(R.id.widget_status_dot, "setColorFilter", dotColor)
 
+            val showPing = connectionState is VpnConnectionState.Connected &&
+                VpnStateHolder.activeSocksPort.value > 0 &&
+                connectedPing != null
+            if (showPing && connectedPing != null) {
+                val (pingText, pingColor) = when (connectedPing) {
+                    is LatencyResult.Success -> {
+                        val colorHex = when {
+                            connectedPing.latencyMs < 250L -> if (isDark) "#56D4B8" else "#1FA889"
+                            connectedPing.latencyMs <= 600L -> if (isDark) "#F6C667" else "#C78300"
+                            else -> if (isDark) "#FF7B72" else "#DC4C42"
+                        }
+                        localizedContext.getString(R.string.widget_ping_ms, connectedPing.latencyMs) to
+                            Color.parseColor(colorHex)
+                    }
+                    is LatencyResult.Testing ->
+                        localizedContext.getString(R.string.widget_ping_checking) to
+                            if (isDark) Color.parseColor("#9EAAC0") else Color.parseColor("#5C687E")
+                    is LatencyResult.Timeout ->
+                        localizedContext.getString(R.string.widget_ping_timeout) to
+                            if (isDark) Color.parseColor("#FF7B72") else Color.parseColor("#DC4C42")
+                    is LatencyResult.Idle -> "" to Color.TRANSPARENT
+                }
+                if (pingText.isNotEmpty()) {
+                    views.setViewVisibility(R.id.widget_ping_text, View.VISIBLE)
+                    views.setTextViewText(R.id.widget_ping_text, pingText)
+                    views.setTextColor(R.id.widget_ping_text, pingColor)
+                } else {
+                    views.setViewVisibility(R.id.widget_ping_text, View.GONE)
+                }
+            } else {
+                views.setViewVisibility(R.id.widget_ping_text, View.GONE)
+            }
+
             if (isTunnelActive) {
                 views.setTextViewText(
                     R.id.widget_toggle_button,
@@ -201,11 +243,13 @@ class VpnToggleWidgetProvider : AppWidgetProvider() {
             val themeMode = runCatching { repo.themeModeFlow.first() }.getOrDefault(AppThemeMode.SYSTEM)
             val language = runCatching { repo.appLanguageFlow.first() }.getOrDefault(AppLanguage.systemDefault())
             val localizedContext = SubscriptionRepository.createLocalizedContext(context, language)
+            val connectionState = VpnStateHolder.connectionState.value
             val views = buildRemoteViews(
                 context = context,
                 localizedContext = localizedContext,
                 themeMode = themeMode,
-                connectionState = VpnStateHolder.connectionState.value
+                connectionState = connectionState,
+                connectedPing = resolveConnectedPing(connectionState)
             )
             appWidgetIds.forEach { id ->
                 manager.updateAppWidget(id, views)

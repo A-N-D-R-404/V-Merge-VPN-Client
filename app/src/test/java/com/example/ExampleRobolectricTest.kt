@@ -3536,4 +3536,108 @@ class ExampleRobolectricTest {
     assertFalse(enBody.contains("cloudflare"))
     assertFalse(enBody.contains("workers"))
   }
+
+  @Test
+  fun `VpnTunnelService createNextServerIntent uses ACTION_NEXT_SERVER`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val intent = com.example.vpn.VpnTunnelService.createNextServerIntent(context)
+    assertEquals(com.example.vpn.VpnTunnelService.ACTION_NEXT_SERVER, intent.action)
+  }
+
+  @Test
+  fun `VpnToggleWidgetProvider shows formatted ping when connected and hides when disconnected`() {
+    val baseContext = ApplicationProvider.getApplicationContext<Context>()
+    val ruContext = com.example.data.SubscriptionRepository.createLocalizedContext(
+      baseContext,
+      com.example.model.AppLanguage.RUSSIAN
+    )
+    val connectedServer = ServerConfig(
+      id = "ping-w1",
+      name = "Finland Fast",
+      protocol = VpnProtocol.VLESS,
+      host = "fi.example.com",
+      port = 443,
+      credential = "uuid-test",
+      rawUri = "vless://uuid-test@fi.example.com:443"
+    )
+    try {
+      com.example.vpn.VpnStateHolder.setConnected(connectedServer, 1L, socksPort = 10808)
+      val connectedViews = com.example.vpn.VpnToggleWidgetProvider.buildRemoteViews(
+        context = baseContext,
+        localizedContext = ruContext,
+        themeMode = com.example.model.AppThemeMode.DARK,
+        connectionState = com.example.vpn.VpnStateHolder.connectionState.value,
+        connectedPing = com.example.model.LatencyResult.Success(151L)
+      ).apply(baseContext, android.widget.FrameLayout(baseContext))
+      val pingTextView = connectedViews.findViewById<android.widget.TextView>(R.id.widget_ping_text)
+      assertEquals(android.view.View.VISIBLE, pingTextView.visibility)
+      assertEquals(ruContext.getString(R.string.widget_ping_ms, 151L), pingTextView.text.toString())
+      assertEquals(
+        "Finland Fast",
+        connectedViews.findViewById<android.widget.TextView>(R.id.widget_status_text).text.toString()
+      )
+
+      com.example.vpn.VpnStateHolder.setDisconnected()
+      val disconnectedViews = com.example.vpn.VpnToggleWidgetProvider.buildRemoteViews(
+        context = baseContext,
+        localizedContext = ruContext,
+        themeMode = com.example.model.AppThemeMode.DARK,
+        connectionState = com.example.model.VpnConnectionState.Disconnected,
+        connectedPing = com.example.model.LatencyResult.Success(151L)
+      ).apply(baseContext, android.widget.FrameLayout(baseContext))
+      assertEquals(
+        android.view.View.GONE,
+        disconnectedViews.findViewById<android.widget.TextView>(R.id.widget_ping_text).visibility
+      )
+    } finally {
+      com.example.vpn.VpnStateHolder.setDisconnected()
+    }
+  }
+
+  @Test
+  fun `XrayConfigBuilder sets access log and info level when accessLogPath is provided`() {
+    val server = ServerConfig(
+      id = "log-s1",
+      name = "Test",
+      protocol = VpnProtocol.VLESS,
+      host = "example.com",
+      port = 443,
+      credential = "uuid-test",
+      rawUri = "vless://uuid-test@example.com:443"
+    )
+    val json = com.example.xray.XrayConfigBuilder.buildFullXrayJson(
+      server = server,
+      socksPort = 10808,
+      accessLogPath = "/data/cache/xray_access.log"
+    )
+    val logObj = org.json.JSONObject(json).getJSONObject("log")
+    assertEquals("/data/cache/xray_access.log", logObj.getString("access"))
+    assertEquals("info", logObj.getString("loglevel"))
+  }
+
+  @Test
+  fun `AppLogStore records entries, formats plain text, and clears`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    com.example.data.AppLogStore.clear(context)
+    com.example.data.AppLogStore.info("TEST", "App started")
+    com.example.data.AppLogStore.traffic("accepted tcp:example.com:443 [socks-in -> proxy]")
+    com.example.data.AppLogStore.error("VPN", "Connection failed")
+    val text = com.example.data.AppLogStore.asPlainText()
+    assertTrue(text.contains("[INFO] [TEST] App started"))
+    assertTrue(text.contains("[VPN] [ACCESS] accepted tcp:example.com:443"))
+    assertTrue(text.contains("[ERROR] [VPN] Connection failed"))
+    com.example.data.AppLogStore.clear(context)
+    assertTrue(com.example.data.AppLogStore.logs.value.isEmpty())
+    assertEquals("", com.example.data.AppLogStore.asPlainText())
+  }
+
+  @Test
+  fun `MainActivity handles QS_TILE_PREFERENCES so holding tile opens the app`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val intent = android.content.Intent("android.service.quicksettings.action.QS_TILE_PREFERENCES")
+      .setPackage(context.packageName)
+    val resolved = context.packageManager.resolveActivity(intent, 0)
+    assertNotNull(resolved)
+    assertEquals(MainActivity::class.java.name, resolved?.activityInfo?.name)
+  }
 }

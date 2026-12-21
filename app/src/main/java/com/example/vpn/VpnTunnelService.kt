@@ -8,8 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.TrafficStats
 import android.net.VpnService
@@ -21,6 +19,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.AppLogStore
 import com.example.data.CountryResolver
 import com.example.data.GeoFilesRepository
 import com.example.data.SubscriptionRepository
@@ -47,6 +46,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.amnezia.awg.hevtunnel.TProxyService
 import java.io.File
+import java.io.RandomAccessFile
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
@@ -111,6 +111,7 @@ class VpnTunnelService : VpnService() {
     companion object {
         const val ACTION_CONNECT = "com.example.vpn.ACTION_CONNECT"
         const val ACTION_DISCONNECT = "com.example.vpn.ACTION_DISCONNECT"
+        const val ACTION_NEXT_SERVER = "com.example.vpn.ACTION_NEXT_SERVER"
         const val ACTION_PING = "com.example.vpn.ACTION_PING"
         const val EXTRA_RAW_URI = "extra_raw_uri"
         const val EXTRA_SERVER_NAME = "extra_server_name"
@@ -122,6 +123,8 @@ class VpnTunnelService : VpnService() {
         private const val TUN_IPV4 = "10.0.0.2"
         private const val TUN_IPV6 = "fd00::2"
         private const val HEV_START_TIMEOUT_MS = 2_000L
+        private const val ACCESS_LOG_MAX_BYTES = 256L * 1024L
+        private const val ACCESS_LOG_MAX_LINES_PER_TICK = 40
 
         fun createConnectIntent(
             context: Context,
@@ -137,6 +140,12 @@ class VpnTunnelService : VpnService() {
         fun createDisconnectIntent(context: Context): Intent {
             return Intent(context, VpnTunnelService::class.java).apply {
                 action = ACTION_DISCONNECT
+            }
+        }
+
+        fun createNextServerIntent(context: Context): Intent {
+            return Intent(context, VpnTunnelService::class.java).apply {
+                action = ACTION_NEXT_SERVER
             }
         }
 
@@ -229,6 +238,7 @@ class VpnTunnelService : VpnService() {
 
     override fun onCreate() {
         super.onCreate()
+        AppLogStore.init(applicationContext)
         serviceScope.launch {
             SubscriptionRepository(applicationContext).appLanguageFlow.collect { lang ->
                 val changed = currentLanguage != lang
@@ -246,10 +256,15 @@ class VpnTunnelService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_DISCONNECT -> {
+                AppLogStore.info("VPN", "Disconnect requested")
                 userInitiatedStop.set(true)
                 stopTunnel(preserveError = false)
                 stopSelf()
                 return START_NOT_STICKY
+            }
+            ACTION_NEXT_SERVER -> {
+                handleNextServerAction()
+                return START_STICKY
             }
             ACTION_PING -> {
                 val primary = activeServer
@@ -271,12 +286,15 @@ class VpnTunnelService : VpnService() {
                 }
 
                 if (server == null) {
-                    VpnStateHolder.setError(localizedCtx().getString(R.string.error_invalid_selected_config))
+                    val invalidMsg = localizedCtx().getString(R.string.error_invalid_selected_config)
+                    AppLogStore.error("VPN", invalidMsg)
+                    VpnStateHolder.setError(invalidMsg)
                     VpnQuickTileService.requestSync(applicationContext)
-        VpnToggleWidgetProvider.updateAll(applicationContext)
+                    VpnToggleWidgetProvider.updateAll(applicationContext)
                     stopSelf()
                     return START_NOT_STICKY
                 }
+                AppLogStore.info("VPN", "Connect requested: ${server.name} (${server.protocol.displayName})")
                 val isHotSwitch = activeServer != null &&
                     tunInterface != null &&
                     !isKillSwitchLockdown.get()
@@ -305,6 +323,64 @@ class VpnTunnelService : VpnService() {
                 return START_NOT_STICKY
             }
         }
+    }
+
+    private fun handleNextServerAction() {
+        val current = activeServer ?: return
+        serviceScope.launch {
+            val repo = SubscriptionRepository(applicationContext)
+            val next = selectNextServerForManualSwitch(repo, current.id)
+            if (next == null) {
+                AppLogStore.warn("VPN", "Next server requested, no alternative config available")
+                return@launch
+            }
+            AppLogStore.info("VPN", "Switching to next config: ${next.name} (${next.protocol.displayName})")
+            userInitiatedStop.set(false)
+            isKillSwitchLockdown.set(false)
+            updateNotification(
+                title = localizedCtx().getString(R.string.notification_switching_title, next.name),
+                subtitle = next.protocol.displayName,
+                bigText = null
+            )
+            startTunnel(
+                server = next,
+                resetAutoSwitchHistory = true,
+                preserveExistingTun = tunInterface != null && !isKillSwitchLockdown.get()
+            )
+        }
+    }
+
+    private suspend fun selectNextServerForManualSwitch(
+        repo: SubscriptionRepository,
+        currentServerId: String
+    ): ServerConfig? {
+        return runCatching {
+            val cached = repo.cachedSubscriptionFlow.first()
+            if (cached.rawText.isBlank()) return@runCatching null
+            val excludedCountries = repo.excludedCountriesFlow.first()
+            val parsedServers = ShareLinkParser.parseSubscriptionText(cached.rawText).servers
+            if (parsedServers.size <= 1) return@runCatching null
+            val namedServers = CountryResolver.applyCachedCountries(
+                servers = parsedServers,
+                hostCountryCache = cached.countryCache,
+                language = currentLanguage
+            )
+            val visible = CountryResolver.filterOutExcludedCountries(
+                servers = namedServers,
+                hostCountryCache = cached.countryCache,
+                excludedCountryCodes = excludedCountries
+            )
+            if (visible.size <= 1) return@runCatching null
+            val currentIdx = visible.indexOfFirst { it.id == currentServerId }
+            val ordered = if (currentIdx >= 0) {
+                visible.drop(currentIdx + 1) + visible.take(currentIdx)
+            } else {
+                visible.filter { it.id != currentServerId }
+            }
+            val latencies = VpnStateHolder.latenciesSnapshot.value
+            // Prefer the next non-timed-out server in list order, wrapping around if all timed out.
+            ordered.firstOrNull { latencies[it.id] !is LatencyResult.Timeout } ?: ordered.firstOrNull()
+        }.getOrNull()
     }
 
     private fun startTunnel(
@@ -351,13 +427,16 @@ class VpnTunnelService : VpnService() {
             }
 
             val socksPort = LibXrayBridge.allocateFreePort(10808)
+            val accessLogFile = AppLogStore.getXrayAccessLogFile(applicationContext)
+            runCatching { accessLogFile.writeText("", Charsets.UTF_8) }
             val xrayJson = runCatching {
                 XrayConfigBuilder.buildFullXrayJson(
                     server = server,
                     socksPort = socksPort,
                     geoRoutingRules = if (installedGeoTags != null) requestedGeoRules else GeoRoutingRules(),
                     installedGeoTags = installedGeoTags,
-                    assetDir = datDir
+                    assetDir = datDir,
+                    accessLogPath = accessLogFile.absolutePath
                 )
             }.getOrElse { e ->
                 failAndStop(e.message ?: localizedCtx().getString(R.string.error_xray_start_failed), server)
@@ -500,9 +579,10 @@ class VpnTunnelService : VpnService() {
 
             val connectedSince = System.currentTimeMillis()
             wasConnectedInSession.set(true)
+            AppLogStore.info("VPN", "Connected: ${server.name} (${server.protocol.displayName})")
             VpnStateHolder.setConnected(server, connectedSince, socksPort)
             VpnQuickTileService.requestSync(applicationContext)
-        VpnToggleWidgetProvider.updateAll(applicationContext)
+            VpnToggleWidgetProvider.updateAll(applicationContext)
 
             val (initialTitle, initialSubtitle, initialBigText) = formatConnectedNotificationContent(
                 localizedContext = localizedCtx(),
@@ -548,6 +628,7 @@ class VpnTunnelService : VpnService() {
             )
             statsJob = serviceScope.launch {
                 var lastSampleAt = SystemClock.elapsedRealtime()
+                var accessLogOffset = 0L
                 while (isActive && isTunnelActive.get()) {
                     delay(1000L)
                     if (!isActive || !isTunnelActive.get()) break
@@ -559,6 +640,8 @@ class VpnTunnelService : VpnService() {
                         )
                         break
                     }
+
+                    accessLogOffset = drainXrayAccessLog(accessLogFile, accessLogOffset)
 
                     val now = SystemClock.elapsedRealtime()
                     val elapsedMs = (now - lastSampleAt).coerceAtLeast(1L)
@@ -595,6 +678,35 @@ class VpnTunnelService : VpnService() {
 
             startConnectedPingMonitor(server, immediateTesting = true)
         }
+    }
+
+    private fun drainXrayAccessLog(file: File, prevOffset: Long): Long {
+        if (!file.exists()) return 0L
+        return runCatching {
+            var offset = prevOffset
+            val length = file.length()
+            if (length < offset) {
+                offset = 0L
+            }
+            if (length > ACCESS_LOG_MAX_BYTES && length - offset > ACCESS_LOG_MAX_BYTES) {
+                file.writeText("", Charsets.UTF_8)
+                return@runCatching 0L
+            }
+            if (length == offset) return@runCatching offset
+            RandomAccessFile(file, "r").use { raf ->
+                raf.seek(offset)
+                var count = 0
+                while (count < ACCESS_LOG_MAX_LINES_PER_TICK) {
+                    val line = raf.readLine() ?: break
+                    val decoded = line.trim()
+                    if (decoded.isNotEmpty() && decoded.contains("accepted ", ignoreCase = true)) {
+                        AppLogStore.traffic(decoded)
+                    }
+                    count++
+                }
+                raf.filePointer
+            }
+        }.getOrDefault(prevOffset)
     }
 
     private suspend fun handleUnexpectedTunnelDrop(
@@ -660,6 +772,7 @@ class VpnTunnelService : VpnService() {
             tunInterface = previousTun
         }
 
+        AppLogStore.warn("KILLSWITCH", "Lockdown activated: $reason")
         VpnStateHolder.setKillSwitchActive(
             server = server,
             reason = reason
@@ -694,6 +807,7 @@ class VpnTunnelService : VpnService() {
                     latestConnectedPing = LatencyResult.Testing
                     VpnStateHolder.updateConnectedPing(server.id, LatencyResult.Testing)
                     refreshConnectedNotification()
+                    VpnToggleWidgetProvider.updateAll(applicationContext)
                     showTestingIndicator = false
                 }
 
@@ -756,9 +870,13 @@ class VpnTunnelService : VpnService() {
                     else -> probeResult
                 }
 
+                val pingChanged = latestConnectedPing != effectiveResult
                 latestConnectedPing = effectiveResult
                 VpnStateHolder.updateConnectedPing(server.id, effectiveResult)
                 refreshConnectedNotification()
+                if (pingChanged) {
+                    VpnToggleWidgetProvider.updateAll(applicationContext)
+                }
 
                 if (decision.isCycleHealthy) {
                     autoSwitchTriedIds.clear()
@@ -770,6 +888,7 @@ class VpnTunnelService : VpnService() {
                         delay(ConnectedHealthEvaluator.DEAD_REMOVE_RETRY_DELAY_MS)
                     } else {
                         autoSwitchTriedIds.add(server.id)
+                        AppLogStore.warn("VPN", "Removed dead connected server: ${server.name}")
                         VpnStateHolder.reportDeadConnectedServer(server)
                         runCatching { repo.removeServerFromCache(server) }
 
@@ -912,6 +1031,7 @@ class VpnTunnelService : VpnService() {
                 return
             }
         }
+        AppLogStore.error("VPN", "Tunnel failed (${server.name}): $message")
         teardownEnginesOnly()
         VpnStateHolder.setError(message, server)
         VpnQuickTileService.requestSync(applicationContext)
@@ -1030,9 +1150,6 @@ class VpnTunnelService : VpnService() {
         manager.notify(NOTIFICATION_ID, buildNotification(title, subtitle, bigText))
     }
 
-    private var cachedNotificationLogoDark: Bitmap? = null
-    private var cachedNotificationLogoLight: Bitmap? = null
-
     private fun resolveNotificationThemeIsDark(): Boolean {
         val repo = SubscriptionRepository(applicationContext)
         val mode = runCatching {
@@ -1045,20 +1162,6 @@ class VpnTunnelService : VpnService() {
                 val nightMode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
                 nightMode == Configuration.UI_MODE_NIGHT_YES
             }
-        }
-    }
-
-    private fun resolveNotificationLogo(isDark: Boolean): Bitmap? {
-        return if (isDark) {
-            cachedNotificationLogoDark ?: BitmapFactory.decodeResource(
-                resources,
-                R.drawable.vmerge_logo_dark
-            )?.also { cachedNotificationLogoDark = it }
-        } else {
-            cachedNotificationLogoLight ?: BitmapFactory.decodeResource(
-                resources,
-                R.drawable.vmerge_logo_light
-            )?.also { cachedNotificationLogoLight = it }
         }
     }
 
@@ -1093,10 +1196,15 @@ class VpnTunnelService : VpnService() {
             createDisconnectIntent(this),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val nextServerIntent = PendingIntent.getService(
+            this,
+            2,
+            createNextServerIntent(this),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
 
         return NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_vpn_notification)
-            .setLargeIcon(resolveNotificationLogo(isDark))
             .setColor(accentColor)
             .setSubText(statusSubText)
             .setContentTitle(title)
@@ -1110,6 +1218,9 @@ class VpnTunnelService : VpnService() {
             .apply {
                 if (!bigText.isNullOrBlank()) {
                     setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
+                }
+                if (activeServer != null) {
+                    addAction(0, lCtx.getString(R.string.action_next_server), nextServerIntent)
                 }
             }
             .addAction(0, lCtx.getString(R.string.action_disconnect), disconnectIntent)

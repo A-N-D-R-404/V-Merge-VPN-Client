@@ -314,4 +314,17 @@
     <string name="speed_test_error_no_tunnel">VPN-туннель ещё не готов. Подождите секунду и попробуйте снова.</string>
     <string name="speed_test_error_network">Не удалось связаться с сервером проверки скорости через VPN.</string>
     <string name="cd_speed_test_close">Закрыть проверку скорости</string>
+    <string name="action_next_server">Следующий</string>
+    <string name="widget_ping_ms">%1$d мс</string>
+    <string name="widget_ping_checking">…</string>
+    <string name="widget_ping_timeout">—</string>
+    <string name="settings_section_logs">Журнал</string>
+    <string name="settings_logs_subtitle_count">Записей: %1$d</string>
+    <string name="settings_logs_subtitle_empty">Пусто</string>
+    <string name="settings_logs_desc">События приложения, ошибки и адреса, к которым выполнялось подключение через VPN.</string>
+    <string name="settings_logs_empty">Записей пока нет.</string>
+    <string name="settings_logs_copied">Лог скопирован</string>
+    <string name="settings_logs_cleared">Лог очищен</string>
+    <string name="action_copy_logs">Скопировать</string>
+    <string name="action_clear_logs">Очистить</string>
 </resources>

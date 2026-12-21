@@ -30,7 +30,8 @@ object XrayConfigBuilder {
         socksPort: Int = 10808,
         geoRoutingRules: GeoRoutingRules = GeoRoutingRules(),
         installedGeoTags: GeoInstalledTags? = null,
-        assetDir: String? = null
+        assetDir: String? = null,
+        accessLogPath: String? = null
     ): String {
         val proxyOutbound = buildOutbound(server).apply {
             put("tag", TAG_PROXY)
@@ -83,7 +84,12 @@ object XrayConfigBuilder {
                 })
             }
             put("log", JSONObject().apply {
-                put("loglevel", "warning")
+                if (!accessLogPath.isNullOrBlank()) {
+                    put("access", accessLogPath)
+                    put("loglevel", "info")
+                } else {
+                    put("loglevel", "warning")
+                }
             })
             put("dns", JSONObject().apply {
                 put("tag", TAG_DNS_INTERNAL)

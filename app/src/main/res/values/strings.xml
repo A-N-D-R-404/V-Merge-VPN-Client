@@ -314,4 +314,17 @@
     <string name="speed_test_error_no_tunnel">VPN tunnel is not ready yet. Wait a second and retry.</string>
     <string name="speed_test_error_network">Could not reach the speed test server through VPN.</string>
     <string name="cd_speed_test_close">Close speed test</string>
+    <string name="action_next_server">Next</string>
+    <string name="widget_ping_ms">%1$d ms</string>
+    <string name="widget_ping_checking">…</string>
+    <string name="widget_ping_timeout">—</string>
+    <string name="settings_section_logs">Logs</string>
+    <string name="settings_logs_subtitle_count">%1$d entries</string>
+    <string name="settings_logs_subtitle_empty">Empty</string>
+    <string name="settings_logs_desc">App events, errors, and destinations accessed through VPN.</string>
+    <string name="settings_logs_empty">No log entries yet.</string>
+    <string name="settings_logs_copied">Logs copied to clipboard</string>
+    <string name="settings_logs_cleared">Logs cleared</string>
+    <string name="action_copy_logs">Copy</string>
+    <string name="action_clear_logs">Clear</string>
 </resources>

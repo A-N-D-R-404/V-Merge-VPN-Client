@@ -37,6 +37,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Article
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
@@ -86,8 +87,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.R
+import com.example.data.AppLogStore
 import com.example.data.GeoFilesRepository
 import com.example.model.AppLanguage
 import com.example.model.AppThemeMode
@@ -142,6 +145,7 @@ fun SettingsScreen(
     var isTestingExpanded by rememberSaveable { mutableStateOf(false) }
     var isSecurityExpanded by rememberSaveable { mutableStateOf(false) }
     var isGeoExpanded by rememberSaveable { mutableStateOf(false) }
+    var isLogsExpanded by rememberSaveable { mutableStateOf(false) }
     var isAboutExpanded by rememberSaveable { mutableStateOf(false) }
     var isAppsListExpanded by rememberSaveable { mutableStateOf(false) }
 
@@ -150,6 +154,7 @@ fun SettingsScreen(
     var showRemovePinDialog by rememberSaveable { mutableStateOf(false) }
 
     val context = LocalContext.current
+    val appLogs by AppLogStore.logs.collectAsStateWithLifecycle()
     var xrayVersion by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
         val resolvedVersion = withContext(Dispatchers.IO) {
@@ -1259,6 +1264,35 @@ fun SettingsScreen(
                                 onToggleGeoRule = onToggleGeoRule,
                                 onUpdateGeoFiles = onUpdateGeoFiles
                             )
+                        }
+                    }
+                }
+            }
+
+            item(key = "logs_section") {
+                val logsSubtitle = if (appLogs.isEmpty()) {
+                    stringResource(R.string.settings_logs_subtitle_empty)
+                } else {
+                    stringResource(R.string.settings_logs_subtitle_count, appLogs.size)
+                }
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SectionHeaderRow(
+                        icon = Icons.Default.Article,
+                        title = stringResource(R.string.settings_section_logs),
+                        subtitle = logsSubtitle,
+                        expanded = isLogsExpanded,
+                        onToggle = { isLogsExpanded = !isLogsExpanded },
+                        iconTint = colors.greenPrimary,
+                        modifier = Modifier.testTag("settings_section_logs_header")
+                    )
+
+                    AnimatedVisibility(
+                        visible = isLogsExpanded,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Box(modifier = Modifier.padding(top = 10.dp)) {
+                            LogsSettingsCard()
                         }
                     }
                 }

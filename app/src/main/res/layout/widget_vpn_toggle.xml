@@ -55,14 +55,26 @@
 
             <TextView
                 android:id="@+id/widget_status_text"
-                android:layout_width="match_parent"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
+                android:layout_weight="1"
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:text="@string/widget_state_disconnected"
                 android:textColor="#9EAAC0"
                 android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/widget_ping_text"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:maxLines="1"
+                android:textColor="#56D4B8"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
         </LinearLayout>
     </LinearLayout>
 
