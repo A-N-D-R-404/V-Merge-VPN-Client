@@ -566,4 +566,38 @@ class ShareLinkParserTest {
         val failedCfb = runCatching { XrayConfigBuilder.buildOutbound(cachedCfb) }
         assertTrue(failedCfb.isFailure)
     }
+
+    @Test
+    fun `parses VLESS Reality firefox vision link and includes DoH fallback servers`() {
+        val uri = "vless://fe07a615-e73a-4543-bbe4-fc515bcbfe41@104.143.192.113:443" +
+            "?security=reality&encryption=none&pbk=Zqg1MicchommJE9akSpQCxGgRvDRLExZBODRZHHkRAs" +
+            "&headerType=&fp=firefox&type=tcp&flow=xtls-rprx-vision" +
+            "&sni=cli3223.pl1-gkvut.vpvr4ib84nuv6hdkt.ru&sid=81fe0887e987b7db" +
+            "#%D0%91%D0%B5%D1%81%D0%BF%D0%BB%D0%B0%D1%82%D0%BD%D1%8B%D0%B9%20VPN"
+        val server = ShareLinkParser.parseLine(uri)
+        assertEquals(VpnProtocol.VLESS, server.protocol)
+        assertEquals("104.143.192.113", server.host)
+        assertEquals(443, server.port)
+        assertEquals("firefox", server.fingerprint)
+        assertEquals("xtls-rprx-vision", server.flow)
+        assertEquals("none", server.headerType)
+
+        val full = JSONObject(XrayConfigBuilder.buildFullXrayJson(server, socksPort = 10808))
+        val proxy = full.getJSONArray("outbounds").getJSONObject(0)
+        val user = proxy.getJSONObject("settings").getJSONArray("vnext").getJSONObject(0)
+            .getJSONArray("users").getJSONObject(0)
+        assertEquals("xtls-rprx-vision", user.getString("flow"))
+
+        val reality = proxy.getJSONObject("streamSettings").getJSONObject("realitySettings")
+        assertEquals("firefox", reality.getString("fingerprint"))
+        assertEquals("cli3223.pl1-gkvut.vpvr4ib84nuv6hdkt.ru", reality.getString("serverName"))
+        assertEquals("81fe0887e987b7db", reality.getString("shortId"))
+
+        val dnsServers = full.getJSONObject("dns").getJSONArray("servers")
+        val serverStrings = (0 until dnsServers.length()).map { dnsServers.getString(it) }
+        assertTrue("tcp://1.1.1.1" in serverStrings)
+        assertTrue("tcp://8.8.8.8" in serverStrings)
+        assertTrue("https://1.1.1.1/dns-query" in serverStrings)
+        assertTrue("https://8.8.8.8/dns-query" in serverStrings)
+    }
 }

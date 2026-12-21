@@ -446,6 +446,8 @@ class VpnTunnelService : VpnService() {
                         """
                         misc:
                           task-stack-size: 24576
+                          tcp-read-write-timeout: 300000
+                          udp-read-write-timeout: 60000
                         tunnel:
                           mtu: $TUN_MTU
                           ipv4: '$TUN_IPV4'
@@ -681,6 +683,12 @@ class VpnTunnelService : VpnService() {
             val repo = SubscriptionRepository(applicationContext)
             var showTestingIndicator = immediateTesting && latestConnectedPing == null
             var consecutiveDeadChecks = 0
+            var prevHevRxBytes = latestRawHevRxBytes
+            val monitorStartedAtMs = SystemClock.elapsedRealtime()
+            val fallbackCheckUrls = listOf(
+                "https://www.gstatic.com/generate_204",
+                ServerLatencyTester.DEFAULT_TEST_URL
+            )
             while (isActive && isTunnelActive.get() && activeServer?.id == server.id) {
                 if (showTestingIndicator) {
                     latestConnectedPing = LatencyResult.Testing
@@ -699,24 +707,53 @@ class VpnTunnelService : VpnService() {
                     latestRawHevTxBytes = latestStats[1].coerceAtLeast(0L)
                     latestRawHevRxBytes = latestStats[3].coerceAtLeast(0L)
                 }
+                val rxDelta = (latestRawHevRxBytes - prevHevRxBytes).coerceAtLeast(0L)
+                prevHevRxBytes = latestRawHevRxBytes
 
                 val removeDeadConnected = runCatching { repo.removeDeadConnectedFlow.first() }
                     .getOrDefault(true)
+                val inStartupGrace =
+                    (SystemClock.elapsedRealtime() - monitorStartedAtMs) < ConnectedHealthEvaluator.CONNECTED_STARTUP_GRACE_MS
+
+                var fallbackResult: LatencyResult? = null
+                if (probeResult !is LatencyResult.Success && rxDelta == 0L && isHevRunning.get()) {
+                    val normalizedPrimary = ServerLatencyTester.normalizeTestUrl(checkUrl)
+                    val fallbackUrl = fallbackCheckUrls.firstOrNull {
+                        !it.equals(normalizedPrimary, ignoreCase = true)
+                    }
+                    if (fallbackUrl != null) {
+                        fallbackResult = tester.testThroughSocks5Port(socksPort, server.name, fallbackUrl)
+                        if (!isActive || !isTunnelActive.get() || activeServer?.id != server.id) break
+                        val statsAfterFallback = runCatching { TProxyService.TProxyGetStats() }.getOrNull()
+                        if (statsAfterFallback != null && statsAfterFallback.size >= 4) {
+                            latestRawHevTxBytes = statsAfterFallback[1].coerceAtLeast(0L)
+                            latestRawHevRxBytes = statsAfterFallback[3].coerceAtLeast(0L)
+                        }
+                    }
+                }
+                val effectiveRxDelta = (latestRawHevRxBytes - prevHevRxBytes).coerceAtLeast(rxDelta)
+                prevHevRxBytes = latestRawHevRxBytes
+
                 val decision = ConnectedHealthEvaluator.evaluate(
                     ConnectedHealthSnapshot(
                         pingResult = probeResult,
                         hevRxBytes = latestRawHevRxBytes,
                         hevTxBytes = latestRawHevTxBytes,
                         prevConsecutiveDeadChecks = consecutiveDeadChecks,
-                        isHevRunning = isHevRunning.get()
+                        isHevRunning = isHevRunning.get(),
+                        rxBytesDelta = effectiveRxDelta,
+                        inStartupGracePeriod = inStartupGrace,
+                        fallbackAlive = fallbackResult is LatencyResult.Success
                     )
                 )
                 consecutiveDeadChecks = decision.consecutiveDeadChecks
 
-                val effectiveResult = if (decision.tunBlackholed) {
-                    LatencyResult.Timeout
-                } else {
-                    probeResult
+                val effectiveResult = when {
+                    decision.tunBlackholed && !decision.hasLiveTraffic -> LatencyResult.Timeout
+                    probeResult is LatencyResult.Success -> probeResult
+                    fallbackResult is LatencyResult.Success -> fallbackResult
+                    decision.hasLiveTraffic -> latestConnectedPing?.takeIf { it is LatencyResult.Success } ?: LatencyResult.Timeout
+                    else -> probeResult
                 }
 
                 latestConnectedPing = effectiveResult
@@ -727,8 +764,10 @@ class VpnTunnelService : VpnService() {
                     autoSwitchTriedIds.clear()
                     delay(CONNECTED_PING_INTERVAL_MS)
                 } else if (removeDeadConnected) {
-                    if (!decision.shouldTreatAsDead) {
-                        delay(ConnectedHealthEvaluator.DEAD_CHECK_RETRY_DELAY_MS)
+                    val confirmedDeadForRemoval =
+                        decision.consecutiveDeadChecks >= ConnectedHealthEvaluator.REMOVE_DEAD_CONSECUTIVE_THRESHOLD
+                    if (!confirmedDeadForRemoval) {
+                        delay(ConnectedHealthEvaluator.DEAD_REMOVE_RETRY_DELAY_MS)
                     } else {
                         autoSwitchTriedIds.add(server.id)
                         VpnStateHolder.reportDeadConnectedServer(server)

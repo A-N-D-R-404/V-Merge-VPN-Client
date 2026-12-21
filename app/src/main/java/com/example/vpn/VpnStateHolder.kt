@@ -200,33 +200,47 @@ data class ConnectedHealthSnapshot(
     val hevRxBytes: Long,
     val hevTxBytes: Long,
     val prevConsecutiveDeadChecks: Int,
-    val isHevRunning: Boolean = true
+    val isHevRunning: Boolean = true,
+    val rxBytesDelta: Long = 0L,
+    val inStartupGracePeriod: Boolean = false,
+    val fallbackAlive: Boolean = false
 )
 
 data class ConnectedHealthDecision(
     val isCycleHealthy: Boolean,
     val tunBlackholed: Boolean,
     val consecutiveDeadChecks: Int,
-    val shouldTreatAsDead: Boolean
+    val shouldTreatAsDead: Boolean,
+    val hasLiveTraffic: Boolean = false
 )
 
 object ConnectedHealthEvaluator {
     const val DEAD_CHECK_RETRY_DELAY_MS = 2_000L
+    const val DEAD_REMOVE_RETRY_DELAY_MS = 4_000L
     const val DEAD_CONSECUTIVE_THRESHOLD = 2
+    const val REMOVE_DEAD_CONSECUTIVE_THRESHOLD = 3
+    const val CONNECTED_STARTUP_GRACE_MS = 15_000L
     const val TUN_BLACKHOLE_MIN_TX_BYTES = 1024L
 
     fun evaluate(snapshot: ConnectedHealthSnapshot): ConnectedHealthDecision {
-        val tunBlackholed = !snapshot.isHevRunning ||
+        val hasLiveTraffic = snapshot.isHevRunning && snapshot.rxBytesDelta > 0L
+        val isPingAlive = snapshot.pingResult is LatencyResult.Success || snapshot.fallbackAlive
+        val rawTunBlackholed = !snapshot.isHevRunning ||
             (snapshot.hevTxBytes >= TUN_BLACKHOLE_MIN_TX_BYTES && snapshot.hevRxBytes == 0L)
-        val isPingAlive = snapshot.pingResult is LatencyResult.Success
-        val isCycleHealthy = isPingAlive && !tunBlackholed
+        val tunBlackholed = if (snapshot.inStartupGracePeriod && isPingAlive && snapshot.isHevRunning) {
+            false
+        } else {
+            rawTunBlackholed
+        }
+        val isCycleHealthy = (isPingAlive && !tunBlackholed) || hasLiveTraffic
         val nextDeadCount = if (isCycleHealthy) 0 else snapshot.prevConsecutiveDeadChecks + 1
         val shouldTreatAsDead = nextDeadCount >= DEAD_CONSECUTIVE_THRESHOLD
         return ConnectedHealthDecision(
             isCycleHealthy = isCycleHealthy,
             tunBlackholed = tunBlackholed,
             consecutiveDeadChecks = nextDeadCount,
-            shouldTreatAsDead = shouldTreatAsDead
+            shouldTreatAsDead = shouldTreatAsDead,
+            hasLiveTraffic = hasLiveTraffic
         )
     }
 }

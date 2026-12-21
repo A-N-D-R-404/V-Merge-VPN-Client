@@ -2402,6 +2402,49 @@ class ExampleRobolectricTest {
     )
     assertEquals(2, timeoutStep2.consecutiveDeadChecks)
     assertEquals(true, timeoutStep2.shouldTreatAsDead)
+
+    // Live incoming tunnel traffic keeps connection healthy even if probe times out
+    val liveTraffic = com.example.vpn.ConnectedHealthEvaluator.evaluate(
+      com.example.vpn.ConnectedHealthSnapshot(
+        pingResult = LatencyResult.Timeout,
+        hevRxBytes = 8192L,
+        hevTxBytes = 4096L,
+        prevConsecutiveDeadChecks = 2,
+        rxBytesDelta = 1024L
+      )
+    )
+    assertEquals(true, liveTraffic.isCycleHealthy)
+    assertEquals(true, liveTraffic.hasLiveTraffic)
+    assertEquals(0, liveTraffic.consecutiveDeadChecks)
+    assertFalse(liveTraffic.shouldTreatAsDead)
+
+    // Startup grace period ignores initial zero-RX while probe succeeds
+    val graceHealthy = com.example.vpn.ConnectedHealthEvaluator.evaluate(
+      com.example.vpn.ConnectedHealthSnapshot(
+        pingResult = LatencyResult.Success(110L),
+        hevRxBytes = 0L,
+        hevTxBytes = 2048L,
+        prevConsecutiveDeadChecks = 0,
+        inStartupGracePeriod = true
+      )
+    )
+    assertEquals(true, graceHealthy.isCycleHealthy)
+    assertFalse(graceHealthy.tunBlackholed)
+    assertEquals(0, graceHealthy.consecutiveDeadChecks)
+
+    // Fallback probe keeps cycle healthy when primary ping URL hiccups
+    val fallbackHealthy = com.example.vpn.ConnectedHealthEvaluator.evaluate(
+      com.example.vpn.ConnectedHealthSnapshot(
+        pingResult = LatencyResult.Timeout,
+        hevRxBytes = 2048L,
+        hevTxBytes = 2048L,
+        prevConsecutiveDeadChecks = 1,
+        fallbackAlive = true
+      )
+    )
+    assertEquals(true, fallbackHealthy.isCycleHealthy)
+    assertEquals(0, fallbackHealthy.consecutiveDeadChecks)
+    assertFalse(fallbackHealthy.shouldTreatAsDead)
   }
 
   @Test

@@ -65,6 +65,8 @@ object XrayConfigBuilder {
             }
             put("tcp://1.1.1.1")
             put("tcp://8.8.8.8")
+            put("https://1.1.1.1/dns-query")
+            put("https://8.8.8.8/dns-query")
         }
 
         val geoRules = buildGeoRoutingRules(

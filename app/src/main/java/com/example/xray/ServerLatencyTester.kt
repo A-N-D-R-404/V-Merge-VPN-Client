@@ -32,7 +32,6 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketAddress
-import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
 import javax.net.SocketFactory
@@ -49,11 +48,6 @@ class ServerLatencyTester(private val context: Context) {
         const val RECOMMENDED_MAX_CONCURRENT_TESTS = 10
         const val MAX_CONCURRENT_TESTS = 100
         private const val BATCH_SIZE = MAX_CONCURRENT_TESTS
-
-        private const val DNS_PROBE_HOST = "www.google.com"
-        private const val DNS_PROBE_SERVER = "1.1.1.1"
-        private const val DNS_PROBE_PORT = 53
-        private const val DNS_PROBE_TIMEOUT_MS = 4000
 
         fun isValidTestUrl(raw: String): Boolean {
             val trimmed = raw.trim()
@@ -95,31 +89,6 @@ class ServerLatencyTester(private val context: Context) {
 
         internal fun isValidProbeStatus(httpCode: Int, elapsedMs: Long): Boolean {
             return httpCode in 200..399 && elapsedMs in 1L..TIMEOUT_MS
-        }
-
-        internal fun buildDnsQueryPacket(hostname: String): ByteArray {
-            val id = (System.nanoTime() and 0xFFFF).toInt()
-            val header = ByteBuffer.allocate(12).apply {
-                putShort(id.toShort())
-                putShort(0x0100) // standard query, recursion desired
-                putShort(1)      // QDCOUNT
-                putShort(0)      // ANCOUNT
-                putShort(0)      // NSCOUNT
-                putShort(0)      // ARCOUNT
-            }.array()
-            val labels = hostname.trim().trimEnd('.').split('.').filter { it.isNotEmpty() }
-            val nameBytes = ByteBuffer.allocate(labels.sumOf { 1 + it.length } + 1).apply {
-                for (label in labels) {
-                    put(label.length.toByte())
-                    put(label.toByteArray(StandardCharsets.US_ASCII))
-                }
-                put(0)
-            }.array()
-            val question = ByteBuffer.allocate(4).apply {
-                putShort(1) // QTYPE A
-                putShort(1) // QCLASS IN
-            }.array()
-            return header + nameBytes + question
         }
     }
 
@@ -361,6 +330,7 @@ class ServerLatencyTester(private val context: Context) {
             }
         }
         return baseHttpClient.newBuilder()
+            .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
             .dns(socksDns)
             .socketFactory(Socks5SocketFactory(socksPort, TIMEOUT_MS.toInt()))
             .build()
@@ -389,53 +359,10 @@ class ServerLatencyTester(private val context: Context) {
         serverName: String,
         testUrl: String = DEFAULT_TEST_URL
     ): LatencyResult {
+        // Match v2rayNG's real-delay check: verify end-to-end HTTP reachability
+        // through the proxy outbound without a separate blocking DNS probe.
         val client = buildSocks5Client(socksPort)
-        val httpResult = probeSingleUrl(client, testUrl, label = serverName)
-        if (httpResult !is LatencyResult.Success) {
-            return httpResult
-        }
-
-        // HTTP worked. Now verify that DNS-over-proxy also works, because
-        // real VPN traffic requires resolving hostnames through the tunnel.
-        val dnsOk = probeDnsThroughSocks5(socksPort)
-        return if (dnsOk) {
-            httpResult
-        } else {
-            runCatching {
-                Log.w(TAG, "DNS-over-SOCKS5 probe failed for $serverName — marking as Timeout")
-            }
-            LatencyResult.Timeout
-        }
-    }
-
-    private suspend fun probeDnsThroughSocks5(socksPort: Int): Boolean = withContext(Dispatchers.IO) {
-        runCatching {
-            val query = buildDnsQueryPacket(DNS_PROBE_HOST)
-            Socks5Socket(socksPort, DNS_PROBE_TIMEOUT_MS).use { socket ->
-                socket.connect(InetSocketAddress(DNS_PROBE_SERVER, DNS_PROBE_PORT), DNS_PROBE_TIMEOUT_MS)
-                socket.soTimeout = DNS_PROBE_TIMEOUT_MS
-                val out = socket.getOutputStream()
-                out.write(ByteArray(2).apply {
-                    this[0] = ((query.size ushr 8) and 0xFF).toByte()
-                    this[1] = (query.size and 0xFF).toByte()
-                })
-                out.write(query)
-                out.flush()
-
-                val input = DataInputStream(socket.getInputStream())
-                val lenBytes = ByteArray(2)
-                input.readFully(lenBytes)
-                val respLen = ((lenBytes[0].toInt() and 0xFF) shl 8) or (lenBytes[1].toInt() and 0xFF)
-                if (respLen <= 0 || respLen > 4096) return@runCatching false
-
-                val resp = ByteArray(respLen)
-                input.readFully(resp)
-                if (resp.size < 12) return@runCatching false
-
-                val rcode = resp[3].toInt() and 0x0F
-                rcode == 0 || rcode == 3 // NOERROR or NXDOMAIN — DNS works
-            }
-        }.getOrDefault(false)
+        return probeSingleUrl(client, testUrl, label = serverName)
     }
 
     private suspend fun probeSingleUrl(
@@ -598,19 +525,30 @@ class ServerLatencyTester(private val context: Context) {
                 throw IOException("SOCKS5 auth negotiation failed: method=${methodReply[1].toInt() and 0xFF}")
             }
 
-            val hostBytes = targetHost.toByteArray(StandardCharsets.UTF_8)
-            if (hostBytes.size > 255) {
-                throw IOException("Target hostname too long for SOCKS5: ${hostBytes.size}")
+            val ipv4Bytes = parseIpv4Literal(targetHost)
+            val req = if (ipv4Bytes != null) {
+                byteArrayOf(
+                    0x05, 0x01, 0x00, 0x01,
+                    ipv4Bytes[0], ipv4Bytes[1], ipv4Bytes[2], ipv4Bytes[3],
+                    ((targetPort ushr 8) and 0xFF).toByte(),
+                    (targetPort and 0xFF).toByte()
+                )
+            } else {
+                val hostBytes = targetHost.toByteArray(StandardCharsets.UTF_8)
+                if (hostBytes.size > 255) {
+                    throw IOException("Target hostname too long for SOCKS5: ${hostBytes.size}")
+                }
+                ByteArray(7 + hostBytes.size).apply {
+                    this[0] = 0x05
+                    this[1] = 0x01
+                    this[2] = 0x00
+                    this[3] = 0x03
+                    this[4] = hostBytes.size.toByte()
+                    System.arraycopy(hostBytes, 0, this, 5, hostBytes.size)
+                    this[5 + hostBytes.size] = ((targetPort ushr 8) and 0xFF).toByte()
+                    this[6 + hostBytes.size] = (targetPort and 0xFF).toByte()
+                }
             }
-            val req = ByteArray(7 + hostBytes.size)
-            req[0] = 0x05
-            req[1] = 0x01
-            req[2] = 0x00
-            req[3] = 0x03
-            req[4] = hostBytes.size.toByte()
-            System.arraycopy(hostBytes, 0, req, 5, hostBytes.size)
-            req[5 + hostBytes.size] = ((targetPort ushr 8) and 0xFF).toByte()
-            req[6 + hostBytes.size] = (targetPort and 0xFF).toByte()
             out.write(req)
             out.flush()
 
@@ -633,6 +571,18 @@ class ServerLatencyTester(private val context: Context) {
                 }
                 else -> throw IOException("Unsupported SOCKS5 reply ATYP: ${header[3].toInt() and 0xFF}")
             }
+        }
+
+        private fun parseIpv4Literal(host: String): ByteArray? {
+            val parts = host.split('.')
+            if (parts.size != 4) return null
+            val out = ByteArray(4)
+            for (i in 0 until 4) {
+                val n = parts[i].toIntOrNull() ?: return null
+                if (n !in 0..255) return null
+                out[i] = n.toByte()
+            }
+            return out
         }
     }
 }

@@ -1,4 +1,6 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.net.URI
+import java.util.zip.ZipInputStream
 
 plugins {
   alias(libs.plugins.android.application)
@@ -147,7 +149,44 @@ dependencies {
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   // implementation(libs.libxray) // Replaced with official XTLS/libXray v26.11.9 AAR
-  implementation(files("libs/libXray-26.11.9.aar"))
+  val libXrayVersion = "26.11.9"
+  val localLibXrayAar = file("libs/libXray-$libXrayVersion.aar")
+  val cachedLibXrayAar = rootProject.file(".gradle/libXray-cache/libXray-$libXrayVersion.aar")
+  val libXrayAar = when {
+    localLibXrayAar.exists() && localLibXrayAar.length() > 1_000_000L -> localLibXrayAar
+    else -> {
+      if (!cachedLibXrayAar.exists() || cachedLibXrayAar.length() <= 1_000_000L) {
+        cachedLibXrayAar.parentFile.mkdirs()
+        val tmpZip = File(cachedLibXrayAar.parentFile, "libXray-$libXrayVersion.zip.tmp")
+        val tmpAar = File(cachedLibXrayAar.parentFile, "libXray-$libXrayVersion.aar.tmp")
+        val url = "https://github.com/XTLS/libXray/releases/download/v$libXrayVersion/libXray-android.zip"
+        URI(url).toURL().openStream().use { input ->
+          tmpZip.outputStream().use { output -> input.copyTo(output) }
+        }
+        var extracted = false
+        ZipInputStream(tmpZip.inputStream()).use { zis ->
+          var entry = zis.nextEntry
+          while (entry != null) {
+            if (!entry.isDirectory && entry.name.endsWith(".aar")) {
+              tmpAar.outputStream().use { output -> zis.copyTo(output) }
+              extracted = true
+              break
+            }
+            entry = zis.nextEntry
+          }
+        }
+        tmpZip.delete()
+        if (!extracted || tmpAar.length() <= 1_000_000L) {
+          tmpAar.delete()
+          error("Failed to download valid libXray-$libXrayVersion.aar from $url")
+        }
+        if (cachedLibXrayAar.exists()) cachedLibXrayAar.delete()
+        tmpAar.renameTo(cachedLibXrayAar)
+      }
+      cachedLibXrayAar
+    }
+  }
+  implementation(files(libXrayAar))
   implementation(libs.hevtunnel)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
