@@ -1222,6 +1222,33 @@ class ExampleRobolectricTest {
   }
 
   @Test
+  fun `CountryResolver prefers verified exit country per server id over entry host country`() {
+    val relayServerPl = ServerConfig("Srv_A", "Россия", VpnProtocol.VLESS, "ru-relay.example.com", 443, "vless://a", "a")
+    val relayServerRu = ServerConfig("Srv_B", "Россия", VpnProtocol.VLESS, "ru-relay.example.com", 443, "vless://b", "b")
+    val cache = mapOf(
+      "ru-relay.example.com" to "RU",
+      com.example.data.CountryResolver.exitCountryCacheKey(relayServerPl.id) to "PL"
+    )
+
+    val resolvedRu = com.example.data.CountryResolver.applyCachedCountries(
+      servers = listOf(relayServerPl, relayServerRu),
+      hostCountryCache = cache,
+      language = com.example.model.AppLanguage.RUSSIAN
+    )
+    assertEquals("Польша", resolvedRu[0].name)
+    assertEquals("Россия", resolvedRu[1].name)
+    assertEquals("PL", com.example.data.CountryResolver.resolveServerCountryCode(relayServerPl, cache))
+    assertEquals("RU", com.example.data.CountryResolver.resolveServerCountryCode(relayServerRu, cache))
+
+    val resolvedEn = com.example.data.CountryResolver.applyCachedCountries(
+      servers = listOf(relayServerPl),
+      hostCountryCache = cache,
+      language = com.example.model.AppLanguage.ENGLISH
+    )
+    assertEquals("Poland", resolvedEn.single().name)
+  }
+
+  @Test
   fun `SubscriptionRepository uses only all_working txt as subscription source and deduplicates configs`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     assertEquals(

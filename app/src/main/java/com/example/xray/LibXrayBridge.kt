@@ -49,6 +49,9 @@ object LibXrayBridge {
 
     private fun installStderrFilterOnce() {
         if (!stderrFilterInstalled.compareAndSet(false, true)) return
+        // Trigger libgojni initialization before redirecting STDERR_FILENO so
+        // gomobile's GoLog redirect does not overwrite our filter pipe.
+        runCatching { LibXray.touch() }
         runCatching {
             val pipeFds = Os.pipe()
             val readFd = pipeFds[0]

@@ -80,7 +80,11 @@ class SpeedTestRunner(
             // 1. Optional exit IP & edge metadata (best-effort)
             val meta = fetchMetaBestEffort(client)
             if (meta != null) {
-                state = state.copy(exitIp = meta.first, serverLocation = meta.second)
+                state = state.copy(
+                    exitIp = meta.exitIp,
+                    serverLocation = meta.serverLocation,
+                    exitCountryCode = meta.countryCode
+                )
                 onStateUpdate(state)
             }
 
@@ -197,7 +201,13 @@ class SpeedTestRunner(
         }
     }
 
-    private fun fetchMetaBestEffort(client: OkHttpClient): Pair<String?, String?>? {
+    private data class SpeedTestMeta(
+        val exitIp: String?,
+        val serverLocation: String?,
+        val countryCode: String?
+    )
+
+    private fun fetchMetaBestEffort(client: OkHttpClient): SpeedTestMeta? {
         return runCatching {
             val req = Request.Builder()
                 .url(META_URL)
@@ -213,9 +223,18 @@ class SpeedTestRunner(
                 val json = JSONObject(body)
                 val ip = json.optString("clientIp").takeIf { it.isNotBlank() }
                 val city = json.optString("city").takeIf { it.isNotBlank() }
-                val country = json.optString("country").takeIf { it.isNotBlank() }
-                val location = listOfNotNull(city, country).joinToString(", ").ifBlank { null }
-                if (ip == null && location == null) null else ip to location
+                val countryRaw = json.optString("country").takeIf { it.isNotBlank() }
+                val countryCode = com.example.data.CountryResolver.normalizeIsoCode(countryRaw)
+                val location = listOfNotNull(city, countryRaw).joinToString(", ").ifBlank { null }
+                if (ip == null && location == null && countryCode == null) {
+                    null
+                } else {
+                    SpeedTestMeta(
+                        exitIp = ip,
+                        serverLocation = location,
+                        countryCode = countryCode
+                    )
+                }
             }
         }.getOrNull()
     }

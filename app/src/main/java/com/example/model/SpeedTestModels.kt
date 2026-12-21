@@ -19,6 +19,7 @@ data class SpeedTestState(
     val progress: Float = 0f,
     val exitIp: String? = null,
     val serverLocation: String? = null,
+    val exitCountryCode: String? = null,
     val errorMessage: String? = null
 ) {
     val isRunning: Boolean

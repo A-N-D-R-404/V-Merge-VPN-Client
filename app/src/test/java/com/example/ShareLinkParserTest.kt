@@ -532,4 +532,38 @@ class ShareLinkParserTest {
         assertEquals(6, batchRoot.getJSONArray("inbounds").length())
         assertEquals(7, batchRoot.getJSONArray("outbounds").length())
     }
+
+    @Test
+    fun `rejects unsupported Shadowsocks legacy ciphers and normalizes chacha20-ietf-poly1305`() {
+        val rc4 = Base64.getEncoder()
+            .encodeToString("rc4-md5:pass@1.2.3.4:8388".toByteArray(StandardCharsets.UTF_8))
+        val cfb = Base64.getEncoder()
+            .encodeToString("aes-256-cfb:pass@1.2.3.4:8388".toByteArray(StandardCharsets.UTF_8))
+        val chachaIetf = Base64.getEncoder()
+            .encodeToString("chacha20-ietf-poly1305:pass@1.2.3.4:8388".toByteArray(StandardCharsets.UTF_8))
+
+        val parsed = ShareLinkParser.parseSubscriptionText(
+            """
+            ss://$rc4#LegacyRC4
+            ss://$cfb#LegacyCFB
+            ss://$chachaIetf#ModernChaCha
+            """.trimIndent()
+        )
+        assertEquals(1, parsed.servers.size)
+        assertEquals(2, parsed.errors.size)
+
+        val out = XrayConfigBuilder.buildOutbound(parsed.servers.single())
+        assertEquals(
+            "chacha20-poly1305",
+            out.getJSONObject("settings").getJSONArray("servers").getJSONObject(0).getString("method")
+        )
+
+        val cachedLegacy = parsed.servers.single().copy(cipher = "rc4-md5")
+        val failedRc4 = runCatching { XrayConfigBuilder.buildOutbound(cachedLegacy) }
+        assertTrue(failedRc4.isFailure)
+
+        val cachedCfb = parsed.servers.single().copy(cipher = "aes-256-cfb")
+        val failedCfb = runCatching { XrayConfigBuilder.buildOutbound(cachedCfb) }
+        assertTrue(failedCfb.isFailure)
+    }
 }

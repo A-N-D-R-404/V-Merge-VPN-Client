@@ -333,9 +333,39 @@ object XrayConfigBuilder {
         }
     }
 
+    private val supportedShadowsocksCiphers = setOf(
+        "aes-128-gcm",
+        "aes-256-gcm",
+        "chacha20-poly1305",
+        "2022-blake3-aes-128-gcm",
+        "2022-blake3-aes-256-gcm",
+        "2022-blake3-chacha20-poly1305",
+        "none",
+        "plain"
+    )
+
+    internal fun normalizeShadowsocksCipher(raw: String): String {
+        val cleaned = raw.trim().lowercase(java.util.Locale.ROOT)
+        return when (cleaned) {
+            "" -> "aes-256-gcm"
+            "aead_aes_128_gcm" -> "aes-128-gcm"
+            "aead_aes_256_gcm" -> "aes-256-gcm"
+            "chacha20-ietf-poly1305", "aead_chacha20_poly1305" -> "chacha20-poly1305"
+            else -> cleaned
+        }
+    }
+
+    fun isSupportedShadowsocksCipher(raw: String): Boolean {
+        return normalizeShadowsocksCipher(raw) in supportedShadowsocksCiphers
+    }
+
     private fun buildShadowsocksOutbound(server: ServerConfig): JSONObject {
         val network = normalizeNetwork(server.network)
         val security = normalizeSecurity(server.security, fallback = "none")
+        val method = normalizeShadowsocksCipher(server.cipher)
+        require(method in supportedShadowsocksCiphers) {
+            "Unsupported Shadowsocks cipher method: $method"
+        }
         return JSONObject().apply {
             put("tag", TAG_PROXY)
             put("protocol", "shadowsocks")
@@ -344,7 +374,7 @@ object XrayConfigBuilder {
                     put(JSONObject().apply {
                         put("address", server.host.trim())
                         put("port", server.port)
-                        put("method", server.cipher.trim().ifBlank { "aes-256-gcm" })
+                        put("method", method)
                         put("password", server.credential)
                     })
                 })

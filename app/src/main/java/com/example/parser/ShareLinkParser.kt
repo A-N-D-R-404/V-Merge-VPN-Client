@@ -487,6 +487,9 @@ object ShareLinkParser {
         if (method.isEmpty() || password.isEmpty()) {
             throw IllegalArgumentException("Пустой метод шифрования или пароль Shadowsocks")
         }
+        if (!com.example.xray.XrayConfigBuilder.isSupportedShadowsocksCipher(method)) {
+            throw IllegalArgumentException("Неподдерживаемый метод шифрования Shadowsocks: $method")
+        }
 
         val (host, portStr) = parseHostPort(hostPortStr)
         if (host.isBlank()) {

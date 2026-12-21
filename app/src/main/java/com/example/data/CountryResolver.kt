@@ -44,6 +44,10 @@ class CountryResolver(
         const val UNKNOWN_COUNTRY_CODE = "XX"
         const val UNKNOWN_COUNTRY_RU = "Страна не известна"
         const val UNKNOWN_COUNTRY_EN = "Unknown country"
+        const val EXIT_CACHE_KEY_PREFIX = "exit:"
+
+        fun exitCountryCacheKey(serverId: String): String =
+            "$EXIT_CACHE_KEY_PREFIX${serverId.trim().lowercase(Locale.ROOT)}"
 
         private val DEFAULT_DOH_URLS = listOf(
             "https://cloudflare-dns.com/dns-query",
@@ -397,6 +401,8 @@ class CountryResolver(
             server: ServerConfig,
             hostCountryCache: Map<String, String> = emptyMap()
         ): String {
+            val fromExit = resolveCodeFromCachedValue(hostCountryCache[exitCountryCacheKey(server.id)])
+            if (fromExit != null) return fromExit
             val hostKey = server.host.trim().lowercase(Locale.ROOT)
             val fromHost = resolveCodeFromCachedValue(hostCountryCache[hostKey])
             if (fromHost != null) return fromHost
@@ -449,8 +455,10 @@ class CountryResolver(
             language: AppLanguage
         ): List<ServerConfig> {
             return servers.map { server ->
+                val exitCached = hostCountryCache[exitCountryCacheKey(server.id)]
+                    ?.takeIf { !isUnknownCountryName(it) && it != UNKNOWN_COUNTRY_CODE }
                 val hostKey = server.host.trim().lowercase(Locale.ROOT)
-                val cached = hostCountryCache[hostKey]
+                val cached = exitCached ?: hostCountryCache[hostKey]
                 val formatted = if (!cached.isNullOrBlank()) {
                     formatCachedCountry(cached, language)
                 } else {
@@ -709,5 +717,60 @@ class CountryResolver(
         }
         if (body.isBlank() || body.length > 8) return null
         normalizeIsoCode(body)
+    }.getOrNull()
+
+    suspend fun resolveExitCountryThroughSocks5(
+        socksPort: Int,
+        latencyTester: com.example.xray.ServerLatencyTester
+    ): String? = withContext(Dispatchers.IO) {
+        if (socksPort <= 0) return@withContext null
+        val client = latencyTester.buildSocks5Client(socksPort)
+        fetchExitCountryFromCloudflareMeta(client)
+            ?: fetchExitCountryFromJson(client, "${countryIsBaseUrl.trimEnd('/')}/", "country")
+            ?: fetchExitCountryFromJson(
+                client,
+                "${ipWhoIsBaseUrl.trimEnd('/')}/?fields=success,country_code",
+                "country_code"
+            )
+    }
+
+    private fun fetchExitCountryFromCloudflareMeta(client: OkHttpClient): String? = runCatching {
+        val req = Request.Builder()
+            .url("https://speed.cloudflare.com/meta")
+            .get()
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+            )
+            .header("Referer", "https://speed.cloudflare.com/")
+            .header("Connection", "close")
+            .build()
+        val body = client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return null
+            resp.body?.string().orEmpty()
+        }
+        if (body.isBlank()) return null
+        normalizeIsoCode(JSONObject(body).optString("country", ""))
+    }.getOrNull()
+
+    private fun fetchExitCountryFromJson(
+        client: OkHttpClient,
+        url: String,
+        fieldName: String
+    ): String? = runCatching {
+        val req = Request.Builder()
+            .url(url)
+            .get()
+            .header("User-Agent", "VMergeVPN-Android/1.0")
+            .header("Connection", "close")
+            .build()
+        val body = client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return null
+            resp.body?.string().orEmpty()
+        }
+        if (body.isBlank()) return null
+        val obj = JSONObject(body)
+        if (obj.has("success") && !obj.optBoolean("success", true)) return null
+        normalizeIsoCode(obj.optString(fieldName, ""))
     }.getOrNull()
 }

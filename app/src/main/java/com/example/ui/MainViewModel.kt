@@ -259,6 +259,7 @@ class MainViewModel(
     private val _speedTestState = MutableStateFlow(SpeedTestState())
     val speedTestState: StateFlow<SpeedTestState> = _speedTestState.asStateFlow()
     private var speedTestJob: Job? = null
+    private var exitCountryJob: Job? = null
 
     private var testAllJob: Job? = null
     private var priorityCheckJob: Job? = null
@@ -871,7 +872,29 @@ class MainViewModel(
                             )
                         )
                     }
+                    val activeSocks = VpnStateHolder.activeSocksPort.value
+                    exitCountryJob?.cancel()
+                    if (activeSocks > 0) {
+                        val targetSessionMs = vpnState.connectedSinceMs
+                        val targetServer = connectedServer
+                        exitCountryJob = viewModelScope.launch {
+                            val exitCode = countryResolver.resolveExitCountryThroughSocks5(
+                                socksPort = activeSocks,
+                                latencyTester = latencyTester
+                            )
+                            val curConn = VpnStateHolder.connectionState.value
+                            if (exitCode != null &&
+                                curConn is VpnConnectionState.Connected &&
+                                curConn.server.id == targetServer.id &&
+                                curConn.connectedSinceMs == targetSessionMs
+                            ) {
+                                applyVerifiedExitCountry(targetServer, exitCode)
+                            }
+                        }
+                    }
                 } else {
+                    exitCountryJob?.cancel()
+                    exitCountryJob = null
                     _uiState.update { it.copy(connectionState = vpnState) }
                 }
             }
@@ -1195,6 +1218,7 @@ class MainViewModel(
     fun startSpeedTest() {
         stopSpeedTest(resetState = false)
         val socksPort = VpnStateHolder.activeSocksPort.value
+        val connectedAtStart = activeConnectionServer()
         val lCtx = localizedContext()
         val noTunnelMsg = lCtx.getString(R.string.speed_test_error_no_tunnel)
         val networkErrMsg = lCtx.getString(R.string.speed_test_error_network)
@@ -1203,8 +1227,77 @@ class MainViewModel(
                 socksPort = socksPort,
                 noTunnelError = noTunnelMsg,
                 networkError = networkErrMsg,
-                onStateUpdate = { next -> _speedTestState.value = next }
+                onStateUpdate = { next ->
+                    _speedTestState.value = next
+                    val exitCode = next.exitCountryCode
+                    val target = connectedAtStart
+                    if (!exitCode.isNullOrBlank() && target != null) {
+                        applyVerifiedExitCountry(target, exitCode)
+                    }
+                }
             )
+        }
+    }
+
+    internal fun applyVerifiedExitCountry(server: ServerConfig, rawCountryCode: String) {
+        val code = CountryResolver.normalizeIsoCode(rawCountryCode) ?: return
+        val exitKey = CountryResolver.exitCountryCacheKey(server.id)
+        val language = _uiState.value.appLanguage
+        val localizedName = CountryResolver.countryCodeToNameOrNull(code, language) ?: return
+
+        val cacheChanged = hostCountryCache[exitKey] != code
+        val activeConn = _uiState.value.connectionState
+        val nameNeedsUpdate = (activeConn is VpnConnectionState.Connected &&
+            activeConn.server.id == server.id &&
+            activeConn.server.name != localizedName) ||
+            _uiState.value.servers.any { it.id == server.id && it.name != localizedName }
+
+        if (!cacheChanged && !nameNeedsUpdate) return
+
+        val updatedCache = hostCountryCache + (exitKey to code)
+        hostCountryCache = updatedCache
+
+        if (allLoadedServers.isNotEmpty()) {
+            allLoadedServers = allLoadedServers.map { item ->
+                if (item.id == server.id) item.copy(name = localizedName) else item
+            }
+        }
+
+        val updatedServer = server.copy(name = localizedName)
+        VpnStateHolder.updateConnectedServerName(server.id, localizedName)
+
+        _uiState.update { state ->
+            val updatedServers = state.servers.map { item ->
+                if (item.id == server.id) item.copy(name = localizedName) else item
+            }
+            val updatedConn = when (val cs = state.connectionState) {
+                is VpnConnectionState.Connected ->
+                    if (cs.server.id == server.id) cs.copy(server = cs.server.copy(name = localizedName)) else cs
+                is VpnConnectionState.Connecting ->
+                    if (cs.server.id == server.id) cs.copy(server = cs.server.copy(name = localizedName)) else cs
+                else -> cs
+            }
+            sanitizeFilters(
+                state.copy(
+                    connectionState = updatedConn,
+                    servers = updatedServers,
+                    availableExclusionCountries = buildAvailableExclusionCountries(
+                        servers = allLoadedServers.ifEmpty { updatedServers },
+                        hostCountryCache = updatedCache,
+                        excludedCountryCodes = state.excludedCountryCodes,
+                        language = state.appLanguage
+                    )
+                )
+            )
+        }
+
+        viewModelScope.launch {
+            if (cacheChanged) {
+                runCatching { repository.saveCountryCache(updatedCache) }
+            }
+            if (activeConnectionServer()?.id == server.id) {
+                runCatching { repository.saveLastConnectedServer(updatedServer) }
+            }
         }
     }
 
@@ -1219,6 +1312,7 @@ class MainViewModel(
     }
 
     override fun onCleared() {
+        exitCountryJob?.cancel()
         stopSpeedTest()
         stopAutoRefreshLoop()
         stopPresenceTracking(sendLeave = true)

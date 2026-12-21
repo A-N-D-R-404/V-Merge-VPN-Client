@@ -58,6 +58,16 @@ object VpnStateHolder {
         )
     }
 
+    fun updateConnectedServerName(serverId: String, name: String) {
+        val current = _connectionState.value
+        if (current is VpnConnectionState.Connected &&
+            current.server.id == serverId &&
+            current.server.name != name
+        ) {
+            _connectionState.value = current.copy(server = current.server.copy(name = name))
+        }
+    }
+
     fun setKillSwitchActive(
         server: ServerConfig? = null,
         reason: String = ""
