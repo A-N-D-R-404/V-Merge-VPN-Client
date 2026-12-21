@@ -40,7 +40,7 @@ secretsGradlePlugin = "2.0.1"
 googleServices = "4.5.0"
 credentials = "1.5.0"
 googleid = "1.1.1"
-libxray = "26.6.27"
+libxray = "26.11.9"
 hevtunnel = "1.0.1"
 
 
