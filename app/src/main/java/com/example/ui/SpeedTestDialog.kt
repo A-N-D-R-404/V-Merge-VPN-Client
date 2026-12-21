@@ -1,5 +1,6 @@
 package com.example.ui
 
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -110,14 +111,24 @@ fun SpeedTestDialog(
     val colors = GhTheme.colors
     val targetGaugeFraction = when (state.phase) {
         SpeedTestPhase.DOWNLOAD,
-        SpeedTestPhase.UPLOAD,
-        SpeedTestPhase.COMPLETED -> speedToGaugeFraction(state.currentSpeedMbps)
+        SpeedTestPhase.UPLOAD -> speedToGaugeFraction(state.currentSpeedMbps)
         else -> 0f
     }
-    val animatedFraction by animateFloatAsState(
+    val gaugeAnimDuration = when (state.phase) {
+        SpeedTestPhase.COMPLETED,
+        SpeedTestPhase.ERROR,
+        SpeedTestPhase.IDLE -> 600
+        else -> 280
+    }
+    val animatedFractionState = animateFloatAsState(
         targetValue = targetGaugeFraction,
-        animationSpec = tween(durationMillis = 240),
+        animationSpec = tween(durationMillis = gaugeAnimDuration, easing = FastOutSlowInEasing),
         label = "speedGaugeSweep"
+    )
+    val animatedProgressState = animateFloatAsState(
+        targetValue = state.progress.coerceIn(0.03f, 1f),
+        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        label = "speedTestProgress"
     )
 
     val activeArcColor = when (state.phase) {
@@ -214,7 +225,7 @@ fun SpeedTestDialog(
                         contentAlignment = Alignment.Center
                     ) {
                         SpeedGaugeCanvas(
-                            fraction = animatedFraction,
+                            fractionProvider = { animatedFractionState.value },
                             activeColor = activeArcColor,
                             trackColor = colors.surfaceElevated,
                             tickColor = colors.textSecondary.copy(alpha = 0.45f),
@@ -267,7 +278,7 @@ fun SpeedTestDialog(
 
                     if (state.isRunning) {
                         LinearProgressIndicator(
-                            progress = { state.progress.coerceIn(0.03f, 1f) },
+                            progress = { animatedProgressState.value },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(5.dp)
@@ -495,7 +506,7 @@ private fun SpeedMetricTile(
 
 @Composable
 private fun SpeedGaugeCanvas(
-    fraction: Float,
+    fractionProvider: () -> Float,
     activeColor: Color,
     trackColor: Color,
     tickColor: Color,
@@ -503,6 +514,7 @@ private fun SpeedGaugeCanvas(
     modifier: Modifier = Modifier
 ) {
     Canvas(modifier = modifier) {
+        val fraction = fractionProvider()
         val strokeWidth = 14.dp.toPx()
         val maxRadius = minOf(size.width / 2f - strokeWidth, size.height - strokeWidth * 1.2f)
             .coerceAtLeast(40f)

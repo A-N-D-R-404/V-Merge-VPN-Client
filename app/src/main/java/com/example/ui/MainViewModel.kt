@@ -1226,6 +1226,7 @@ class MainViewModel(
         val lCtx = localizedContext()
         val noTunnelMsg = lCtx.getString(R.string.speed_test_error_no_tunnel)
         val networkErrMsg = lCtx.getString(R.string.speed_test_error_network)
+        var appliedExitCode: String? = null
         speedTestJob = viewModelScope.launch {
             speedTestRunner.runSpeedTest(
                 socksPort = socksPort,
@@ -1235,7 +1236,8 @@ class MainViewModel(
                     _speedTestState.value = next
                     val exitCode = next.exitCountryCode
                     val target = connectedAtStart
-                    if (!exitCode.isNullOrBlank() && target != null) {
+                    if (!exitCode.isNullOrBlank() && target != null && exitCode != appliedExitCode) {
+                        appliedExitCode = exitCode
                         applyVerifiedExitCountry(target, exitCode)
                     }
                 }

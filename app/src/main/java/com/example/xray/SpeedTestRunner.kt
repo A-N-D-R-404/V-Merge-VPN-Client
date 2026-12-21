@@ -35,7 +35,8 @@ class SpeedTestRunner(
         private const val DOWNLOAD_MAX_DURATION_MS = 7_000L
         private const val UPLOAD_MAX_BYTES = 4 * 1024 * 1024L // 4 MB
         private const val UPLOAD_MAX_DURATION_MS = 7_000L
-        private const val UI_UPDATE_INTERVAL_MS = 120L
+        private const val UI_UPDATE_INTERVAL_MS = 200L
+        private const val META_TIMEOUT_MS = 4_000L
 
         private const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
@@ -209,6 +210,11 @@ class SpeedTestRunner(
 
     private fun fetchMetaBestEffort(client: OkHttpClient): SpeedTestMeta? {
         return runCatching {
+            val metaClient = client.newBuilder()
+                .connectTimeout(META_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+                .readTimeout(META_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+                .callTimeout(META_TIMEOUT_MS + 1_000L, java.util.concurrent.TimeUnit.MILLISECONDS)
+                .build()
             val req = Request.Builder()
                 .url(META_URL)
                 .get()
@@ -216,7 +222,7 @@ class SpeedTestRunner(
                 .header("Referer", REFERER_URL)
                 .header("Connection", "close")
                 .build()
-            client.newCall(req).execute().use { res ->
+            metaClient.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) return null
                 val body = res.body?.string().orEmpty()
                 if (body.isBlank()) return null
@@ -291,8 +297,9 @@ class SpeedTestRunner(
                 val body = res.body ?: return null
                 val stream = body.byteStream()
                 val expectedBytes = body.contentLength().takeIf { it > 0L } ?: 10_000_000L
-                val buffer = ByteArray(16 * 1024)
+                val buffer = ByteArray(64 * 1024)
                 var totalBytes = 0L
+                var smoothedMbps = 0.0
                 val startNs = System.nanoTime()
                 var lastEmitNs = startNs
                 val maxDurationNs = DOWNLOAD_MAX_DURATION_MS * 1_000_000L
@@ -305,10 +312,11 @@ class SpeedTestRunner(
                     val elapsedNs = nowNs - startNs
                     if (nowNs - lastEmitNs >= UI_UPDATE_INTERVAL_MS * 1_000_000L && elapsedNs > 0L) {
                         lastEmitNs = nowNs
-                        val mbps = computeMbps(totalBytes, elapsedNs)
+                        val instantMbps = computeMbps(totalBytes, elapsedNs)
+                        smoothedMbps = if (smoothedMbps <= 0.0) instantMbps else (smoothedMbps * 0.65 + instantMbps * 0.35)
                         val timeFrac = elapsedNs.toFloat() / maxDurationNs.toFloat()
                         val bytesFrac = totalBytes.toFloat() / expectedBytes.toFloat()
-                        onProgress(mbps, maxOf(timeFrac, bytesFrac).coerceIn(0f, 1f))
+                        onProgress(smoothedMbps, maxOf(timeFrac, bytesFrac).coerceIn(0f, 1f))
                     }
                     if (elapsedNs >= maxDurationNs) {
                         call.cancel()
@@ -338,8 +346,9 @@ class SpeedTestRunner(
         onProgress: (liveMbps: Double, phaseFraction: Float) -> Unit
     ): Double? {
         val ctx = currentCoroutineContext()
-        val chunk = ByteArray(16 * 1024) { 0x5A }
+        val chunk = ByteArray(64 * 1024) { 0x5A }
         var totalSent = 0L
+        var smoothedMbps = 0.0
         val startNs = System.nanoTime()
         var lastEmitNs = startNs
         val maxDurationNs = UPLOAD_MAX_DURATION_MS * 1_000_000L
@@ -352,22 +361,25 @@ class SpeedTestRunner(
                 while (ctx.isActive && totalSent < UPLOAD_MAX_BYTES) {
                     val toWrite = minOf(chunk.size.toLong(), UPLOAD_MAX_BYTES - totalSent).toInt()
                     sink.write(chunk, 0, toWrite)
-                    sink.flush()
                     totalSent += toWrite
                     val nowNs = System.nanoTime()
                     val elapsedNs = nowNs - startNs
                     if (nowNs - lastEmitNs >= UI_UPDATE_INTERVAL_MS * 1_000_000L && elapsedNs > 0L) {
+                        sink.flush()
                         lastEmitNs = nowNs
-                        val mbps = computeMbps(totalSent, elapsedNs)
+                        val instantMbps = computeMbps(totalSent, elapsedNs)
+                        smoothedMbps = if (smoothedMbps <= 0.0) instantMbps else (smoothedMbps * 0.65 + instantMbps * 0.35)
                         val timeFrac = elapsedNs.toFloat() / maxDurationNs.toFloat()
                         val bytesFrac = totalSent.toFloat() / UPLOAD_MAX_BYTES.toFloat()
-                        onProgress(mbps, maxOf(timeFrac, bytesFrac).coerceIn(0f, 1f))
+                        onProgress(smoothedMbps, maxOf(timeFrac, bytesFrac).coerceIn(0f, 1f))
                     }
                     if (elapsedNs >= maxDurationNs) {
+                        sink.flush()
                         timedOutEarly = true
                         break
                     }
                 }
+                sink.flush()
             }
         }
 
