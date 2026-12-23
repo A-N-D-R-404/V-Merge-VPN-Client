@@ -891,8 +891,8 @@ object ShareLinkParser {
 
         return when (protocol) {
             "vless" -> {
-                val vnext = settings.optJSONArray("vnext")?.optJSONObject(0) ?: return null
-                val user = vnext.optJSONArray("users")?.optJSONObject(0) ?: return null
+                val vnext = settings.optJSONArray("vnext")?.optJSONObject(0) ?: settings
+                val user = vnext.optJSONArray("users")?.optJSONObject(0) ?: vnext
                 val host = vnext.optCleanString("address")
                 val port = vnext.optInt("port", 443)
                 val uuid = user.optCleanString("id")
@@ -911,8 +911,8 @@ object ShareLinkParser {
                 parseVless(uri)
             }
             "vmess" -> {
-                val vnext = settings.optJSONArray("vnext")?.optJSONObject(0) ?: return null
-                val user = vnext.optJSONArray("users")?.optJSONObject(0) ?: return null
+                val vnext = settings.optJSONArray("vnext")?.optJSONObject(0) ?: settings
+                val user = vnext.optJSONArray("users")?.optJSONObject(0) ?: vnext
                 val host = vnext.optCleanString("address")
                 val port = vnext.optInt("port", 443)
                 val uuid = user.optCleanString("id")
@@ -939,7 +939,7 @@ object ShareLinkParser {
                 parseVmess("vmess://$b64")
             }
             "trojan" -> {
-                val srv = settings.optJSONArray("servers")?.optJSONObject(0) ?: return null
+                val srv = settings.optJSONArray("servers")?.optJSONObject(0) ?: settings
                 val host = srv.optCleanString("address")
                 val port = srv.optInt("port", 443)
                 val password = srv.optCleanString("password")
@@ -1024,13 +1024,13 @@ object ShareLinkParser {
                 parseWireGuard(uri)
             }
             "socks", "socks5" -> {
-                val srv = settings.optJSONArray("servers")?.optJSONObject(0) ?: return null
+                val srv = settings.optJSONArray("servers")?.optJSONObject(0) ?: settings
                 val host = srv.optCleanString("address")
                 val port = srv.optInt("port", 1080)
                 if (host.isEmpty() || port !in 1..65535) return null
-                val user = srv.optJSONArray("users")?.optJSONObject(0)
-                val username = user?.optCleanString("user").orEmpty()
-                val password = user?.optCleanString("pass").orEmpty()
+                val user = srv.optJSONArray("users")?.optJSONObject(0) ?: srv
+                val username = user.optCleanString("user")
+                val password = user.optCleanString("pass")
                 val userInfo = if (username.isNotEmpty() || password.isNotEmpty()) "$username:$password" else ""
                 val params = extractStreamQueryParams(stream)
                 val uri = buildStandardSchemeUri(
@@ -1044,13 +1044,13 @@ object ShareLinkParser {
                 parseSocks(uri)
             }
             "http" -> {
-                val srv = settings.optJSONArray("servers")?.optJSONObject(0) ?: return null
+                val srv = settings.optJSONArray("servers")?.optJSONObject(0) ?: settings
                 val host = srv.optCleanString("address")
                 val port = srv.optInt("port", 8080)
                 if (host.isEmpty() || port !in 1..65535) return null
-                val user = srv.optJSONArray("users")?.optJSONObject(0)
-                val username = user?.optCleanString("user").orEmpty()
-                val password = user?.optCleanString("pass").orEmpty()
+                val user = srv.optJSONArray("users")?.optJSONObject(0) ?: srv
+                val username = user.optCleanString("user")
+                val password = user.optCleanString("pass")
                 val userInfo = if (username.isNotEmpty() || password.isNotEmpty()) "$username:$password" else ""
                 val params = extractStreamQueryParams(stream)
                 val isTls = params["security"] == "tls"

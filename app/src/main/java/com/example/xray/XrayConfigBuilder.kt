@@ -426,20 +426,12 @@ object XrayConfigBuilder {
             put("tag", TAG_PROXY)
             put("protocol", "socks")
             put("settings", JSONObject().apply {
-                put("servers", JSONArray().apply {
-                    put(JSONObject().apply {
-                        put("address", server.host.trim())
-                        put("port", server.port)
-                        if (server.username.isNotBlank() || server.credential.isNotBlank()) {
-                            put("users", JSONArray().apply {
-                                put(JSONObject().apply {
-                                    put("user", server.username)
-                                    put("pass", server.credential)
-                                })
-                            })
-                        }
-                    })
-                })
+                put("address", server.host.trim())
+                put("port", server.port)
+                if (server.username.isNotBlank() || server.credential.isNotBlank()) {
+                    put("user", server.username)
+                    put("pass", server.credential)
+                }
             })
             if (security != "none") {
                 put("streamSettings", buildStreamSettings(server, "tcp", security))
@@ -453,20 +445,12 @@ object XrayConfigBuilder {
             put("tag", TAG_PROXY)
             put("protocol", "http")
             put("settings", JSONObject().apply {
-                put("servers", JSONArray().apply {
-                    put(JSONObject().apply {
-                        put("address", server.host.trim())
-                        put("port", server.port)
-                        if (server.username.isNotBlank() || server.credential.isNotBlank()) {
-                            put("users", JSONArray().apply {
-                                put(JSONObject().apply {
-                                    put("user", server.username)
-                                    put("pass", server.credential)
-                                })
-                            })
-                        }
-                    })
-                })
+                put("address", server.host.trim())
+                put("port", server.port)
+                if (server.username.isNotBlank() || server.credential.isNotBlank()) {
+                    put("user", server.username)
+                    put("pass", server.credential)
+                }
             })
             if (security != "none") {
                 put("streamSettings", buildStreamSettings(server, "tcp", security))
@@ -485,21 +469,13 @@ object XrayConfigBuilder {
             put("tag", TAG_PROXY)
             put("protocol", "vless")
             put("settings", JSONObject().apply {
-                put("vnext", JSONArray().apply {
-                    put(JSONObject().apply {
-                        put("address", server.host.trim())
-                        put("port", server.port)
-                        put("users", JSONArray().apply {
-                            put(JSONObject().apply {
-                                put("id", server.credential.trim())
-                                put("encryption", server.encryption.trim().ifBlank { "none" })
-                                if (canUseFlow && server.flow.isNotBlank()) {
-                                    put("flow", server.flow.trim())
-                                }
-                            })
-                        })
-                    })
-                })
+                put("address", server.host.trim())
+                put("port", server.port)
+                put("id", server.credential.trim())
+                put("encryption", server.encryption.trim().ifBlank { "none" })
+                if (canUseFlow && server.flow.isNotBlank()) {
+                    put("flow", server.flow.trim())
+                }
             })
             put("streamSettings", buildStreamSettings(server, network, security))
         }
@@ -513,19 +489,10 @@ object XrayConfigBuilder {
             put("tag", TAG_PROXY)
             put("protocol", "vmess")
             put("settings", JSONObject().apply {
-                put("vnext", JSONArray().apply {
-                    put(JSONObject().apply {
-                        put("address", server.host.trim())
-                        put("port", server.port)
-                        put("users", JSONArray().apply {
-                            put(JSONObject().apply {
-                                put("id", server.credential.trim())
-                                put("alterId", server.alterId)
-                                put("security", server.cipher.trim().ifBlank { "auto" })
-                            })
-                        })
-                    })
-                })
+                put("address", server.host.trim())
+                put("port", server.port)
+                put("id", server.credential.trim())
+                put("security", server.cipher.trim().ifBlank { "auto" })
             })
             put("streamSettings", buildStreamSettings(server, network, security))
         }
@@ -539,13 +506,9 @@ object XrayConfigBuilder {
             put("tag", TAG_PROXY)
             put("protocol", "trojan")
             put("settings", JSONObject().apply {
-                put("servers", JSONArray().apply {
-                    put(JSONObject().apply {
-                        put("address", server.host.trim())
-                        put("port", server.port)
-                        put("password", server.credential)
-                    })
-                })
+                put("address", server.host.trim())
+                put("port", server.port)
+                put("password", server.credential)
             })
             put("streamSettings", buildStreamSettings(server, network, security))
         }

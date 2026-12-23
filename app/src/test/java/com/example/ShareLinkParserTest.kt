@@ -105,10 +105,13 @@ class ShareLinkParserTest {
         val realityProxy = realityRoot.getJSONArray("outbounds").getJSONObject(0)
         assertEquals("proxy", realityProxy.getString("tag"))
         assertEquals("vless", realityProxy.getString("protocol"))
-        val realityUser = realityProxy.getJSONObject("settings")
-            .getJSONArray("vnext").getJSONObject(0)
-            .getJSONArray("users").getJSONObject(0)
-        assertEquals("xtls-rprx-vision", realityUser.getString("flow"))
+        val realitySettingsObj = realityProxy.getJSONObject("settings")
+        assertFalse(realitySettingsObj.has("vnext"))
+        assertFalse(realitySettingsObj.has("users"))
+        assertEquals("1.2.3.4", realitySettingsObj.getString("address"))
+        assertEquals(443, realitySettingsObj.getInt("port"))
+        assertEquals("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", realitySettingsObj.getString("id"))
+        assertEquals("xtls-rprx-vision", realitySettingsObj.getString("flow"))
 
         val stream = realityProxy.getJSONObject("streamSettings")
         assertEquals("tcp", stream.getString("network"))
@@ -126,10 +129,9 @@ class ShareLinkParserTest {
         assertFalse(xhttpJson.contains("allowInsecure"))
         val xhttpRoot = JSONObject(xhttpJson)
         val xhttpProxy = xhttpRoot.getJSONArray("outbounds").getJSONObject(0)
-        val xhttpUser = xhttpProxy.getJSONObject("settings")
-            .getJSONArray("vnext").getJSONObject(0)
-            .getJSONArray("users").getJSONObject(0)
-        assertFalse("flow must not be emitted for xhttp transport", xhttpUser.has("flow"))
+        val xhttpSettings = xhttpProxy.getJSONObject("settings")
+        assertFalse(xhttpSettings.has("vnext"))
+        assertFalse("flow must not be emitted for xhttp transport", xhttpSettings.has("flow"))
         assertEquals("xhttp", xhttpProxy.getJSONObject("streamSettings").getString("network"))
         assertEquals("cdn.test", xhttpProxy.getJSONObject("streamSettings").getJSONObject("tlsSettings").getString("serverName"))
 
@@ -512,11 +514,21 @@ class ShareLinkParserTest {
         assertFalse(socksJson.contains("allowInsecure"))
         val socksOut = JSONObject(socksJson).getJSONArray("outbounds").getJSONObject(0)
         assertEquals("socks", socksOut.getString("protocol"))
+        val socksSettings = socksOut.getJSONObject("settings")
+        assertFalse(socksSettings.has("servers"))
+        assertFalse(socksSettings.has("users"))
+        assertEquals("socksuser", socksSettings.getString("user"))
+        assertEquals("sockspass", socksSettings.getString("pass"))
 
         val httpsJson = XrayConfigBuilder.buildFullXrayJson(https, socksPort = 10808)
         assertFalse(httpsJson.contains("allowInsecure"))
         val httpsOut = JSONObject(httpsJson).getJSONArray("outbounds").getJSONObject(0)
         assertEquals("http", httpsOut.getString("protocol"))
+        val httpsSettings = httpsOut.getJSONObject("settings")
+        assertFalse(httpsSettings.has("servers"))
+        assertFalse(httpsSettings.has("users"))
+        assertEquals("httpuser", httpsSettings.getString("user"))
+        assertEquals("httppass", httpsSettings.getString("pass"))
         assertEquals("tls", httpsOut.getJSONObject("streamSettings").getString("security"))
         assertEquals(
             "edge.example.com",
@@ -582,9 +594,10 @@ class ShareLinkParserTest {
 
         val full = JSONObject(XrayConfigBuilder.buildFullXrayJson(server, socksPort = 10808))
         val proxy = full.getJSONArray("outbounds").getJSONObject(0)
-        val user = proxy.getJSONObject("settings").getJSONArray("vnext").getJSONObject(0)
-            .getJSONArray("users").getJSONObject(0)
-        assertEquals("xtls-rprx-vision", user.getString("flow"))
+        val settings = proxy.getJSONObject("settings")
+        assertFalse(settings.has("vnext"))
+        assertFalse(settings.has("users"))
+        assertEquals("xtls-rprx-vision", settings.getString("flow"))
 
         val reality = proxy.getJSONObject("streamSettings").getJSONObject("realitySettings")
         assertEquals("firefox", reality.getString("fingerprint"))
@@ -597,5 +610,60 @@ class ShareLinkParserTest {
         assertTrue("tcp://8.8.8.8" in serverStrings)
         assertTrue("https://1.1.1.1/dns-query" in serverStrings)
         assertTrue("https://8.8.8.8/dns-query" in serverStrings)
+    }
+
+    @Test
+    fun `emits and parses flat settings for vmess, trojan, vless, socks, and http outbounds`() {
+        val vmessRaw = Base64.getEncoder().encodeToString(
+            """{"v":"2","ps":"FlatVMess","add":"vm.example.com","port":"443","id":"11111111-2222-3333-4444-555555555555","aid":"0","scy":"aes-128-gcm","net":"ws","type":"none","host":"vm.example.com","path":"/vm","tls":"tls","sni":"vm.example.com"}"""
+                .toByteArray(StandardCharsets.UTF_8)
+        )
+        val vmessServer = ShareLinkParser.parseLine("vmess://$vmessRaw")
+        val vmessOut = XrayConfigBuilder.buildOutbound(vmessServer)
+        val vmessSettings = vmessOut.getJSONObject("settings")
+        assertFalse(vmessSettings.has("vnext"))
+        assertFalse(vmessSettings.has("users"))
+        assertFalse(vmessSettings.has("alterId"))
+        assertEquals("vm.example.com", vmessSettings.getString("address"))
+        assertEquals(443, vmessSettings.getInt("port"))
+        assertEquals("11111111-2222-3333-4444-555555555555", vmessSettings.getString("id"))
+        assertEquals("aes-128-gcm", vmessSettings.getString("security"))
+
+        val trojanServer = ShareLinkParser.parseLine("trojan://secretpass@tr.example.com:443?sni=tr.example.com#FlatTrojan")
+        val trojanOut = XrayConfigBuilder.buildOutbound(trojanServer)
+        val trojanSettings = trojanOut.getJSONObject("settings")
+        assertFalse(trojanSettings.has("servers"))
+        assertEquals("tr.example.com", trojanSettings.getString("address"))
+        assertEquals(443, trojanSettings.getInt("port"))
+        assertEquals("secretpass", trojanSettings.getString("password"))
+
+        val vlessServer = ShareLinkParser.parseLine(
+            "vless://aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee@vl.example.com:443?encryption=none&security=tls&sni=vl.example.com#FlatVless"
+        )
+        val vlessOut = XrayConfigBuilder.buildOutbound(vlessServer)
+        val socksOut = XrayConfigBuilder.buildOutbound(
+            ShareLinkParser.parseLine("socks5://suser:spass@sk.example.com:1080#FlatSocks")
+        )
+        val httpOut = XrayConfigBuilder.buildOutbound(
+            ShareLinkParser.parseLine("https://huser:hpass@ht.example.com:8443?sni=ht.example.com#FlatHttp")
+        )
+
+        val parsedServers = listOf(vmessOut, trojanOut, vlessOut, socksOut, httpOut).map { out ->
+            val res = ShareLinkParser.parseSubscriptionText(
+                JSONObject().put("outbounds", org.json.JSONArray().put(out)).toString()
+            )
+            assertEquals("Unexpected parse errors for ${out.getString("protocol")}: ${res.errors}", 0, res.errors.size)
+            assertEquals("Expected 1 server for ${out.getString("protocol")}", 1, res.servers.size)
+            res.servers.single()
+        }
+        assertEquals(VpnProtocol.VMESS, parsedServers[0].protocol)
+        assertEquals(VpnProtocol.TROJAN, parsedServers[1].protocol)
+        assertEquals(VpnProtocol.VLESS, parsedServers[2].protocol)
+        assertEquals(VpnProtocol.SOCKS, parsedServers[3].protocol)
+        assertEquals("suser", parsedServers[3].username)
+        assertEquals("spass", parsedServers[3].credential)
+        assertEquals(VpnProtocol.HTTP, parsedServers[4].protocol)
+        assertEquals("huser", parsedServers[4].username)
+        assertEquals("hpass", parsedServers[4].credential)
     }
 }
