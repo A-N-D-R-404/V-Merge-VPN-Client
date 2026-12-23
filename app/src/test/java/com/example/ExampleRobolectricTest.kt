@@ -71,8 +71,9 @@ class ExampleRobolectricTest {
       protocol = VpnProtocol.VLESS,
       host = "1.2.3.4",
       port = 443,
-      rawUri = "vless://uuid@1.2.3.4:443#Test",
-      credential = "uuid"
+      rawUri = "vless://uuid@1.2.3.4:443?security=tls#Test",
+      credential = "uuid",
+      security = "tls"
     )
     val json = XrayConfigBuilder.buildFullXrayJson(server, socksPort = 10808)
     assertFalse(json.contains("geoip:"))
@@ -2792,8 +2793,9 @@ class ExampleRobolectricTest {
       protocol = VpnProtocol.VLESS,
       host = "1.2.3.4",
       port = 443,
-      rawUri = "vless://uuid@1.2.3.4:443#Test",
-      credential = "uuid"
+      rawUri = "vless://uuid@1.2.3.4:443?security=tls#Test",
+      credential = "uuid",
+      security = "tls"
     )
     val rules = com.example.model.GeoRoutingRules(
       blockAds = true,

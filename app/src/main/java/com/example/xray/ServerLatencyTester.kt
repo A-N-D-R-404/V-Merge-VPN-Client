@@ -2,6 +2,7 @@ package com.example.xray
 
 import android.content.Context
 import android.util.Log
+import com.example.data.AppLogStore
 import com.example.model.LatencyResult
 import com.example.model.ServerConfig
 import kotlinx.coroutines.CancellationException
@@ -47,7 +48,29 @@ class ServerLatencyTester(private val context: Context) {
         const val MIN_CONCURRENT_TESTS = 1
         const val RECOMMENDED_MAX_CONCURRENT_TESTS = 10
         const val MAX_CONCURRENT_TESTS = 100
-        private const val BATCH_SIZE = MAX_CONCURRENT_TESTS
+        // Hard cap on live in-process Xray inbounds/probes regardless of logical queue size (1..100).
+        const val MAX_CONCURRENT_ENGINES = 16
+        const val MID_CONCURRENT_ENGINES = 8
+        const val MIN_CONCURRENT_ENGINES = 4
+        private const val BACKOFF_FAILURE_THRESHOLD = 3
+
+        internal fun isInfraFailureMessage(message: String?): Boolean {
+            if (message.isNullOrBlank()) return false
+            val lower = message.lowercase(java.util.Locale.ROOT)
+            return "address already in use" in lower ||
+                "connection closed" in lower ||
+                "out of memory" in lower ||
+                "oom" in lower ||
+                "too many open files" in lower ||
+                "resource temporarily unavailable" in lower ||
+                "cannot assign requested address" in lower
+        }
+
+        internal fun nextBackoffEngines(current: Int): Int = when {
+            current > MID_CONCURRENT_ENGINES -> MID_CONCURRENT_ENGINES
+            current > MIN_CONCURRENT_ENGINES -> MIN_CONCURRENT_ENGINES
+            else -> current
+        }
 
         fun isValidTestUrl(raw: String): Boolean {
             val trimmed = raw.trim()
@@ -125,6 +148,43 @@ class ServerLatencyTester(private val context: Context) {
         }
     }
 
+    private class AdaptiveEngineBudget(initialEngines: Int) {
+        private val lock = Any()
+        private var currentEngines: Int = initialEngines.coerceAtLeast(MIN_CONCURRENT_TESTS)
+        private var consecutiveInfraFailures: Int = 0
+
+        fun currentLimit(): Int = synchronized(lock) { currentEngines }
+
+        fun recordSuccess() {
+            synchronized(lock) {
+                consecutiveInfraFailures = 0
+            }
+        }
+
+        fun recordInfraFailure(reason: String?) {
+            val transition: Pair<Int, Int>? = synchronized(lock) {
+                consecutiveInfraFailures++
+                if (consecutiveInfraFailures < BACKOFF_FAILURE_THRESHOLD) return@synchronized null
+                consecutiveInfraFailures = 0
+                val next = nextBackoffEngines(currentEngines)
+                if (next < currentEngines) {
+                    val prev = currentEngines
+                    currentEngines = next
+                    prev to next
+                } else {
+                    null
+                }
+            }
+            if (transition != null) {
+                val (prev, next) = transition
+                AppLogStore.warn(
+                    "PING",
+                    "Adaptive backoff: maxConcurrentEngines $prev -> $next (${reason.orEmpty().ifBlank { "infra failure" }})"
+                )
+            }
+        }
+    }
+
     suspend fun testServers(
         servers: List<ServerConfig>,
         concurrentTests: Int = DEFAULT_CONCURRENT_TESTS,
@@ -134,18 +194,29 @@ class ServerLatencyTester(private val context: Context) {
     ) = withContext(Dispatchers.IO) {
         if (servers.isEmpty()) return@withContext
 
-        val effectiveConcurrency = concurrentTests.coerceIn(MIN_CONCURRENT_TESTS, MAX_CONCURRENT_TESTS)
+        val maxConcurrentChecks = concurrentTests.coerceIn(MIN_CONCURRENT_TESTS, MAX_CONCURRENT_TESTS)
+        val initialEngines = maxConcurrentChecks.coerceAtMost(MAX_CONCURRENT_ENGINES)
+        val budget = AdaptiveEngineBudget(initialEngines)
+        AppLogStore.info(
+            "PING",
+            "Effective limits: maxConcurrentChecks=$maxConcurrentChecks, maxConcurrentEngines=$initialEngines"
+        )
 
         coreMutex.withLock {
             LibXrayBridge.initContext(context)
             val datDir = File(context.filesDir, "xray_dat").apply { mkdirs() }.absolutePath
-            val semaphore = Semaphore(effectiveConcurrency)
 
-            for (batch in servers.chunked(BATCH_SIZE)) {
+            var offset = 0
+            while (offset < servers.size) {
+                val batchSize = budget.currentLimit()
+                val end = (offset + batchSize).coerceAtMost(servers.size)
+                val batch = servers.subList(offset, end)
+                offset = end
                 runBatchWithBisect(
                     batch = batch,
                     datDir = datDir,
-                    semaphore = semaphore,
+                    semaphore = Semaphore(batchSize),
+                    budget = budget,
                     testUrl = testUrl,
                     onServerStarted = onServerStarted,
                     onServerFinished = onServerFinished
@@ -158,6 +229,7 @@ class ServerLatencyTester(private val context: Context) {
         batch: List<ServerConfig>,
         datDir: String,
         semaphore: Semaphore,
+        budget: AdaptiveEngineBudget,
         testUrl: String,
         onServerStarted: (String) -> Unit,
         onServerFinished: (String, LatencyResult) -> Unit
@@ -166,10 +238,26 @@ class ServerLatencyTester(private val context: Context) {
 
         val validServers = mutableListOf<ServerConfig>()
         for (server in batch) {
-            val buildOk = runCatching { XrayConfigBuilder.buildOutbound(server) }.isSuccess
-            if (buildOk) {
+            if (XrayConfigBuilder.isInsecureVlessDisallowed(server)) {
+                AppLogStore.info(
+                    "PING",
+                    "SKIP (vless without encryption): ${server.name} (${server.host}:${server.port})"
+                )
+                runCatching {
+                    Log.i(TAG, "SKIP (vless without encryption): ${server.name} (${server.host}:${server.port})")
+                }
+                onServerStarted(server.id)
+                onServerFinished(server.id, LatencyResult.Timeout)
+                continue
+            }
+            val buildResult = runCatching { XrayConfigBuilder.buildOutbound(server) }
+            if (buildResult.isSuccess) {
                 validServers.add(server)
             } else {
+                AppLogStore.warn(
+                    "PING",
+                    "SKIP (invalid outbound): ${server.name} (${buildResult.exceptionOrNull()?.message ?: "build error"})"
+                )
                 onServerStarted(server.id)
                 onServerFinished(server.id, LatencyResult.Timeout)
             }
@@ -179,16 +267,18 @@ class ServerLatencyTester(private val context: Context) {
         if (validServers.size == 1) {
             val server = validServers.first()
             onServerStarted(server.id)
-            val res = testSingleServerLocked(server, testUrl)
+            val res = testSingleServerLocked(server, testUrl, budget)
             onServerFinished(server.id, res)
             return
         }
 
         val ports = LibXrayBridge.allocateFreePorts(validServers.size)
         if (ports.size < validServers.size) {
+            LibXrayBridge.releasePorts(ports)
+            budget.recordInfraFailure("unable to allocate ${validServers.size} free ports")
             for (server in validServers) {
                 onServerStarted(server.id)
-                val res = testSingleServerLocked(server, testUrl)
+                val res = testSingleServerLocked(server, testUrl, budget)
                 onServerFinished(server.id, res)
             }
             return
@@ -200,48 +290,63 @@ class ServerLatencyTester(private val context: Context) {
         }.getOrNull()
 
         if (batchJson == null) {
+            LibXrayBridge.releasePorts(ports)
             val mid = validServers.size / 2
-            runBatchWithBisect(validServers.take(mid), datDir, semaphore, testUrl, onServerStarted, onServerFinished)
-            runBatchWithBisect(validServers.drop(mid), datDir, semaphore, testUrl, onServerStarted, onServerFinished)
+            runBatchWithBisect(validServers.take(mid), datDir, semaphore, budget, testUrl, onServerStarted, onServerFinished)
+            runBatchWithBisect(validServers.drop(mid), datDir, semaphore, budget, testUrl, onServerStarted, onServerFinished)
             return
         }
 
-        if (LibXrayBridge.isRunning()) LibXrayBridge.stopXray()
-        LibXrayBridge.clearSocketProtector()
-
-        val startResult = LibXrayBridge.startXrayFromJson(datDir, batchJson)
-        if (!startResult.success) {
-            runCatching {
-                Log.w(TAG, "Batch Xray start failed for ${validServers.size} nodes (${startResult.error}); bisecting")
-            }
-            val mid = validServers.size / 2
-            runBatchWithBisect(validServers.take(mid), datDir, semaphore, testUrl, onServerStarted, onServerFinished)
-            runBatchWithBisect(validServers.drop(mid), datDir, semaphore, testUrl, onServerStarted, onServerFinished)
-            return
-        }
-
+        var shouldBisect = false
         try {
-            waitForLocalPort(ports.first())
-            coroutineScope {
-                batchEntries.map { (server, port) ->
-                    async {
-                        semaphore.withPermit {
-                            onServerStarted(server.id)
-                            val ready = waitForLocalPort(port)
-                            val result = if (ready) {
-                                measureHttpThroughSocks5(port, server.name, testUrl)
-                            } else {
-                                LatencyResult.Timeout
+            if (LibXrayBridge.isRunning()) LibXrayBridge.stopXrayAndWait()
+            LibXrayBridge.clearSocketProtector()
+
+            val startResult = LibXrayBridge.startXrayFromJson(datDir, batchJson)
+            if (!startResult.success) {
+                runCatching {
+                    Log.w(TAG, "Batch Xray start failed for ${validServers.size} nodes (${startResult.error}); bisecting")
+                }
+                if (isInfraFailureMessage(startResult.error)) {
+                    budget.recordInfraFailure(startResult.error)
+                }
+                shouldBisect = true
+            } else {
+                waitForLocalPort(ports.first())
+                coroutineScope {
+                    batchEntries.map { (server, port) ->
+                        async {
+                            semaphore.withPermit {
+                                onServerStarted(server.id)
+                                val ready = waitForLocalPort(port)
+                                val result = if (ready) {
+                                    measureHttpThroughSocks5(
+                                        socksPort = port,
+                                        serverName = server.name,
+                                        testUrl = testUrl,
+                                        budget = budget
+                                    )
+                                } else {
+                                    LatencyResult.Timeout
+                                }
+                                onServerFinished(server.id, result)
                             }
-                            onServerFinished(server.id, result)
                         }
-                    }
-                }.awaitAll()
+                    }.awaitAll()
+                }
             }
         } finally {
+            // Always stop Xray and wait before recycling the reserved local SOCKS ports.
             withContext(NonCancellable) {
-                if (LibXrayBridge.isRunning()) LibXrayBridge.stopXray()
+                if (LibXrayBridge.isRunning()) LibXrayBridge.stopXrayAndWait()
+                LibXrayBridge.releasePorts(ports)
             }
+        }
+
+        if (shouldBisect) {
+            val mid = validServers.size / 2
+            runBatchWithBisect(validServers.take(mid), datDir, semaphore, budget, testUrl, onServerStarted, onServerFinished)
+            runBatchWithBisect(validServers.drop(mid), datDir, semaphore, budget, testUrl, onServerStarted, onServerFinished)
         }
     }
 
@@ -266,15 +371,28 @@ class ServerLatencyTester(private val context: Context) {
 
     private suspend fun testSingleServerLocked(
         server: ServerConfig,
-        testUrl: String = DEFAULT_TEST_URL
+        testUrl: String = DEFAULT_TEST_URL,
+        budget: AdaptiveEngineBudget? = null
     ): LatencyResult {
+        if (XrayConfigBuilder.isInsecureVlessDisallowed(server)) {
+            AppLogStore.info(
+                "PING",
+                "SKIP (vless without encryption): ${server.name} (${server.host}:${server.port})"
+            )
+            runCatching {
+                Log.i(TAG, "SKIP (vless without encryption): ${server.name} (${server.host}:${server.port})")
+            }
+            return LatencyResult.Timeout
+        }
+        var allocatedPort: Int? = null
         return try {
             LibXrayBridge.initContext(context)
             val datDir = File(context.filesDir, "xray_dat").apply { mkdirs() }.absolutePath
             val socksPort = LibXrayBridge.allocateFreePort(10808)
+            allocatedPort = socksPort
             val xrayJson = XrayConfigBuilder.buildUrlTestXrayJson(server = server, socksPort = socksPort)
 
-            if (LibXrayBridge.isRunning()) LibXrayBridge.stopXray()
+            if (LibXrayBridge.isRunning()) LibXrayBridge.stopXrayAndWait()
             LibXrayBridge.clearSocketProtector()
 
             val startResult = LibXrayBridge.startXrayFromJson(datDir, xrayJson)
@@ -282,27 +400,32 @@ class ServerLatencyTester(private val context: Context) {
                 runCatching {
                     Log.w(TAG, "Single test Xray start failed for ${server.name}: ${startResult.error}")
                 }
+                if (isInfraFailureMessage(startResult.error)) {
+                    budget?.recordInfraFailure(startResult.error)
+                }
                 return LatencyResult.Timeout
             }
 
-            try {
-                if (!waitForLocalPort(socksPort)) {
-                    runCatching {
-                        Log.w(TAG, "Local SOCKS5 port $socksPort did not open in time for ${server.name}")
-                    }
-                    return LatencyResult.Timeout
+            if (!waitForLocalPort(socksPort)) {
+                runCatching {
+                    Log.w(TAG, "Local SOCKS5 port $socksPort did not open in time for ${server.name}")
                 }
-                measureHttpThroughSocks5(socksPort, server.name, testUrl)
-            } finally {
-                withContext(NonCancellable) {
-                    if (LibXrayBridge.isRunning()) LibXrayBridge.stopXray()
-                }
+                return LatencyResult.Timeout
             }
+            measureHttpThroughSocks5(socksPort, server.name, testUrl, budget)
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
             runCatching { Log.w(TAG, "Latency test error for ${server.name}: ${e.message}") }
+            if (isInfraFailureMessage(e.message)) {
+                budget?.recordInfraFailure(e.message)
+            }
             LatencyResult.Timeout
+        } finally {
+            withContext(NonCancellable) {
+                if (LibXrayBridge.isRunning()) LibXrayBridge.stopXrayAndWait()
+                allocatedPort?.let { LibXrayBridge.releasePorts(listOf(it)) }
+            }
         }
     }
 
@@ -357,18 +480,20 @@ class ServerLatencyTester(private val context: Context) {
     private suspend fun measureHttpThroughSocks5(
         socksPort: Int,
         serverName: String,
-        testUrl: String = DEFAULT_TEST_URL
+        testUrl: String = DEFAULT_TEST_URL,
+        budget: AdaptiveEngineBudget? = null
     ): LatencyResult {
         // Match v2rayNG's real-delay check: verify end-to-end HTTP reachability
         // through the proxy outbound without a separate blocking DNS probe.
         val client = buildSocks5Client(socksPort)
-        return probeSingleUrl(client, testUrl, label = serverName)
+        return probeSingleUrl(client, testUrl, label = serverName, budget = budget)
     }
 
     private suspend fun probeSingleUrl(
         client: OkHttpClient,
         url: String,
-        label: String
+        label: String,
+        budget: AdaptiveEngineBudget? = null
     ): LatencyResult {
         val trimmed = url.trim()
         val targetUrl = if (trimmed.isEmpty()) DEFAULT_TEST_URL else normalizeTestUrl(trimmed)
@@ -380,9 +505,17 @@ class ServerLatencyTester(private val context: Context) {
             .header("Connection", "close")
             .build()
         return when (val outcome = executeTimedRequest(client, request, label = label)) {
-            is ProbeAttemptOutcome.Success -> LatencyResult.Success(outcome.latencyMs)
-            is ProbeAttemptOutcome.UnexpectedHttpStatus,
-            is ProbeAttemptOutcome.NetworkFailure -> LatencyResult.Timeout
+            is ProbeAttemptOutcome.Success -> {
+                budget?.recordSuccess()
+                LatencyResult.Success(outcome.latencyMs)
+            }
+            is ProbeAttemptOutcome.UnexpectedHttpStatus -> LatencyResult.Timeout
+            is ProbeAttemptOutcome.NetworkFailure -> {
+                if (isInfraFailureMessage(outcome.message)) {
+                    budget?.recordInfraFailure(outcome.message)
+                }
+                LatencyResult.Timeout
+            }
         }
     }
 

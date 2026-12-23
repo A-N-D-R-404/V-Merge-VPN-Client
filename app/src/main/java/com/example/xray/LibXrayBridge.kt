@@ -33,6 +33,8 @@ object LibXrayBridge {
     private const val ENV_XRAY_ASSET_DIR = "xray.location.asset"
     private const val ENV_XRAY_ASSET_DIR_ALT = "XRAY_LOCATION_ASSET"
     private val stderrFilterInstalled = AtomicBoolean(false)
+    private val portLock = Any()
+    private val inUsePorts = mutableSetOf<Int>()
 
     fun initContext(context: Context) {
         AppLogStore.init(context)
@@ -124,36 +126,54 @@ object LibXrayBridge {
         return allocateFreePorts(1).firstOrNull() ?: defaultPort
     }
 
+    /**
+     * Thread-safe port allocator backed by an in-use reservation set.
+     * Callers MUST invoke [releasePorts] only after the Xray engine stops.
+     */
     fun allocateFreePorts(count: Int): List<Int> {
         if (count <= 0) return emptyList()
-        val allocated = linkedSetOf<Int>()
-        runCatching {
-            val payload = JSONObject().put("count", count)
-            val decoded = invokeMethod(METHOD_GET_FREE_PORTS, payload)
-            if (decoded.success && decoded.data.isNotBlank()) {
-                val obj = JSONObject(decoded.data)
-                val ports = obj.optJSONArray("ports")
-                if (ports != null) {
-                    for (i in 0 until ports.length()) {
-                        val p = ports.optInt(i, -1)
-                        if (p in 1..65535) {
-                            allocated.add(p)
+        synchronized(portLock) {
+            val allocated = linkedSetOf<Int>()
+            runCatching {
+                val payload = JSONObject().put("count", count)
+                val decoded = invokeMethod(METHOD_GET_FREE_PORTS, payload)
+                if (decoded.success && decoded.data.isNotBlank()) {
+                    val obj = JSONObject(decoded.data)
+                    val ports = obj.optJSONArray("ports")
+                    if (ports != null) {
+                        for (i in 0 until ports.length()) {
+                            val p = ports.optInt(i, -1)
+                            if (p in 1..65535 && p !in inUsePorts) {
+                                allocated.add(p)
+                            }
                         }
                     }
                 }
             }
+            var attempts = 0
+            val maxAttempts = count * 8 + 16
+            while (allocated.size < count && attempts < maxAttempts) {
+                attempts++
+                val fallbackPort = runCatching {
+                    java.net.ServerSocket(0).use { it.localPort }
+                }.getOrNull() ?: continue
+                if (fallbackPort in 1..65535 && fallbackPort !in inUsePorts) {
+                    allocated.add(fallbackPort)
+                }
+            }
+            inUsePorts.addAll(allocated)
+            return allocated.toList()
         }
-        var attempts = 0
-        val maxAttempts = count * 4 + 8
-        while (allocated.size < count && attempts < maxAttempts) {
-            attempts++
-            val fallbackPort = runCatching {
-                java.net.ServerSocket(0).use { it.localPort }
-            }.getOrNull() ?: continue
-            allocated.add(fallbackPort)
-        }
-        return allocated.toList()
     }
+
+    fun releasePorts(ports: Collection<Int>) {
+        if (ports.isEmpty()) return
+        synchronized(portLock) {
+            inUsePorts.removeAll(ports.toSet())
+        }
+    }
+
+    internal fun reservedPortCount(): Int = synchronized(portLock) { inUsePorts.size }
 
     internal fun injectAssetDirIntoConfigJson(configJson: String, datDir: String): String {
         if (datDir.isBlank()) return configJson
@@ -211,6 +231,18 @@ object LibXrayBridge {
             invokeMethod(METHOD_STOP_XRAY)
         }.getOrElse { e ->
             LibXrayCallResult(success = false, error = e.message ?: "Failed to stop Xray core")
+        }
+    }
+
+    /**
+     * Stops Xray-core and waits briefly for the runtime state to report stopped
+     * before callers recycle local SOCKS ports.
+     */
+    fun stopXrayAndWait(timeoutMs: Long = 1500L) {
+        stopXray()
+        val deadlineNs = System.nanoTime() + timeoutMs * 1_000_000L
+        while (isRunning() && System.nanoTime() < deadlineNs) {
+            runCatching { Thread.sleep(25L) }
         }
     }
 

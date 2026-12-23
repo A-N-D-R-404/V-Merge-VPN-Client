@@ -214,6 +214,57 @@ object XrayConfigBuilder {
         }
     }
 
+    /**
+     * Pure in-memory check (no DNS lookup) for RFC1918, loopback, link-local,
+     * IPv6 ULA/loopback/link-local, and IPv4-mapped IPv6 private literals.
+     */
+    internal fun isPrivateIpAddress(host: String): Boolean {
+        val cleaned = host.trim()
+            .removePrefix("[")
+            .removeSuffix("]")
+            .substringBefore('%')
+            .lowercase(java.util.Locale.ROOT)
+        if (cleaned.isEmpty()) return false
+
+        if (cleaned.contains(':')) {
+            if (cleaned == "::1" || cleaned == "0:0:0:0:0:0:0:1") return true
+            if (cleaned.startsWith("::ffff:")) {
+                val mappedIpv4 = cleaned.removePrefix("::ffff:")
+                return if (!mappedIpv4.contains(':')) isPrivateIpAddress(mappedIpv4) else false
+            }
+            val firstGroup = cleaned.substringBefore(':')
+            val firstHextet = firstGroup.toIntOrNull(16) ?: return false
+            // fc00::/7 (ULA) and fe80::/10 (link-local)
+            return (firstHextet and 0xFE00) == 0xFC00 || (firstHextet and 0xFFC0) == 0xFE80
+        }
+
+        val parts = cleaned.split('.')
+        if (parts.size != 4) return false
+        val octets = parts.map { it.toIntOrNull() ?: return false }
+        if (octets.any { it !in 0..255 }) return false
+        val (a, b) = octets
+        return a == 10 ||
+            (a == 172 && b in 16..31) ||
+            (a == 192 && b == 168) ||
+            a == 127 ||
+            (a == 169 && b == 254)
+    }
+
+    /**
+     * Xray-core v24.11.30+ rejects VLESS outbounds with security=none and no encryption
+     * when the server address is a public IP literal (private IPs and domains are permitted).
+     */
+    fun isInsecureVlessDisallowed(server: ServerConfig): Boolean {
+        if (server.protocol != VpnProtocol.VLESS) return false
+        val security = normalizeSecurity(server.security, fallback = "none")
+        if (security != "none") return false
+        val encryption = server.encryption.trim().lowercase(java.util.Locale.ROOT)
+        val hasEncryption = encryption.isNotEmpty() && encryption != "none"
+        if (hasEncryption) return false
+        val host = server.host.trim()
+        return isIpAddressLiteral(host) && !isPrivateIpAddress(host)
+    }
+
     private fun buildMainSocksInbound(
         tag: String,
         socksPort: Int,
@@ -459,6 +510,10 @@ object XrayConfigBuilder {
     }
 
     private fun buildVlessOutbound(server: ServerConfig): JSONObject {
+        // Do not emit "encryption": "none" for public-IP plaintext VLESS — newer Xray-core rejects it.
+        require(!isInsecureVlessDisallowed(server)) {
+            "SKIP (vless without encryption): ${server.host.trim()}:${server.port}"
+        }
         val network = normalizeNetwork(server.network)
         val security = normalizeSecurity(server.security, fallback = "none")
         val canUseFlow = (network == "tcp") &&

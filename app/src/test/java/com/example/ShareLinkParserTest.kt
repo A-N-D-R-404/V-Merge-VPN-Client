@@ -666,4 +666,65 @@ class ShareLinkParserTest {
         assertEquals("huser", parsedServers[4].username)
         assertEquals("hpass", parsedServers[4].credential)
     }
+
+    @Test
+    fun `rejects plaintext VLESS on public IP while allowing private IPs, domains, TLS, and Reality`() {
+        val publicPlain = com.example.model.ServerConfig(
+            id = "v_pub",
+            name = "PublicPlain",
+            protocol = VpnProtocol.VLESS,
+            host = "185.100.87.10",
+            port = 443,
+            rawUri = "vless://11111111-1111-1111-1111-111111111111@185.100.87.10:443?security=none#PublicPlain",
+            credential = "11111111-1111-1111-1111-111111111111",
+            security = "none",
+            encryption = "none"
+        )
+        assertTrue(XrayConfigBuilder.isInsecureVlessDisallowed(publicPlain))
+        val err = runCatching { XrayConfigBuilder.buildOutbound(publicPlain) }.exceptionOrNull()
+        assertTrue(err is IllegalArgumentException)
+        assertTrue(err!!.message.orEmpty().contains("SKIP (vless without encryption)"))
+
+        val publicIpv6Plain = publicPlain.copy(host = "2001:db8::1")
+        assertTrue(XrayConfigBuilder.isInsecureVlessDisallowed(publicIpv6Plain))
+
+        listOf("10.0.0.1", "172.16.5.4", "172.31.255.254", "192.168.1.10", "127.0.0.1", "::1", "fd00::1", "fe80::1").forEach { priv ->
+            assertTrue("Expected private IP: $priv", XrayConfigBuilder.isPrivateIpAddress(priv))
+            assertFalse(XrayConfigBuilder.isInsecureVlessDisallowed(publicPlain.copy(host = priv)))
+        }
+        assertFalse(XrayConfigBuilder.isPrivateIpAddress("172.32.0.1"))
+        assertFalse(XrayConfigBuilder.isPrivateIpAddress("8.8.8.8"))
+
+        // Domains, TLS, Reality, and non-none encryption remain allowed.
+        assertFalse(XrayConfigBuilder.isInsecureVlessDisallowed(publicPlain.copy(host = "edge.example.com")))
+        assertFalse(XrayConfigBuilder.isInsecureVlessDisallowed(publicPlain.copy(security = "tls")))
+        assertFalse(XrayConfigBuilder.isInsecureVlessDisallowed(publicPlain.copy(security = "reality")))
+        assertFalse(XrayConfigBuilder.isInsecureVlessDisallowed(publicPlain.copy(encryption = "mlkem768x25519plus.native.0rtt.abc")))
+    }
+
+    @Test
+    fun `validates engine concurrency caps, adaptive backoff sequence, and port allocator reservations`() {
+        assertEquals(16, com.example.xray.ServerLatencyTester.MAX_CONCURRENT_ENGINES)
+        assertEquals(8, com.example.xray.ServerLatencyTester.nextBackoffEngines(16))
+        assertEquals(4, com.example.xray.ServerLatencyTester.nextBackoffEngines(8))
+        assertEquals(4, com.example.xray.ServerLatencyTester.nextBackoffEngines(4))
+
+        assertTrue(com.example.xray.ServerLatencyTester.isInfraFailureMessage("bind: address already in use"))
+        assertTrue(com.example.xray.ServerLatencyTester.isInfraFailureMessage("EOF: connection closed"))
+        assertTrue(com.example.xray.ServerLatencyTester.isInfraFailureMessage("Out of memory (OOM)"))
+        assertFalse(com.example.xray.ServerLatencyTester.isInfraFailureMessage("404 Not Found"))
+
+        val firstBatch = com.example.xray.LibXrayBridge.allocateFreePorts(3)
+        val secondBatch = com.example.xray.LibXrayBridge.allocateFreePorts(3)
+        try {
+            assertEquals(3, firstBatch.size)
+            assertEquals(3, secondBatch.size)
+            assertTrue("Reserved ports must not overlap", (firstBatch.toSet() intersect secondBatch.toSet()).isEmpty())
+            assertTrue(com.example.xray.LibXrayBridge.reservedPortCount() >= 6)
+        } finally {
+            com.example.xray.LibXrayBridge.releasePorts(firstBatch)
+            com.example.xray.LibXrayBridge.releasePorts(secondBatch)
+        }
+        assertEquals(0, com.example.xray.LibXrayBridge.reservedPortCount())
+    }
 }
