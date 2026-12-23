@@ -30,27 +30,17 @@ jobs:
           yes | $ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null 2>&1 || true
           $ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" > /dev/null 2>&1 || true
 
-      - name: Download libXray AAR
-        run: |
-          mkdir -p app/libs
-          curl -L -o /tmp/libXray-android.zip \
-            "https://github.com/XTLS/libXray/releases/download/v26.11.9/libXray-android.zip"
-          unzip -j /tmp/libXray-android.zip "*.aar" -d /tmp/libxray
-          cp /tmp/libxray/libXray.aar app/libs/libXray-26.11.9.aar
-
       - name: Decode Keystore
         run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > release.jks
 
-      # Авто-версия: 1.0, 1.1, 1.2 ... (каждая сборка = +1)
       - name: Set auto version
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF_NAME#v}"
-            CODE="${{ github.run_number }}"
           else
             VER="1.${{ github.run_number }}"
-            CODE="${{ github.run_number }}"
           fi
+          CODE="${{ github.run_number }}"
           echo "VERSION_NAME=$VER" >> $GITHUB_ENV
           echo "VERSION_CODE=$CODE" >> $GITHUB_ENV
           echo "### Version: $VER (code $CODE)" >> $GITHUB_STEP_SUMMARY
@@ -97,6 +87,5 @@ jobs:
             **Версия:** ${{ env.VERSION_NAME }} (code ${{ env.VERSION_CODE }})
           files: |
             app/build/outputs/apk/release/*.apk
-          generate_release_notes: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
