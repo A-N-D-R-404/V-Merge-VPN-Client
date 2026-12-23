@@ -2,6 +2,7 @@ package com.example.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -85,6 +86,7 @@ fun LogsSettingsCard(
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = colors.surface,
+        border = BorderStroke(1.dp, colors.border),
         modifier = modifier
             .fillMaxWidth()
             .testTag("logs_settings_card")
@@ -216,6 +218,7 @@ fun LogsSettingsCard(
                     .heightIn(min = 160.dp, max = 340.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(colors.surfaceElevated)
+                    .border(1.dp, colors.border, RoundedCornerShape(14.dp))
                     .padding(12.dp)
                     .testTag("logs_viewer_container")
             ) {

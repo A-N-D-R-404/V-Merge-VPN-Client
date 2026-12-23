@@ -5,8 +5,10 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -150,7 +152,7 @@ internal fun ServerFilterBar(
                     shape = RoundedCornerShape(22.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = colors.greenPrimary,
-                        unfocusedBorderColor = Color.Transparent,
+                        unfocusedBorderColor = colors.border,
                         focusedContainerColor = colors.surface,
                         unfocusedContainerColor = colors.surface,
                         focusedTextColor = colors.textPrimary,
@@ -164,6 +166,10 @@ internal fun ServerFilterBar(
                     onClick = onTestAllClick,
                     enabled = filteredCount > 0 || uiState.isTestingAll,
                     shape = CircleShape,
+                    border = BorderStroke(
+                        1.dp,
+                        if (uiState.isTestingAll) colors.red.copy(alpha = 0.55f) else colors.border
+                    ),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (uiState.isTestingAll) colors.redSubtle else colors.surface,
                         contentColor = if (uiState.isTestingAll) colors.red else colors.textEmphasis,
@@ -254,7 +260,12 @@ internal fun ServerFilterBar(
                         containerColor = colors.surface,
                         labelColor = colors.textSecondary
                     ),
-                    border = null
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = uiState.protocolFilter == null,
+                        borderColor = colors.border,
+                        selectedBorderColor = colors.greenPrimary.copy(alpha = 0.6f)
+                    )
                 )
                 nonZeroProtocols.forEach { protocol ->
                     val count = protocolCounts[protocol] ?: 0
@@ -279,7 +290,12 @@ internal fun ServerFilterBar(
                             containerColor = colors.surface,
                             labelColor = protoColor.copy(alpha = 0.90f)
                         ),
-                        border = null
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = selected,
+                            borderColor = colors.border,
+                            selectedBorderColor = protoColor.copy(alpha = 0.65f)
+                        )
                     )
                 }
             }
@@ -312,7 +328,12 @@ internal fun ServerFilterBar(
                         containerColor = colors.surface,
                         labelColor = colors.textSecondary
                     ),
-                    border = null
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = uiState.countryFilter == null,
+                        borderColor = colors.border,
+                        selectedBorderColor = colors.blueAccent.copy(alpha = 0.6f)
+                    )
                 )
                 countryCounts.forEach { (countryName, count) ->
                     if (count > 0) {
@@ -336,7 +357,12 @@ internal fun ServerFilterBar(
                                 containerColor = colors.surface,
                                 labelColor = colors.textPrimary
                             ),
-                            border = null
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = colors.border,
+                                selectedBorderColor = colors.blueAccent.copy(alpha = 0.6f)
+                            )
                         )
                     }
                 }
@@ -355,6 +381,7 @@ internal fun TestAllProgressBanner(
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = colors.surface,
+        border = BorderStroke(1.dp, colors.border),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -411,7 +438,8 @@ internal fun RepoListHeaderBar(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
-        color = colors.surface
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.border)
     ) {
         FlowRow(
             modifier = Modifier
@@ -486,6 +514,7 @@ internal fun CountryResolutionBanner(uiState: MainUiState) {
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = colors.surface,
+        border = BorderStroke(1.dp, colors.border),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("country_resolving_banner")
@@ -567,6 +596,7 @@ internal fun ServerListCollapseHeader(
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = colors.surface,
+        border = BorderStroke(1.dp, colors.border),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
@@ -659,6 +689,13 @@ internal fun RepoServerRow(
         else -> colors.surface
     }
 
+    val rowBorder = when {
+        isCheckedForDeletion -> colors.red.copy(alpha = 0.6f)
+        isActiveTunnel -> colors.greenPrimary.copy(alpha = 0.65f)
+        isSelected -> colors.greenPrimary.copy(alpha = 0.4f)
+        else -> colors.border
+    }
+
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -669,7 +706,8 @@ internal fun RepoServerRow(
             )
             .testTag("server_card_${server.id}"),
         shape = RoundedCornerShape(20.dp),
-        color = rowBg
+        color = rowBg,
+        border = BorderStroke(1.dp, rowBorder)
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             val fontScale = LocalDensity.current.fontScale
@@ -814,7 +852,8 @@ internal fun InfoTagChip(
 ) {
     Surface(
         shape = CircleShape,
-        color = bg
+        color = bg,
+        border = BorderStroke(1.dp, fg.copy(alpha = 0.35f))
     ) {
         Text(
             text = text,
@@ -856,7 +895,8 @@ internal fun ProtocolBadge(protocol: VpnProtocol) {
     val accent = protocolAccentColor(protocol)
     Surface(
         shape = CircleShape,
-        color = accent.copy(alpha = 0.16f)
+        color = accent.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.42f))
     ) {
         Text(
             text = label,
@@ -880,6 +920,7 @@ internal fun LatencyBadge(latencyResult: LatencyResult) {
             Surface(
                 shape = CircleShape,
                 color = bg,
+                border = BorderStroke(1.dp, fg.copy(alpha = 0.4f)),
                 modifier = Modifier.testTag("latency_badge")
             ) {
                 Text(
@@ -894,6 +935,7 @@ internal fun LatencyBadge(latencyResult: LatencyResult) {
             Surface(
                 shape = CircleShape,
                 color = colors.redSubtle,
+                border = BorderStroke(1.dp, colors.red.copy(alpha = 0.45f)),
                 modifier = Modifier.testTag("latency_timeout_badge")
             ) {
                 Text(
@@ -919,7 +961,8 @@ internal fun SelectionActionBar(
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = colors.surface,
-        tonalElevation = 2.dp,
+        border = BorderStroke(1.dp, colors.border),
+        tonalElevation = 0.dp,
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -1056,6 +1099,7 @@ internal fun StatusBanners(
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = colors.blueAccent.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, colors.blueAccent.copy(alpha = 0.4f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("geo_update_banner")
@@ -1171,6 +1215,7 @@ internal fun StatusBanners(
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = colors.redSubtle,
+                border = BorderStroke(1.dp, colors.red.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("kill_switch_status_banner")
@@ -1202,6 +1247,7 @@ internal fun StatusBanners(
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = bg,
+                border = BorderStroke(1.dp, fg.copy(alpha = 0.42f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -1240,6 +1286,7 @@ internal fun StatusBanners(
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = colors.redSubtle,
+                border = BorderStroke(1.dp, colors.red.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("fetch_error_banner")
@@ -1347,6 +1394,7 @@ internal fun StatusBanners(
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = colors.yellowSubtle,
+                border = BorderStroke(1.dp, colors.yellow.copy(alpha = 0.4f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("invalid_configs_banner")
@@ -1471,6 +1519,7 @@ private fun ParseErrorRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(colors.surface)
+            .border(1.dp, colors.border, RoundedCornerShape(14.dp))
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
@@ -1503,7 +1552,8 @@ internal fun EmptyServerState(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
-        color = colors.surface
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.border)
     ) {
         Column(
             modifier = Modifier
@@ -1515,7 +1565,7 @@ internal fun EmptyServerState(
             Icon(
                 imageVector = Icons.Outlined.Dns,
                 contentDescription = null,
-                tint = colors.textSecondary,
+                tint = colors.greenText,
                 modifier = Modifier.size(34.dp)
             )
             Text(
@@ -1554,6 +1604,7 @@ internal fun EmptyServerState(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = stringResource(R.string.action_refresh),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                         maxLines = 2,
                         textAlign = TextAlign.Center
                     )
@@ -1574,13 +1625,14 @@ internal fun TopHeaderActionsBlock(
             onClick = onRefresh,
             enabled = !uiState.isLoading,
             shape = CircleShape,
+            border = BorderStroke(1.dp, colors.border),
             colors = ButtonDefaults.buttonColors(
                 containerColor = colors.surface,
                 contentColor = colors.textEmphasis,
-                disabledContainerColor = colors.surface.copy(alpha = 0.65f),
+                disabledContainerColor = colors.surface.copy(alpha = 0.82f),
                 disabledContentColor = colors.textSecondary
             ),
-            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 50.dp)
@@ -1589,14 +1641,13 @@ internal fun TopHeaderActionsBlock(
             Text(
                 text = stringResource(R.string.action_refresh),
                 style = MaterialTheme.typography.labelLarge,
-                maxLines = 2,
-                textAlign = TextAlign.Center,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.width(8.dp))
             if (uiState.isLoading) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(16.dp),
                     strokeWidth = 2.dp,
                     color = colors.greenText
                 )
@@ -1613,6 +1664,7 @@ internal fun TopHeaderActionsBlock(
         Surface(
             shape = RoundedCornerShape(18.dp),
             color = colors.surface,
+            border = BorderStroke(1.dp, colors.border),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("repo_update_info_banner")
@@ -1628,12 +1680,13 @@ internal fun TopHeaderActionsBlock(
                     tint = colors.greenText,
                     modifier = Modifier.size(16.dp)
                 )
+                val statusText = if (!uiState.repoUpdatedAtText.isNullOrBlank()) {
+                    stringResource(R.string.label_repo_updated_at, uiState.repoUpdatedAtText)
+                } else {
+                    stringResource(R.string.label_repo_updated_unknown)
+                }
                 Text(
-                    text = if (!uiState.repoUpdatedAtText.isNullOrBlank()) {
-                        stringResource(R.string.label_repo_updated_at, uiState.repoUpdatedAtText)
-                    } else {
-                        stringResource(R.string.label_repo_updated_unknown)
-                    },
+                    text = statusText,
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.textPrimary,
                     maxLines = 3,

@@ -82,6 +82,7 @@ internal fun HyperOsGroupedCard(
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = colors.surface,
+        border = BorderStroke(1.dp, colors.border),
         tonalElevation = 0.dp,
         modifier = modifier.fillMaxWidth()
     ) {
@@ -120,6 +121,10 @@ internal fun SectionHeaderRow(
     Surface(
         shape = cardShape,
         color = colors.surface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (expanded) iconTint.copy(alpha = 0.45f) else colors.border
+        ),
         tonalElevation = 0.dp,
         modifier = modifier
             .fillMaxWidth()
@@ -203,6 +208,10 @@ internal fun RadioOptionCard(
     Surface(
         shape = cardShape,
         color = if (selected) colors.greenSubtle.copy(alpha = 0.65f) else colors.surface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) colors.greenPrimary.copy(alpha = 0.6f) else colors.border
+        ),
         tonalElevation = 0.dp,
         modifier = modifier
             .fillMaxWidth()
@@ -270,6 +279,7 @@ internal fun SwitchOptionCard(
     Surface(
         shape = cardShape,
         color = colors.surface,
+        border = BorderStroke(1.dp, colors.border),
         tonalElevation = 0.dp,
         modifier = modifier
             .fillMaxWidth()
@@ -306,9 +316,10 @@ internal fun SwitchOptionCard(
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = colors.onAccent,
                     checkedTrackColor = colors.greenPrimary,
-                    uncheckedThumbColor = colors.surface,
-                    uncheckedTrackColor = colors.surfaceHover,
-                    uncheckedBorderColor = Color.Transparent
+                    checkedBorderColor = colors.greenPrimary,
+                    uncheckedThumbColor = colors.textSecondary,
+                    uncheckedTrackColor = colors.surfaceElevated,
+                    uncheckedBorderColor = colors.border
                 )
             )
         }
@@ -386,6 +397,7 @@ internal fun ConcurrentTestingCard(
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = colors.surface,
+        border = BorderStroke(1.dp, colors.border),
         tonalElevation = 0.dp,
         modifier = Modifier
             .fillMaxWidth()
@@ -440,7 +452,7 @@ internal fun ConcurrentTestingCard(
                         shape = RoundedCornerShape(14.dp),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = colors.greenPrimary,
-                            unfocusedBorderColor = Color.Transparent,
+                            unfocusedBorderColor = colors.border,
                             errorBorderColor = colors.red,
                             focusedContainerColor = colors.surfaceElevated,
                             unfocusedContainerColor = colors.surfaceElevated,
@@ -543,6 +555,10 @@ internal fun InstalledAppRow(
     Surface(
         shape = rowShape,
         color = if (checked) colors.greenSubtle.copy(alpha = 0.6f) else colors.surface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (checked) colors.greenPrimary.copy(alpha = 0.55f) else colors.border
+        ),
         tonalElevation = 0.dp,
         modifier = Modifier
             .fillMaxWidth()

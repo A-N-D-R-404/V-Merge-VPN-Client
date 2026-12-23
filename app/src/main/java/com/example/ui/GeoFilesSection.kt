@@ -1,5 +1,6 @@
 package com.example.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -93,6 +94,7 @@ internal fun GeoFilesSettingsCard(
         Surface(
             shape = RoundedCornerShape(18.dp),
             color = colors.surface,
+            border = BorderStroke(1.dp, colors.border),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("geo_status_card")

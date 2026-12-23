@@ -60,7 +60,6 @@ class SubscriptionRepository(
     companion object {
         const val SUBSCRIPTION_URL =
             "https://raw.githubusercontent.com/A-N-D-R-404/V-Merge.github.io/refs/heads/main/output/all_working.txt"
-
         const val COUNTRY_CACHE_VERSION = 2
 
         private val KEY_CACHED_RAW_TEXT = stringPreferencesKey("cached_raw_text")
@@ -268,24 +267,13 @@ class SubscriptionRepository(
 
             val visitedUrls = java.util.Collections.synchronizedSet(linkedSetOf(subscriptionUrl))
             val parsed = parseBodyResolvingHappUrls(response.body, sourceClient, visitedUrls)
-
-            val deduplicatedMap = LinkedHashMap<String, ServerConfig>()
-            parsed.servers.forEach { server ->
-                val dedupeKey = server.rawUri.substringBefore('#').trim()
-                if (!deduplicatedMap.containsKey(dedupeKey)) {
-                    deduplicatedMap[dedupeKey] = server
-                }
-            }
-
+            val finalServers = deduplicateServers(parsed.servers)
             val resolvedRepoUpdate = parsed.repoUpdatedAtText
                 ?: formatHttpTimestamp(response.lastModifiedHeader)
-
-            val finalServers = deduplicatedMap.values.toList()
-            val combinedRawCache = finalServers.joinToString("\n") { it.rawUri }
             val now = System.currentTimeMillis()
 
             context.vpnPrefsDataStore.edit { prefs ->
-                prefs[KEY_CACHED_RAW_TEXT] = combinedRawCache
+                prefs[KEY_CACHED_RAW_TEXT] = finalServers.joinToString("\n") { it.rawUri }
                 prefs[KEY_LAST_UPDATED_MS] = now
                 if (!resolvedRepoUpdate.isNullOrBlank()) {
                     prefs[KEY_REPO_UPDATED_AT] = resolvedRepoUpdate
@@ -297,9 +285,23 @@ class SubscriptionRepository(
                 errors = parsed.errors.take(25),
                 ignoredCommentCount = parsed.ignoredCommentCount,
                 repoUpdatedAtText = resolvedRepoUpdate,
-                headerComments = parsed.headerComments
+                headerComments = parsed.headerComments.take(12)
             )
         }
+    }
+
+    private fun dedupeKeyOf(server: ServerConfig): String =
+        server.rawUri.substringBefore('#').trim()
+
+    private fun deduplicateServers(servers: List<ServerConfig>): List<ServerConfig> {
+        val deduplicatedMap = LinkedHashMap<String, ServerConfig>()
+        servers.forEach { server ->
+            val dedupeKey = dedupeKeyOf(server)
+            if (dedupeKey.isNotEmpty() && !deduplicatedMap.containsKey(dedupeKey)) {
+                deduplicatedMap[dedupeKey] = server
+            }
+        }
+        return deduplicatedMap.values.toList()
     }
 
     private fun parseBodyResolvingHappUrls(
@@ -508,16 +510,7 @@ class SubscriptionRepository(
         context.vpnPrefsDataStore.edit { prefs ->
             val currentRaw = prefs[KEY_CACHED_RAW_TEXT].orEmpty()
             if (currentRaw.isNotBlank()) {
-                val keptLines = currentRaw.lines().filter { line ->
-                    val trimmed = line.trim()
-                    if (trimmed.isEmpty()) return@filter false
-                    val matchesUri = trimmed in targetRawUris ||
-                        trimmed.substringBefore('#').trim() in targetBaseUris
-                    if (matchesUri) return@filter false
-                    val parsedId = runCatching { ShareLinkParser.parseLine(trimmed)?.id }.getOrNull()
-                    parsedId !in targetIds
-                }
-                prefs[KEY_CACHED_RAW_TEXT] = keptLines.joinToString("\n")
+                prefs[KEY_CACHED_RAW_TEXT] = filterOutServers(currentRaw, targetIds, targetRawUris, targetBaseUris)
             }
             if (prefs[KEY_SELECTED_SERVER_ID] in targetIds) {
                 prefs.remove(KEY_SELECTED_SERVER_ID)
@@ -529,6 +522,24 @@ class SubscriptionRepository(
                 prefs.remove(KEY_LAST_CONNECTED_RAW_URI)
             }
         }
+    }
+
+    private fun filterOutServers(
+        rawText: String,
+        targetIds: Set<String>,
+        targetRawUris: Set<String>,
+        targetBaseUris: Set<String>
+    ): String {
+        val keptLines = rawText.lines().filter { line ->
+            val trimmed = line.trim()
+            if (trimmed.isEmpty()) return@filter false
+            val matchesUri = trimmed in targetRawUris ||
+                trimmed.substringBefore('#').trim() in targetBaseUris
+            if (matchesUri) return@filter false
+            val parsedId = runCatching { ShareLinkParser.parseLine(trimmed)?.id }.getOrNull()
+            parsedId !in targetIds
+        }
+        return keptLines.joinToString("\n")
     }
 
     fun isWifiConnected(): Boolean {

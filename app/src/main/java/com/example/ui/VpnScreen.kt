@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -238,6 +239,7 @@ fun VpnScreen(
                                         .heightIn(min = 36.dp)
                                         .clip(RoundedCornerShape(50))
                                         .background(colors.surface)
+                                        .border(1.dp, colors.border, RoundedCornerShape(50))
                                         .padding(horizontal = 10.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -293,7 +295,8 @@ fun VpnScreen(
                                 modifier = Modifier
                                     .size(38.dp)
                                     .clip(CircleShape)
-                                    .background(colors.surface),
+                                    .background(colors.surface)
+                                    .border(1.dp, colors.border, CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(

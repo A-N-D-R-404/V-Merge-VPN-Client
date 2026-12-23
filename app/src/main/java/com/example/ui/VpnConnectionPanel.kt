@@ -13,6 +13,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -157,17 +158,23 @@ internal fun GitHubConnectionPanel(
             .testTag("connection_hero_card"),
         shape = RoundedCornerShape(24.dp),
         color = colors.surface,
-        border = if (isKillSwitch || isError) {
-            BorderStroke(1.dp, borderColor.copy(alpha = 0.65f))
-        } else {
-            null
-        }
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isConnected || isConnecting || isKillSwitch || isError) {
+                borderColor.copy(alpha = 0.65f)
+            } else {
+                colors.border
+            }
+        )
     ) {
         Column(
             modifier = Modifier
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(glowColor.copy(alpha = 0.65f), colors.surface)
+                        colors = listOf(
+                            glowColor.copy(alpha = 0.45f),
+                            colors.surface.copy(alpha = if (colors.isDark) 0.12f else 0.18f)
+                        )
                     )
                 )
                 .padding(18.dp),
@@ -180,7 +187,8 @@ internal fun GitHubConnectionPanel(
             ) {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
-                    color = colors.surfaceElevated
+                    color = colors.surfaceElevated,
+                    border = BorderStroke(1.dp, borderColor.copy(alpha = if (isConnected || isConnecting || isKillSwitch || isError) 0.45f else 0.7f))
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -232,7 +240,8 @@ internal fun GitHubConnectionPanel(
                             if (!isConnected && !isConnecting && !isKillSwitch) {
                                 Surface(
                                     shape = CircleShape,
-                                    color = colors.surfaceElevated
+                                    color = colors.surfaceElevated,
+                                    border = BorderStroke(1.dp, colors.border)
                                 ) {
                                     IconButton(
                                         onClick = { onTestServerClick(targetServer) },
@@ -597,6 +606,7 @@ private fun ConnectedTrafficSection(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(18.dp))
                     .background(colors.surfaceElevated)
+                    .border(1.dp, colors.border, RoundedCornerShape(18.dp))
                     .padding(horizontal = 14.dp, vertical = 10.dp)
                     .testTag("traffic_totals_section"),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -676,6 +686,7 @@ private fun ConnectedTrafficSection(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(18.dp))
                     .background(colors.surfaceElevated)
+                    .border(1.dp, colors.border, RoundedCornerShape(18.dp))
                     .padding(horizontal = 14.dp, vertical = 10.dp)
                     .testTag("traffic_live_section"),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -754,6 +765,7 @@ private fun ConnectedTrafficSection(
                 onClick = onSpeedTestClick,
                 enabled = speedTestEnabled,
                 shape = CircleShape,
+                border = BorderStroke(1.dp, if (speedTestEnabled) colors.greenPrimary.copy(alpha = 0.45f) else colors.border),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = colors.surfaceElevated,
                     contentColor = colors.textEmphasis,
@@ -810,8 +822,9 @@ internal fun BottomConnectBar(
     )
 
     Surface(
-        color = colors.surface,
+        color = colors.surface.copy(alpha = if (colors.isDark) 0.89f else 0.92f),
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        border = BorderStroke(1.dp, colors.border),
         tonalElevation = 0.dp,
         modifier = Modifier.fillMaxWidth()
     ) {

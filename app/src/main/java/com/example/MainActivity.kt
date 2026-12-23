@@ -16,6 +16,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
@@ -27,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
@@ -240,6 +243,14 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                if (isDark) Color.Black.copy(alpha = 0.61f)
+                                else Color.White.copy(alpha = 0.58f)
+                            )
+                    ) {
                     if (!uiState.isPinStateResolved || !uiState.isUserAgreementResolved) {
                         Surface(
                             modifier = Modifier.fillMaxSize(),
@@ -339,6 +350,7 @@ class MainActivity : ComponentActivity() {
                             },
                             onExit = { finish() }
                         )
+                    }
                     }
                 }
             }

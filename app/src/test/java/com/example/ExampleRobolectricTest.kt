@@ -1249,13 +1249,8 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `SubscriptionRepository uses only all_working txt as subscription source and deduplicates configs`() {
+  fun `SubscriptionRepository fetches only merged SUBSCRIPTION_URL and deduplicates servers`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
-    assertEquals(
-      "https://raw.githubusercontent.com/A-N-D-R-404/V-Merge.github.io/refs/heads/main/output/all_working.txt",
-      com.example.data.SubscriptionRepository.SUBSCRIPTION_URL
-    )
-
     val requestedUrls = mutableListOf<String>()
     val mergedTxt = """
       # Last updated: 14.12.2026 12:30
@@ -1270,7 +1265,7 @@ class ExampleRobolectricTest {
         val url = chain.request().url.toString()
         requestedUrls.add(url)
         val body = when (url) {
-          "https://example.com/merged.txt" -> mergedTxt
+          com.example.data.SubscriptionRepository.SUBSCRIPTION_URL -> mergedTxt
           else -> "vless://99999999-9999-9999-9999-999999999999@9.9.9.9:443#OtherSourceShouldNotLoad"
         }
         okhttp3.Response.Builder()
@@ -1285,12 +1280,10 @@ class ExampleRobolectricTest {
 
     val repo = com.example.data.SubscriptionRepository(context, mockClient)
     val result = kotlinx.coroutines.runBlocking {
-      repo.fetchAndParseSubscription(
-        subscriptionUrl = "https://example.com/merged.txt"
-      ).getOrThrow()
+      repo.fetchAndParseSubscription().getOrThrow()
     }
 
-    assertEquals(listOf("https://example.com/merged.txt"), requestedUrls)
+    assertEquals(listOf(com.example.data.SubscriptionRepository.SUBSCRIPTION_URL), requestedUrls)
     assertEquals(3, result.servers.size)
     assertEquals(listOf("1.1.1.1", "2.2.2.2", "3.3.3.3"), result.servers.map { it.host })
     assertEquals("14.12.2026 12:30", result.repoUpdatedAtText)

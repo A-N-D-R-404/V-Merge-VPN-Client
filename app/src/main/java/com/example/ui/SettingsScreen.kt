@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -249,7 +250,8 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(CircleShape)
-                                .background(colors.surface),
+                                .background(colors.surface)
+                                .border(1.dp, colors.border, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -1318,6 +1320,7 @@ fun SettingsScreen(
                         Surface(
                             shape = RoundedCornerShape(22.dp),
                             color = colors.surface,
+                            border = BorderStroke(1.dp, colors.border),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 10.dp)
