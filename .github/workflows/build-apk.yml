@@ -45,20 +45,8 @@ jobs:
           cp libXray.aar ../app/libs/libXray-26.11.9.aar
           cp libXray-sources.jar ../app/libs/ 2>/dev/null || true
 
-      - name: Generate debug keystore
-        run: |
-          keytool -genkey -v \
-            -keystore debug.keystore \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
-
       - name: Decode Keystore
-        run: echo "${{ secrets.KEYSTORE_B64 }}" | base64 -d > release.jks
+        run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > release.jks
 
       - name: Build Release APK
         run: ./gradlew assembleRelease
