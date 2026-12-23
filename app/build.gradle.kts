@@ -10,6 +10,11 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
+// Авто-версия из CI: VERSION_NAME / VERSION_CODE приходят из GitHub Actions.
+// Локально (без env) — fallback 1.0 / 1.
+val envVersionName: String = System.getenv("VERSION_NAME")?.trim().orEmpty()
+val envVersionCode: Int? = System.getenv("VERSION_CODE")?.trim()?.toIntOrNull()
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -18,8 +23,8 @@ android {
     applicationId = "com.aistudio.vmergevpn.k7m9xp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = envVersionCode ?: 1
+    versionName = envVersionName.ifEmpty { "1.0" }
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
