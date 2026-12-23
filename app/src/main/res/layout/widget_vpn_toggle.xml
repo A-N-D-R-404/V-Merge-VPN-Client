@@ -35,7 +35,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="@string/app_name"
-            android:textColor="#EEF2F8"
+            android:textColor="#E3E3E3"
             android:textSize="15sp"
             android:textStyle="bold" />
 
@@ -62,7 +62,7 @@
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:text="@string/widget_state_disconnected"
-                android:textColor="#9EAAC0"
+                android:textColor="#C4C7C5"
                 android:textSize="12sp" />
 
             <TextView
@@ -71,7 +71,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
                 android:maxLines="1"
-                android:textColor="#56D4B8"
+                android:textColor="#A8C7FA"
                 android:textSize="11sp"
                 android:textStyle="bold"
                 android:visibility="gone" />
@@ -94,7 +94,7 @@
         android:paddingEnd="12dp"
         android:paddingBottom="8dp"
         android:text="@string/widget_action_connect"
-        android:textColor="#0A2142"
+        android:textColor="#062E6F"
         android:textSize="13sp"
         android:textStyle="bold" />
 

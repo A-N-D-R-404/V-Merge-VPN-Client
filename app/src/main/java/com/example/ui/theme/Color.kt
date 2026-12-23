@@ -39,69 +39,69 @@ data class GhColorPalette(
     val protoHttp: Color
 )
 
-// V-Merge palettes: translucent glass over live wallpaper with neon emerald-mint, cyan, and coral accents
+// Neutral Material You fallback schemes (Android 12+ dynamically overrides these with system wallpaper colors)
 val MaterialYouDarkColorScheme: ColorScheme = darkColorScheme(
-    primary = Color(0xFF00E699),
-    onPrimary = Color(0xFF031A12),
-    primaryContainer = Color(0xFF0B3B2B),
-    onPrimaryContainer = Color(0xFF72F7C8),
-    secondary = Color(0xFF00D4FF),
-    onSecondary = Color(0xFF002430),
-    secondaryContainer = Color(0xFF0B2A33),
-    onSecondaryContainer = Color(0xFF88ECFA),
-    tertiary = Color(0xFF22D3EE),
-    onTertiary = Color(0xFF02262E),
-    tertiaryContainer = Color(0xFF0A2E36),
-    onTertiaryContainer = Color(0xFF88ECFA),
-    error = Color(0xFFFF6B70),
-    onError = Color(0xFF3E080B),
-    errorContainer = Color(0xFF3A1216),
-    onErrorContainer = Color(0xFFFFD5D7),
+    primary = Color(0xFFA8C7FA),
+    onPrimary = Color(0xFF062E6F),
+    primaryContainer = Color(0xFF0842A0),
+    onPrimaryContainer = Color(0xFFD3E3FD),
+    secondary = Color(0xFFC2E7FF),
+    onSecondary = Color(0xFF003355),
+    secondaryContainer = Color(0xFF004A77),
+    onSecondaryContainer = Color(0xFFC2E7FF),
+    tertiary = Color(0xFFC4EED0),
+    onTertiary = Color(0xFF072711),
+    tertiaryContainer = Color(0xFF0F5223),
+    onTertiaryContainer = Color(0xFFC4EED0),
+    error = Color(0xFFF2B8B5),
+    onError = Color(0xFF601410),
+    errorContainer = Color(0xFF8C1D18),
+    onErrorContainer = Color(0xFFF9DEDC),
     background = Color.Transparent,
-    onBackground = Color(0xFFF3F6F8),
-    surface = Color(0xC5070A0D),
-    onSurface = Color(0xFFF3F6F8),
-    surfaceVariant = Color(0xCC0D1216),
-    onSurfaceVariant = Color(0xFFB5C2C8),
-    surfaceContainerLowest = Color.Transparent,
-    surfaceContainerLow = Color(0xA9050709),
-    surfaceContainer = Color(0xC5070A0D),
-    surfaceContainerHigh = Color(0xCC0E1419),
-    surfaceContainerHighest = Color(0xDC14201E),
-    outline = Color(0x45FFFFFF),
-    outlineVariant = Color(0x30FFFFFF)
+    onBackground = Color(0xFFE3E3E3),
+    surface = Color(0xC5121316),
+    onSurface = Color(0xFFE3E3E3),
+    surfaceVariant = Color(0xCC1E2024),
+    onSurfaceVariant = Color(0xFFC4C7C5),
+    surfaceContainerLowest = Color(0xFF0B0C0E),
+    surfaceContainerLow = Color(0xFF141619),
+    surfaceContainer = Color(0xFF191B1F),
+    surfaceContainerHigh = Color(0xFF23252A),
+    surfaceContainerHighest = Color(0xFF2D3036),
+    outline = Color(0xFF8E918F),
+    outlineVariant = Color(0xFF444746)
 )
 
 val MaterialYouLightColorScheme: ColorScheme = lightColorScheme(
-    primary = Color(0xFF00A870),
+    primary = Color(0xFF0B57D0),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xDCCCF3E4),
-    onPrimaryContainer = Color(0xFF044630),
-    secondary = Color(0xFF0891B2),
+    primaryContainer = Color(0xFFD3E3FD),
+    onPrimaryContainer = Color(0xFF041E49),
+    secondary = Color(0xFF00639B),
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xDCD0F0F8),
-    onSecondaryContainer = Color(0xFF084252),
-    tertiary = Color(0xFF0891B2),
+    secondaryContainer = Color(0xFFC2E7FF),
+    onSecondaryContainer = Color(0xFF001D35),
+    tertiary = Color(0xFF146C2E),
     onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xDCD0F0F8),
-    onTertiaryContainer = Color(0xFF084252),
-    error = Color(0xFFDC4C42),
+    tertiaryContainer = Color(0xFFC4EED0),
+    onTertiaryContainer = Color(0xFF072711),
+    error = Color(0xFFB3261E),
     onError = Color(0xFFFFFFFF),
-    errorContainer = Color(0xDCFDE4E0),
-    onErrorContainer = Color(0xFF5F1410),
+    errorContainer = Color(0xFFF9DEDC),
+    onErrorContainer = Color(0xFF410E0B),
     background = Color.Transparent,
-    onBackground = Color(0xFF14211E),
+    onBackground = Color(0xFF1F1F1F),
     surface = Color(0xCFFFFFFF),
-    onSurface = Color(0xFF14211E),
-    surfaceVariant = Color(0xCFEAF3F1),
-    onSurfaceVariant = Color(0xFF2F4440),
-    surfaceContainerLowest = Color.Transparent,
-    surfaceContainerLow = Color(0xA9FFFFFF),
-    surfaceContainer = Color(0xCFFFFFFF),
-    surfaceContainerHigh = Color(0xD3F0F6F5),
-    surfaceContainerHighest = Color(0xDCD4F0E6),
-    outline = Color(0x5914211E),
-    outlineVariant = Color(0x2B14211E)
+    onSurface = Color(0xFF1F1F1F),
+    surfaceVariant = Color(0xCFE1E3E1),
+    onSurfaceVariant = Color(0xFF444746),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF3F6FC),
+    surfaceContainer = Color(0xFFEDF2FA),
+    surfaceContainerHigh = Color(0xFFE7EDF6),
+    surfaceContainerHighest = Color(0xFFDCE4F2),
+    outline = Color(0xFF747775),
+    outlineVariant = Color(0xFFC4C7C5)
 )
 
 fun materialYouPaletteFromScheme(
@@ -109,9 +109,17 @@ fun materialYouPaletteFromScheme(
     isDark: Boolean
 ): GhColorPalette {
     val canvasBackground = Color.Transparent
-    val cardSurface = if (isDark) Color(0xC1070A0D) else Color(0xCFFFFFFF)
-    val innerWell = if (isDark) Color(0xC20D1216) else Color(0xC6F2F7F6)
-    val selectedSurface = if (isDark) Color(0xD90F211C) else Color(0xDCD4F0E6)
+    val cardSurface = if (isDark) {
+        colorScheme.surfaceContainerLowest.copy(alpha = 0.76f)
+    } else {
+        colorScheme.surfaceContainerLowest.copy(alpha = 0.81f)
+    }
+    val innerWell = if (isDark) {
+        colorScheme.surfaceContainer.copy(alpha = 0.76f)
+    } else {
+        colorScheme.surfaceContainerHigh.copy(alpha = 0.78f)
+    }
+    val selectedSurface = colorScheme.primaryContainer.copy(alpha = if (isDark) 0.85f else 0.86f)
 
     return GhColorPalette(
         isDark = isDark,
@@ -119,30 +127,30 @@ fun materialYouPaletteFromScheme(
         surface = cardSurface,
         surfaceHover = selectedSurface,
         surfaceElevated = innerWell,
-        border = if (isDark) Color(0x33FFFFFF) else Color(0x3314211E),
+        border = colorScheme.outline.copy(alpha = if (isDark) 0.34f else 0.30f),
         greenPrimary = colorScheme.primary,
         greenActive = colorScheme.primary,
         greenText = if (isDark) colorScheme.primary else colorScheme.onPrimaryContainer,
-        greenSubtle = if (isDark) Color(0xDC0A3B2A) else Color(0xDCCCF3E4),
+        greenSubtle = colorScheme.primaryContainer.copy(alpha = 0.86f),
         textPrimary = colorScheme.onSurface,
         textSecondary = colorScheme.onSurfaceVariant,
         textEmphasis = colorScheme.onSurface,
         onAccent = colorScheme.onPrimary,
         onError = colorScheme.onError,
-        yellow = if (isDark) Color(0xFFFFC15E) else Color(0xFF8C5800),
-        yellowSubtle = if (isDark) Color(0xC5332308) else Color(0xDCFFF1D0),
+        yellow = if (isDark) colorScheme.tertiary else colorScheme.onTertiaryContainer,
+        yellowSubtle = colorScheme.tertiaryContainer.copy(alpha = if (isDark) 0.77f else 0.86f),
         red = colorScheme.error,
         redButton = colorScheme.error,
-        redSubtle = if (isDark) Color(0xC73A1216) else Color(0xDCFDE4E0),
-        blueAccent = colorScheme.tertiary,
+        redSubtle = colorScheme.errorContainer.copy(alpha = if (isDark) 0.78f else 0.86f),
+        blueAccent = colorScheme.secondary,
         protoVless = colorScheme.primary,
-        protoVmess = if (isDark) Color(0xFF8FB0FF) else Color(0xFF4F5FD1),
-        protoTrojan = if (isDark) Color(0xFFFF9A8B) else Color(0xFFC9443A),
+        protoVmess = colorScheme.secondary,
+        protoTrojan = colorScheme.error,
         protoHysteria = colorScheme.tertiary,
-        protoShadowsocks = if (isDark) Color(0xFFF797B8) else Color(0xFFB53B62),
-        protoWireGuard = if (isDark) Color(0xFFFFB86B) else Color(0xFFB85D00),
-        protoSocks = if (isDark) Color(0xFF7CE8C0) else Color(0xFF1A7A58),
-        protoHttp = if (isDark) Color(0xFF7CD8FF) else Color(0xFF0A6FA8)
+        protoShadowsocks = colorScheme.secondary,
+        protoWireGuard = colorScheme.tertiary,
+        protoSocks = colorScheme.primary,
+        protoHttp = colorScheme.secondary
     )
 }
 
