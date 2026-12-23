@@ -25,25 +25,13 @@ jobs:
           yes | $ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null 2>&1 || true
           $ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" > /dev/null 2>&1 || true
 
-      - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: 'stable'
-
-      - name: Install gomobile
+      - name: Download libXray AAR
         run: |
-          go install golang.org/x/mobile/cmd/gomobile@latest
-          go install golang.org/x/mobile/cmd/gobind@latest
-          echo "$(go env GOPATH)/bin" >> $GITHUB_PATH
-
-      - name: Build libXray AAR
-        run: |
-          git clone https://github.com/XTLS/libXray.git
-          cd libXray
-          python3 build/main.py android
-          mkdir -p ../app/libs
-          cp libXray.aar ../app/libs/libXray-26.11.9.aar
-          cp libXray-sources.jar ../app/libs/ 2>/dev/null || true
+          mkdir -p app/libs
+          curl -L -o /tmp/libXray-android.zip \
+            "https://github.com/XTLS/libXray/releases/download/v26.11.9/libXray-android.zip"
+          unzip -j /tmp/libXray-android.zip "*.aar" -d /tmp/libxray
+          cp /tmp/libxray/libXray.aar app/libs/libXray-26.11.9.aar
 
       - name: Decode Keystore
         run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > release.jks
