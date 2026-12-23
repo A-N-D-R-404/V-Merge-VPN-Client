@@ -314,11 +314,11 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `ServerLatencyTester defaults to 5 concurrent checks and bounds 1 to 100 with recommended 10`() {
+  fun `ServerLatencyTester defaults to 5 concurrent checks and bounds 1 to 16 with recommended 10`() {
     assertEquals(5, com.example.xray.ServerLatencyTester.DEFAULT_CONCURRENT_TESTS)
     assertEquals(1, com.example.xray.ServerLatencyTester.MIN_CONCURRENT_TESTS)
     assertEquals(10, com.example.xray.ServerLatencyTester.RECOMMENDED_MAX_CONCURRENT_TESTS)
-    assertEquals(100, com.example.xray.ServerLatencyTester.MAX_CONCURRENT_TESTS)
+    assertEquals(16, com.example.xray.ServerLatencyTester.MAX_CONCURRENT_TESTS)
     assertEquals(5, MainUiState().concurrentTestsCount)
   }
 
@@ -1515,25 +1515,55 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("concurrency_input").assertIsDisplayed()
     composeTestRule.onNodeWithTag("concurrency_hint_text").assertIsDisplayed()
 
-    composeTestRule.onNodeWithTag("concurrency_input").performTextReplacement("101")
+    composeTestRule.onNodeWithTag("concurrency_input").performTextReplacement("17")
     composeTestRule.onNodeWithTag("concurrency_save_button").performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("concurrency_error_text").assertIsDisplayed()
     assertEquals(emptyList<Int>(), selectedCounts)
 
-    composeTestRule.onNodeWithTag("concurrency_input").performTextReplacement("100")
+    composeTestRule.onNodeWithTag("concurrency_input").performTextReplacement("16")
     composeTestRule.onNodeWithTag("concurrency_save_button").performClick()
     composeTestRule.waitForIdle()
-    assertEquals(listOf(100), selectedCounts)
+    assertEquals(listOf(16), selectedCounts)
 
     val context = ApplicationProvider.getApplicationContext<Context>()
     val repo = com.example.data.SubscriptionRepository(context)
     kotlinx.coroutines.runBlocking {
       repo.saveConcurrentTestsCount(4)
       assertEquals(4, repo.concurrentTestsFlow.first())
-      repo.saveConcurrentTestsCount(150)
-      assertEquals(100, repo.concurrentTestsFlow.first())
+      repo.saveConcurrentTestsCount(100)
+      assertEquals(16, repo.concurrentTestsFlow.first())
       repo.saveConcurrentTestsCount(5)
+
+      repo.saveLatencyCache(
+        mapOf(
+          "srv_fast" to LatencyResult.Success(84L),
+          "srv_slow" to LatencyResult.Success(312L),
+          "srv_timeout" to LatencyResult.Timeout,
+          "srv_idle" to LatencyResult.Idle,
+          "srv_testing" to LatencyResult.Testing
+        )
+      )
+      val reloaded = com.example.data.SubscriptionRepository(context).cachedSubscriptionFlow.first()
+      assertEquals(mapOf("srv_fast" to 84L, "srv_slow" to 312L), reloaded.latencyCache)
+
+      repo.removeServersFromCache(
+        listOf(
+          ServerConfig(
+            id = "srv_slow",
+            name = "Slow",
+            protocol = VpnProtocol.VLESS,
+            host = "edge.example.com",
+            port = 443,
+            rawUri = "vless://uuid@edge.example.com:443?security=tls#Slow",
+            credential = "uuid",
+            security = "tls"
+          )
+        )
+      )
+      val afterRemove = com.example.data.SubscriptionRepository(context).cachedSubscriptionFlow.first()
+      assertEquals(mapOf("srv_fast" to 84L), afterRemove.latencyCache)
+      repo.saveLatencyCache(emptyMap())
     }
   }
 

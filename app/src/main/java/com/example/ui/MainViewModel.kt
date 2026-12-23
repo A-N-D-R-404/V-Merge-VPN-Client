@@ -908,12 +908,17 @@ class MainViewModel(
         viewModelScope.launch {
             VpnStateHolder.connectedPing.collect { pingUpdate ->
                 if (pingUpdate != null) {
+                    var changed = false
                     _uiState.update { state ->
                         if (state.latencies[pingUpdate.serverId] == pingUpdate.result) {
                             state
                         } else {
+                            changed = true
                             state.copy(latencies = state.latencies + (pingUpdate.serverId to pingUpdate.result))
                         }
+                    }
+                    if (changed && pingUpdate.result is LatencyResult.Success) {
+                        persistLatencies(_uiState.value.latencies)
                     }
                 }
             }
@@ -966,6 +971,13 @@ class MainViewModel(
         }
     }
 
+    private fun persistLatencies(latencies: Map<String, LatencyResult>) {
+        val snapshot = latencies.toMap()
+        viewModelScope.launch {
+            runCatching { repository.saveLatencyCache(snapshot) }
+        }
+    }
+
     private fun loadCachedAndRefreshIfScheduled() {
         viewModelScope.launch {
             val startGen = refreshGeneration
@@ -983,6 +995,8 @@ class MainViewModel(
             lastConnectedRawUri = cached.lastConnectedRawUri
             val savedLastId = cached.lastConnectedServerId
 
+            val restoredFromCache = cached.latencyCache.mapValues { (_, ms) -> LatencyResult.Success(ms) }
+
             if (cached.rawText.isNotBlank()) {
                 val (parsed, allArranged, visibleArranged, resolvedLastId, initialSelected) =
                     withContext(Dispatchers.Default) {
@@ -992,6 +1006,10 @@ class MainViewModel(
                             hostCountryCache = hostCountryCache,
                             language = language
                         )
+                        val validIds = namedServers.map { it.id }.toSet()
+                        val mergedLatencies = restoredFromCache.filterKeys { it in validIds } +
+                            _uiState.value.latencies.filterKeys { it in validIds }
+                        val hasRestoredPings = mergedLatencies.values.any { it is LatencyResult.Success }
                         val matchedLast = resolveMatchingServerId(
                             servers = namedServers,
                             preferredId = savedLastId,
@@ -1002,8 +1020,8 @@ class MainViewModel(
                         val sortedAll = arrangeServers(
                             servers = namedServers,
                             pinnedServerId = allPinnedId,
-                            latencies = _uiState.value.latencies,
-                            sortByLatency = false
+                            latencies = mergedLatencies,
+                            sortByLatency = hasRestoredPings
                         )
                         val visibleFiltered = CountryResolver.filterOutExcludedCountries(
                             servers = sortedAll,
@@ -1015,8 +1033,8 @@ class MainViewModel(
                         val sortedVisible = arrangeServers(
                             servers = visibleFiltered,
                             pinnedServerId = visiblePinnedId,
-                            latencies = _uiState.value.latencies,
-                            sortByLatency = false
+                            latencies = mergedLatencies,
+                            sortByLatency = hasRestoredPings
                         )
                         val initSel = visiblePinnedId
                             ?: cached.selectedServerId?.takeIf { id -> sortedVisible.any { it.id == id } }
@@ -1029,6 +1047,8 @@ class MainViewModel(
                     return@launch
                 }
                 allLoadedServers = allArranged
+                val validIds = allArranged.map { it.id }.toSet()
+                val restoredLatencies = restoredFromCache.filterKeys { it in validIds }
                 val normalizedCachedRepoUpdate = cached.repoUpdatedAtText?.let {
                     ShareLinkParser.extractDateTimeOnly(it)
                 }
@@ -1045,10 +1065,14 @@ class MainViewModel(
                     }
                     val finalSelected = initialSelected?.takeIf { id -> finalVisible.any { s -> s.id == id } }
                         ?: finalVisible.firstOrNull()?.id
+                    val finalLatencies = restoredLatencies + it.latencies
+                    val hasRestoredPings = finalLatencies.values.any { r -> r is LatencyResult.Success }
                     sanitizeFilters(
                         it.copy(
                             appLanguage = language,
                             servers = finalVisible,
+                            latencies = finalLatencies,
+                            isSortedByLatency = hasRestoredPings,
                             parseErrors = parsed.errors,
                             ignoredCommentCount = parsed.ignoredCommentCount,
                             repoUpdatedAtText = parsed.repoUpdatedAtText ?: normalizedCachedRepoUpdate,
@@ -1441,12 +1465,15 @@ class MainViewModel(
                     countryNamedServers
                 }
 
+                val validIds = mergedServers.map { it.id }.toSet()
+                val keptLatencies = stateBefore.latencies.filterKeys { it in validIds }
+                val hasKeptPings = keptLatencies.values.any { it is LatencyResult.Success }
                 val allPinnedId = activeNamed?.id ?: matchedLast
                 val sortedAll = arrangeServers(
                     servers = mergedServers,
                     pinnedServerId = allPinnedId,
-                    latencies = stateBefore.latencies,
-                    sortByLatency = false
+                    latencies = keptLatencies,
+                    sortByLatency = hasKeptPings
                 )
 
                 val visibleFiltered = CountryResolver.filterOutExcludedCountries(
@@ -1459,8 +1486,8 @@ class MainViewModel(
                 val sortedVisible = arrangeServers(
                     servers = visibleFiltered,
                     pinnedServerId = visiblePinnedId,
-                    latencies = stateBefore.latencies,
-                    sortByLatency = false
+                    latencies = keptLatencies,
+                    sortByLatency = hasKeptPings
                 )
 
                 val nextSel = activeNamed?.id?.takeIf { id -> sortedVisible.any { it.id == id } }
@@ -1472,9 +1499,12 @@ class MainViewModel(
             }
 
         allLoadedServers = allArranged
+        val validIdsAfterRefresh = allArranged.map { it.id }.toSet()
+        val keptLatenciesAfterRefresh = stateBefore.latencies.filterKeys { it in validIdsAfterRefresh }
         if (nextSelected != null) {
             repository.saveSelectedServerId(nextSelected)
         }
+        repository.saveLatencyCache(keptLatenciesAfterRefresh)
 
         _uiState.update {
             val visibleForState = if (it.excludedCountryCodes == stateBefore.excludedCountryCodes) {
@@ -1488,11 +1518,13 @@ class MainViewModel(
             }
             val selForState = nextSelected?.takeIf { id -> visibleForState.any { s -> s.id == id } }
                 ?: visibleForState.firstOrNull()?.id
+            val mergedRefreshLatencies = keptLatenciesAfterRefresh + it.latencies.filterKeys { k -> k in validIdsAfterRefresh }
             sanitizeFilters(
                 it.copy(
                     isLoading = false,
                     isResolvingCountries = false,
                     servers = visibleForState,
+                    latencies = mergedRefreshLatencies,
                     parseErrors = parsed.errors,
                     ignoredCommentCount = parsed.ignoredCommentCount,
                     repoUpdatedAtText = if (preserveUpdatedAt) {
@@ -1507,7 +1539,7 @@ class MainViewModel(
                     actionMessage = successBanner ?: it.actionMessage,
                     isActionSuccess = if (successBanner != null) true else it.isActionSuccess,
                     lastUpdatedMs = System.currentTimeMillis(),
-                    isSortedByLatency = false,
+                    isSortedByLatency = mergedRefreshLatencies.values.any { r -> r is LatencyResult.Success },
                     availableExclusionCountries = buildAvailableExclusionCountries(
                         servers = allArranged,
                         hostCountryCache = hostCountryCache,
@@ -1552,6 +1584,7 @@ class MainViewModel(
                     _uiState.update {
                         it.copy(latencies = it.latencies + (connected.id to result))
                     }
+                    persistLatencies(_uiState.value.latencies)
                 }
             }
             else -> {
@@ -1566,6 +1599,7 @@ class MainViewModel(
                     _uiState.update {
                         it.copy(latencies = it.latencies + (target.id to result))
                     }
+                    persistLatencies(_uiState.value.latencies)
                 }
             }
         }
@@ -1590,6 +1624,7 @@ class MainViewModel(
                 _uiState.update {
                     it.copy(latencies = it.latencies + (server.id to result))
                 }
+                persistLatencies(_uiState.value.latencies)
             }
             return
         }
@@ -1655,6 +1690,7 @@ class MainViewModel(
             if (finalSelected != null) {
                 repository.saveSelectedServerId(finalSelected)
             }
+            repository.saveLatencyCache(_uiState.value.latencies)
         }
     }
 
@@ -1870,6 +1906,9 @@ class MainViewModel(
                 val finalSelected = _uiState.value.selectedServerId
                 if (finalSelected != null) {
                     repository.saveSelectedServerId(finalSelected)
+                }
+                if (!completedNormally || workingCount.get() > 0) {
+                    repository.saveLatencyCache(_uiState.value.latencies)
                 }
             }
         }

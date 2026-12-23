@@ -14,6 +14,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppLanguage
 import com.example.model.AppThemeMode
 import com.example.model.AutoUpdateFrequency
+import com.example.model.LatencyResult
 import com.example.model.ServerConfig
 import com.example.model.SubscriptionParseResult
 import com.example.model.SubscriptionUpdatePreferences
@@ -45,7 +46,8 @@ data class CachedSubscription(
     val lastConnectedRawUri: String? = null,
     val repoUpdatedAtText: String? = null,
     val countryCache: Map<String, String> = emptyMap(),
-    val countryCacheVersion: Int = SubscriptionRepository.COUNTRY_CACHE_VERSION
+    val countryCacheVersion: Int = SubscriptionRepository.COUNTRY_CACHE_VERSION,
+    val latencyCache: Map<String, Long> = emptyMap()
 )
 
 data class VpnRoutingPreferences(
@@ -85,6 +87,7 @@ class SubscriptionRepository(
         private val KEY_PING_CHECK_URL = stringPreferencesKey("ping_check_url")
         private val KEY_REMOVE_DEAD_CONNECTED = booleanPreferencesKey("remove_dead_connected_config")
         private val KEY_USER_AGREEMENT_ACCEPTED = booleanPreferencesKey("user_agreement_accepted")
+        private val KEY_LATENCY_CACHE_JSON = stringPreferencesKey("server_latency_cache_json")
 
         private fun defaultOkHttpClient(): OkHttpClient =
             OkHttpClient.Builder()
@@ -117,6 +120,23 @@ class SubscriptionRepository(
                 }
             }.getOrDefault(emptyMap())
         }
+
+        private fun decodeLatencyCache(rawJson: String?): Map<String, Long> {
+            if (rawJson.isNullOrBlank()) return emptyMap()
+            return runCatching {
+                val obj = JSONObject(rawJson)
+                buildMap {
+                    val keys = obj.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        val value = obj.optLong(key, -1L)
+                        if (key.isNotBlank() && value > 0L) {
+                            put(key, value)
+                        }
+                    }
+                }
+            }.getOrDefault(emptyMap())
+        }
     }
 
     val cachedSubscriptionFlow: Flow<CachedSubscription> =
@@ -129,7 +149,8 @@ class SubscriptionRepository(
                 lastConnectedRawUri = prefs[KEY_LAST_CONNECTED_RAW_URI],
                 repoUpdatedAtText = prefs[KEY_REPO_UPDATED_AT],
                 countryCache = decodeCountryCache(prefs[KEY_COUNTRY_CACHE_JSON]),
-                countryCacheVersion = prefs[KEY_COUNTRY_CACHE_VERSION] ?: 1
+                countryCacheVersion = prefs[KEY_COUNTRY_CACHE_VERSION] ?: 1,
+                latencyCache = decodeLatencyCache(prefs[KEY_LATENCY_CACHE_JSON])
             )
         }
 
@@ -435,6 +456,26 @@ class SubscriptionRepository(
         }
     }
 
+    suspend fun saveLatencyCache(latencies: Map<String, LatencyResult>) {
+        runCatching {
+            val numericEntries = LinkedHashMap<String, Long>()
+            latencies.forEach { (serverId, result) ->
+                if (serverId.isNotBlank() && result is LatencyResult.Success && result.latencyMs > 0L) {
+                    numericEntries[serverId] = result.latencyMs
+                }
+            }
+            context.vpnPrefsDataStore.edit { prefs ->
+                if (numericEntries.isEmpty()) {
+                    prefs.remove(KEY_LATENCY_CACHE_JSON)
+                } else {
+                    val obj = JSONObject()
+                    numericEntries.forEach { (id, ms) -> obj.put(id, ms) }
+                    prefs[KEY_LATENCY_CACHE_JSON] = obj.toString()
+                }
+            }
+        }
+    }
+
     suspend fun saveConcurrentTestsCount(count: Int) {
         val clamped = count.coerceIn(
             ServerLatencyTester.MIN_CONCURRENT_TESTS,
@@ -520,6 +561,17 @@ class SubscriptionRepository(
             ) {
                 prefs.remove(KEY_LAST_CONNECTED_SERVER_ID)
                 prefs.remove(KEY_LAST_CONNECTED_RAW_URI)
+            }
+            val currentLatencyJson = prefs[KEY_LATENCY_CACHE_JSON]
+            if (!currentLatencyJson.isNullOrBlank()) {
+                val kept = decodeLatencyCache(currentLatencyJson).filterKeys { it !in targetIds }
+                if (kept.isEmpty()) {
+                    prefs.remove(KEY_LATENCY_CACHE_JSON)
+                } else {
+                    val obj = JSONObject()
+                    kept.forEach { (id, ms) -> obj.put(id, ms) }
+                    prefs[KEY_LATENCY_CACHE_JSON] = obj.toString()
+                }
             }
         }
     }

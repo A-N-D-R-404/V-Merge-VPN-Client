@@ -47,8 +47,8 @@ class ServerLatencyTester(private val context: Context) {
         const val DEFAULT_CONCURRENT_TESTS = 5
         const val MIN_CONCURRENT_TESTS = 1
         const val RECOMMENDED_MAX_CONCURRENT_TESTS = 10
-        const val MAX_CONCURRENT_TESTS = 100
-        // Hard cap on live in-process Xray inbounds/probes regardless of logical queue size (1..100).
+        // Safe cap matching the in-process libXray engine limit (16 -> 8 -> 4 with backoff).
+        const val MAX_CONCURRENT_TESTS = 16
         const val MAX_CONCURRENT_ENGINES = 16
         const val MID_CONCURRENT_ENGINES = 8
         const val MIN_CONCURRENT_ENGINES = 4
