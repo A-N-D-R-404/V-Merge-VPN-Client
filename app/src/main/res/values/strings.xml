@@ -249,7 +249,7 @@
     <string name="settings_geo_rule_block_ads_title">Block ads</string>
     <string name="settings_geo_rule_block_ads_desc">Blocks ad and tracker domains (Loyalsoldier/v2ray-rules-dat).</string>
     <string name="settings_geo_rule_block_ads_ru_title">Block ads (Russia)</string>
-    <string name="settings_geo_rule_block_ads_ru_desc">Blocks Russian-language ad domains (RU AdList / xeno-ads.dat).</string>
+    <string name="settings_geo_rule_block_ads_ru_desc">Blocks Russian-language ad domains (RU AdList / xeno-ads.dat). Native in-app ads inside Dzen and Yandex cannot be removed by domain blocking.</string>
     <string name="settings_geo_rule_bypass_ru_title">Bypass RU directly</string>
     <string name="settings_geo_rule_bypass_ru_desc">Routes Russian domains and IPs without VPN (runetfreedom/russia-v2ray-rules-dat).</string>
     <string name="settings_geo_rule_bypass_ir_title">Bypass IR directly</string>
@@ -329,4 +329,25 @@
     <string name="settings_logs_cleared">Logs cleared</string>
     <string name="action_copy_logs">Copy</string>
     <string name="action_clear_logs">Clear</string>
+    <string name="label_latency_ms_fast">%1$d ms · fast</string>
+    <string name="label_latency_ms_slow">%1$d ms · slow</string>
+    <string name="error_vless_without_encryption_skip">Config skipped: plaintext VLESS without TLS/encryption on public IP (%1$s) is blocked by newer Xray-core. Select a TLS or Reality server.</string>
+    <string name="sub_empty_retry_message">Subscription returned 0 configs. Retrying in %1$d s (%2$d/%3$d)…</string>
+    <string name="app_update_banner_title">Update available v%1$s (installed %2$s)</string>
+    <string name="app_update_dialog_title">V-Merge Update</string>
+    <string name="app_update_dialog_versions">Update available v%1$s (installed %2$s)</string>
+    <string name="app_update_changelog_label">What changed:</string>
+    <string name="app_update_downloading">Downloading: %1$d%% (%2$s / %3$s)</string>
+    <string name="app_update_ready_to_install">APK downloaded (%1$s). Ready to install.</string>
+    <string name="app_update_action_download">Download</string>
+    <string name="app_update_action_install">Update</string>
+    <string name="app_update_action_cancel">Cancel</string>
+    <string name="app_update_action_later">Later</string>
+    <string name="app_update_action_details">Details</string>
+    <string name="app_update_action_check">Check for updates</string>
+    <string name="app_update_checking">Checking…</string>
+    <string name="app_update_up_to_date">You are on the latest version (v%1$s).</string>
+    <string name="app_update_check_failed">Update check failed: %1$s</string>
+    <string name="app_update_download_failed">APK download failed: %1$s</string>
+    <string name="app_update_unknown_sources_hint">Allow installing unknown apps for V-Merge, then tap Update again.</string>
 </resources>

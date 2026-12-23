@@ -122,7 +122,7 @@ class VpnQuickTileService : TileService() {
             currentState is VpnConnectionState.KillSwitchActive
         ) {
             runCatching {
-                startService(VpnTunnelService.createDisconnectIntent(applicationContext))
+                startService(VpnTunnelService.createDisconnectIntent(applicationContext, reason = "quick_tile"))
             }
             tileScope.launch {
                 val repo = SubscriptionRepository(applicationContext)

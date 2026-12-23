@@ -103,6 +103,7 @@ fun VpnScreen(
     speedTestFlow: StateFlow<SpeedTestState>? = null,
     onStartSpeedTest: () -> Unit = {},
     onStopSpeedTest: () -> Unit = {},
+    onOpenAppUpdate: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showInvalidDetails by rememberSaveable { mutableStateOf(false) }
@@ -359,6 +360,12 @@ fun VpnScreen(
                                 onStartSpeedTest()
                             }
                         )
+                        uiState.availableAppUpdate?.let { update ->
+                            AppUpdateBanner(
+                                release = update,
+                                onOpenDetails = onOpenAppUpdate
+                            )
+                        }
                         StatusBanners(
                             uiState = uiState,
                             showInvalidDetails = showInvalidDetails,
@@ -559,6 +566,15 @@ fun VpnScreen(
                                 onStartSpeedTest()
                             }
                         )
+                    }
+
+                    uiState.availableAppUpdate?.let { update ->
+                        item(key = "app_update_banner") {
+                            AppUpdateBanner(
+                                release = update,
+                                onOpenDetails = onOpenAppUpdate
+                            )
+                        }
                     }
 
                     item(key = "banners") {

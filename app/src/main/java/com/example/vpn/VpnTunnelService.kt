@@ -115,6 +115,7 @@ class VpnTunnelService : VpnService() {
         const val ACTION_PING = "com.example.vpn.ACTION_PING"
         const val EXTRA_RAW_URI = "extra_raw_uri"
         const val EXTRA_SERVER_NAME = "extra_server_name"
+        const val EXTRA_DISCONNECT_REASON = "extra_disconnect_reason"
         const val CONNECTED_PING_INTERVAL_MS = 5_000L
 
         private const val NOTIFICATION_CHANNEL_ID = "vmerge_vpn_tunnel"
@@ -123,6 +124,7 @@ class VpnTunnelService : VpnService() {
         private const val TUN_IPV4 = "10.0.0.2"
         private const val TUN_IPV6 = "fd00::2"
         private const val HEV_START_TIMEOUT_MS = 2_000L
+        private const val SOCKS_WAIT_MAX_ATTEMPTS = 160
         private const val ACCESS_LOG_MAX_BYTES = 256L * 1024L
         private const val ACCESS_LOG_MAX_LINES_PER_TICK = 40
 
@@ -137,9 +139,13 @@ class VpnTunnelService : VpnService() {
             }
         }
 
-        fun createDisconnectIntent(context: Context): Intent {
+        fun createDisconnectIntent(
+            context: Context,
+            reason: String = "user"
+        ): Intent {
             return Intent(context, VpnTunnelService::class.java).apply {
                 action = ACTION_DISCONNECT
+                putExtra(EXTRA_DISCONNECT_REASON, reason)
             }
         }
 
@@ -256,9 +262,10 @@ class VpnTunnelService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_DISCONNECT -> {
-                AppLogStore.info("VPN", "Disconnect requested")
+                val reason = intent.getStringExtra(EXTRA_DISCONNECT_REASON)?.trim().orEmpty().ifBlank { "user" }
+                AppLogStore.info("VPN", "Disconnect requested (reason=$reason)")
                 userInitiatedStop.set(true)
-                stopTunnel(preserveError = false)
+                stopTunnel(preserveError = false, reason = reason)
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -287,14 +294,26 @@ class VpnTunnelService : VpnService() {
 
                 if (server == null) {
                     val invalidMsg = localizedCtx().getString(R.string.error_invalid_selected_config)
-                    AppLogStore.error("VPN", invalidMsg)
+                    AppLogStore.error("VPN", "Stage 1/5 parse FAIL: $invalidMsg")
+                    AppLogStore.info("VPN", "Disconnect requested (reason=invalid_config)")
                     VpnStateHolder.setError(invalidMsg)
                     VpnQuickTileService.requestSync(applicationContext)
                     VpnToggleWidgetProvider.updateAll(applicationContext)
                     stopSelf()
                     return START_NOT_STICKY
                 }
+                if (XrayConfigBuilder.isInsecureVlessDisallowed(server)) {
+                    val skipMsg = localizedCtx().getString(R.string.error_vless_without_encryption_skip, server.host)
+                    AppLogStore.warn("VPN", "SKIP (vless without encryption): ${server.name} (${server.host}:${server.port})")
+                    AppLogStore.info("VPN", "Disconnect requested (reason=skip_config_vless_no_encryption)")
+                    VpnStateHolder.setError(skipMsg, server)
+                    VpnQuickTileService.requestSync(applicationContext)
+                    VpnToggleWidgetProvider.updateAll(applicationContext)
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 AppLogStore.info("VPN", "Connect requested: ${server.name} (${server.protocol.displayName})")
+                AppLogStore.info("VPN", "Stage 1/5 parse OK: ${server.host}:${server.port} net=${server.network} sec=${server.security}")
                 val isHotSwitch = activeServer != null &&
                     tunInterface != null &&
                     !isKillSwitchLockdown.get()
@@ -434,6 +453,7 @@ class VpnTunnelService : VpnService() {
             }
 
             val socksPort = LibXrayBridge.allocateFreePort(10808)
+            activeSocksPort = socksPort
             val accessLogFile = AppLogStore.getXrayAccessLogFile(applicationContext)
             runCatching { accessLogFile.writeText("", Charsets.UTF_8) }
             val xrayJson = runCatching {
@@ -446,26 +466,43 @@ class VpnTunnelService : VpnService() {
                     accessLogPath = accessLogFile.absolutePath
                 )
             }.getOrElse { e ->
-                failAndStop(e.message ?: localizedCtx().getString(R.string.error_xray_start_failed), server)
+                val rawErr = e.message.orEmpty()
+                val friendlyErr = if (rawErr.startsWith("SKIP (vless without encryption)")) {
+                    localizedCtx().getString(R.string.error_vless_without_encryption_skip, server.host)
+                } else {
+                    rawErr.ifBlank { localizedCtx().getString(R.string.error_xray_start_failed) }
+                }
+                AppLogStore.error("VPN", "Stage 2/5 JSON FAIL: $rawErr")
+                failAndStop(friendlyErr, server, reason = "config_generation_failed")
                 return@launch
             }
+            AppLogStore.info("VPN", "Stage 2/5 JSON OK: socksPort=$socksPort, geo=${installedGeoTags != null}")
 
+            val xrayStartAt = SystemClock.elapsedRealtime()
             val startResult = LibXrayBridge.startXrayFromJson(datDir, xrayJson)
+            val xrayStartMs = SystemClock.elapsedRealtime() - xrayStartAt
             if (!startResult.success || !LibXrayBridge.isRunning()) {
                 val msg = startResult.error.ifBlank {
                     localizedCtx().getString(R.string.error_xray_start_failed)
                 }
-                failAndStop(msg, server)
+                AppLogStore.error("VPN", "Stage 3/5 Xray start FAIL (${xrayStartMs}ms): $msg")
+                failAndStop(msg, server, reason = "xray_core_error")
                 return@launch
             }
+            AppLogStore.info("VPN", "Stage 3/5 Xray start OK (${xrayStartMs}ms)")
 
+            val socksWaitAt = SystemClock.elapsedRealtime()
             if (!waitForLocalSocksPort(socksPort)) {
+                val waitedMs = SystemClock.elapsedRealtime() - socksWaitAt
+                AppLogStore.error("VPN", "Stage 4/5 SOCKS port $socksPort timeout (${waitedMs}ms)")
                 failAndStop(
                     localizedCtx().getString(R.string.error_xray_start_failed),
-                    server
+                    server,
+                    reason = "connect_timeout_socks"
                 )
                 return@launch
             }
+            AppLogStore.info("VPN", "Stage 4/5 SOCKS port $socksPort ready (${SystemClock.elapsedRealtime() - socksWaitAt}ms)")
 
             val routingPrefs = runCatching { repo.vpnRoutingFlow.first() }.getOrNull()
             val selectedPackages = if (routingPrefs?.mode == VpnAppRoutingMode.SELECTED_APPS) {
@@ -520,9 +557,11 @@ class VpnTunnelService : VpnService() {
             }
 
             if (pfd == null) {
-                failAndStop(localizedCtx().getString(R.string.error_tun_establish_failed), server)
+                AppLogStore.error("VPN", "Stage 5/5 VpnService.establish FAIL (returned null)")
+                failAndStop(localizedCtx().getString(R.string.error_tun_establish_failed), server, reason = "vpn_service_establish_failed")
                 return@launch
             }
+            AppLogStore.info("VPN", "Stage 5/5 VpnService.establish OK (fd=${pfd.fd})")
             tunInterface = pfd
             activeRoutingSignature = routingSignature
 
@@ -569,18 +608,22 @@ class VpnTunnelService : VpnService() {
             }
             if (!hevStarted) {
                 isHevRunning.set(false)
+                AppLogStore.error("VPN", "Stage 5/5 hevtunnel start FAIL: ${hevStartError ?: "unknown"}")
                 failAndStop(
                     hevStartError ?: localizedCtx().getString(R.string.error_tunnel_config_failed),
-                    server
+                    server,
+                    reason = "hevtunnel_start_failed"
                 )
                 return@launch
             }
+            AppLogStore.info("VPN", "Stage 5/5 hevtunnel start OK (waiting ${HEV_START_TIMEOUT_MS}ms)")
 
             // Give hevtunnel a moment to bind its TUN loop before declaring "Connected".
             delay(HEV_START_TIMEOUT_MS)
 
             if (!isTunnelActive.get()) {
                 isHevRunning.set(false)
+                AppLogStore.warn("VPN", "Connect cancelled during hevtunnel warmup (userStopped=${userInitiatedStop.get()})")
                 return@launch
             }
 
@@ -1012,7 +1055,7 @@ class VpnTunnelService : VpnService() {
     }
 
     private suspend fun waitForLocalSocksPort(port: Int): Boolean {
-        repeat(100) {
+        repeat(SOCKS_WAIT_MAX_ATTEMPTS) {
             val open = runCatching {
                 Socket().use { socket ->
                     socket.connect(InetSocketAddress("127.0.0.1", port), 150)
@@ -1027,7 +1070,8 @@ class VpnTunnelService : VpnService() {
 
     private suspend fun failAndStop(
         message: String,
-        server: ServerConfig
+        server: ServerConfig,
+        reason: String = "tunnel_error"
     ) {
         if (wasConnectedInSession.get() && !userInitiatedStop.get()) {
             val repo = SubscriptionRepository(applicationContext)
@@ -1038,7 +1082,7 @@ class VpnTunnelService : VpnService() {
                 return
             }
         }
-        AppLogStore.error("VPN", "Tunnel failed (${server.name}): $message")
+        AppLogStore.error("VPN", "Tunnel failed (${server.name}, reason=$reason): $message")
         teardownEnginesOnly()
         VpnStateHolder.setError(message, server)
         VpnQuickTileService.requestSync(applicationContext)
@@ -1047,13 +1091,14 @@ class VpnTunnelService : VpnService() {
         stopSelf()
     }
 
-    private fun stopTunnel(preserveError: Boolean) {
+    private fun stopTunnel(preserveError: Boolean, reason: String = "stop") {
         autoSwitchTriedIds.clear()
         wasConnectedInSession.set(false)
         isKillSwitchLockdown.set(false)
         connectJob?.cancel()
         connectJob = null
         teardownEnginesOnly()
+        AppLogStore.info("VPN", "Tunnel stopped (reason=$reason, preserveError=$preserveError)")
         if (!preserveError) {
             VpnStateHolder.setDisconnected()
         }
@@ -1063,6 +1108,7 @@ class VpnTunnelService : VpnService() {
     }
 
     private fun teardownEnginesOnly(closeTun: Boolean = true) {
+        val portToRelease = activeSocksPort
         isTunnelActive.set(false)
         pingJob?.cancel()
         pingJob = null
@@ -1079,8 +1125,11 @@ class VpnTunnelService : VpnService() {
 
         runCatching {
             if (LibXrayBridge.isRunning()) {
-                LibXrayBridge.stopXray()
+                LibXrayBridge.stopXrayAndWait()
             }
+        }
+        if (portToRelease > 0) {
+            LibXrayBridge.releasePorts(listOf(portToRelease))
         }
 
         if (closeTun) {
@@ -1098,15 +1147,20 @@ class VpnTunnelService : VpnService() {
     }
 
     override fun onRevoke() {
+        AppLogStore.warn("VPN", "Disconnect requested (reason=system_revoke)")
         userInitiatedStop.set(true)
-        stopTunnel(preserveError = false)
+        stopTunnel(preserveError = false, reason = "system_revoke")
         stopSelf()
         super.onRevoke()
     }
 
     override fun onDestroy() {
         val currentState = VpnStateHolder.connectionState.value
-        stopTunnel(preserveError = currentState is VpnConnectionState.Error)
+        val reason = if (userInitiatedStop.get()) "user_destroy" else "service_destroyed"
+        if (activeServer != null || isTunnelActive.get()) {
+            AppLogStore.info("VPN", "Disconnect requested (reason=$reason)")
+        }
+        stopTunnel(preserveError = currentState is VpnConnectionState.Error, reason = reason)
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -1200,7 +1254,7 @@ class VpnTunnelService : VpnService() {
         val disconnectIntent = PendingIntent.getService(
             this,
             1,
-            createDisconnectIntent(this),
+            createDisconnectIntent(this, reason = "notification"),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val nextServerIntent = PendingIntent.getService(

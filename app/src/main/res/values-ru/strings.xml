@@ -249,7 +249,7 @@
     <string name="settings_geo_rule_block_ads_title">Блокировка рекламы</string>
     <string name="settings_geo_rule_block_ads_desc">Блокирует домены рекламы и трекеров (Loyalsoldier/v2ray-rules-dat).</string>
     <string name="settings_geo_rule_block_ads_ru_title">Блокировка рекламы (Россия)</string>
-    <string name="settings_geo_rule_block_ads_ru_desc">Блокирует русскоязычные рекламные домены (RU AdList / xeno-ads.dat).</string>
+    <string name="settings_geo_rule_block_ads_ru_desc">Блокирует русскоязычные рекламные домены (RU AdList / xeno-ads.dat). Нативная реклама внутри Dzen и Яндекса доменным блокировщиком не убирается.</string>
     <string name="settings_geo_rule_bypass_ru_title">Трафик РФ напрямую</string>
     <string name="settings_geo_rule_bypass_ru_desc">Пускает российские домены и IP мимо VPN (runetfreedom/russia-v2ray-rules-dat).</string>
     <string name="settings_geo_rule_bypass_ir_title">Трафик Ирана напрямую</string>
@@ -329,4 +329,25 @@
     <string name="settings_logs_cleared">Лог очищен</string>
     <string name="action_copy_logs">Скопировать</string>
     <string name="action_clear_logs">Очистить</string>
+    <string name="label_latency_ms_fast">%1$d мс · fast</string>
+    <string name="label_latency_ms_slow">%1$d мс · slow</string>
+    <string name="error_vless_without_encryption_skip">Конфиг пропущен: VLESS без TLS/шифрования на публичном IP (%1$s) запрещён в новой версии Xray-core. Выберите сервер с TLS или Reality.</string>
+    <string name="sub_empty_retry_message">Подписка вернула 0 конфигов. Повторная попытка через %1$d с (%2$d/%3$d)…</string>
+    <string name="app_update_banner_title">Доступно обновление v%1$s (у вас %2$s)</string>
+    <string name="app_update_dialog_title">Обновление V-Merge</string>
+    <string name="app_update_dialog_versions">Доступно обновление v%1$s (у вас %2$s)</string>
+    <string name="app_update_changelog_label">Что изменилось:</string>
+    <string name="app_update_downloading">Загрузка: %1$d%% (%2$s / %3$s)</string>
+    <string name="app_update_ready_to_install">APK загружен (%1$s). Можно установить обновление.</string>
+    <string name="app_update_action_download">Скачать</string>
+    <string name="app_update_action_install">Обновить</string>
+    <string name="app_update_action_cancel">Отмена</string>
+    <string name="app_update_action_later">Позже</string>
+    <string name="app_update_action_details">Подробнее</string>
+    <string name="app_update_action_check">Проверить обновления</string>
+    <string name="app_update_checking">Проверка…</string>
+    <string name="app_update_up_to_date">Установлена последняя версия (v%1$s).</string>
+    <string name="app_update_check_failed">Не удалось проверить обновления: %1$s</string>
+    <string name="app_update_download_failed">Ошибка загрузки APK: %1$s</string>
+    <string name="app_update_unknown_sources_hint">Разрешите установку из неизвестных источников для V-Merge и нажмите «Обновить» ещё раз.</string>
 </resources>

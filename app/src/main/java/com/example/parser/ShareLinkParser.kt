@@ -371,19 +371,7 @@ object ShareLinkParser {
             throw IllegalArgumentException("Пустое содержимое ссылки VMess")
         }
 
-        val jsonText = runCatching { decodeBase64Flexible(encodedPart.trim()) }
-            .getOrElse {
-                val decodedOnce = runCatching { decodeUrlComponent(encodedPart.trim()) }.getOrNull()
-                if (!decodedOnce.isNullOrBlank()) {
-                    runCatching { decodeBase64Flexible(decodedOnce) }
-                        .getOrElse { throw IllegalArgumentException("Некорректная Base64-строка в ссылке VMess") }
-                } else {
-                    throw IllegalArgumentException("Некорректная Base64-строка в ссылке VMess")
-                }
-            }
-
-        val json = runCatching { JSONObject(jsonText) }
-            .getOrElse { throw IllegalArgumentException("Содержимое VMess не является корректным JSON") }
+        val json = decodeVmessJson(encodedPart.trim())
 
         val host = json.optCleanString("add")
         if (host.isEmpty()) {
@@ -1389,6 +1377,51 @@ object ShareLinkParser {
             }
         }
         return out.toString()
+    }
+
+    internal fun decodeVmessJson(encodedPayload: String): JSONObject {
+        val rawCandidates = linkedSetOf(encodedPayload.trim())
+        runCatching { decodeUrlComponent(encodedPayload.trim()) }
+            .getOrNull()
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { rawCandidates.add(it) }
+
+        val expandedCandidates = linkedSetOf<String>()
+        for (item in rawCandidates) {
+            val noWs = item.filterNot { it.isWhitespace() }
+            if (noWs.isEmpty()) continue
+            val noPad = noWs.trimEnd('=')
+            val paddedLen = if (noPad.length % 4 == 0) noPad.length else noPad.length + (4 - noPad.length % 4)
+            val padded = noPad.padEnd(paddedLen, '=')
+            expandedCandidates.add(noWs)
+            expandedCandidates.add(noPad)
+            expandedCandidates.add(padded)
+            // Explicitly try both standard (+/) and URL-safe (-_) alphabets with and without padding.
+            val std = noPad.replace('-', '+').replace('_', '/')
+            val url = noPad.replace('+', '-').replace('/', '_')
+            expandedCandidates.add(std)
+            expandedCandidates.add(std.padEnd(paddedLen, '='))
+            expandedCandidates.add(url)
+            expandedCandidates.add(url.padEnd(paddedLen, '='))
+        }
+
+        var anyBase64Decoded = false
+        for (candidate in expandedCandidates) {
+            val decoded = runCatching { decodeBase64Flexible(candidate) }.getOrNull() ?: continue
+            anyBase64Decoded = true
+            val cleaned = decoded
+                .trimStart('\uFEFF')
+                .replace("\u0000", "")
+                .trim()
+            val json = runCatching { JSONObject(cleaned) }.getOrNull()
+            if (json != null) return json
+        }
+
+        if (!anyBase64Decoded) {
+            throw IllegalArgumentException("Некорректная Base64-строка в ссылке VMess")
+        }
+        throw IllegalArgumentException("Содержимое VMess не является корректным JSON")
     }
 
     private fun decodeBase64Flexible(input: String): String {

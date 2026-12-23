@@ -135,6 +135,7 @@ fun SettingsScreen(
     onPingCheckUrlChange: (String) -> Unit = {},
     onToggleGeoRule: (GeoRoutingRule, Boolean) -> Unit = { _, _ -> },
     onUpdateGeoFiles: () -> Unit = {},
+    onCheckAppUpdate: () -> Unit = {},
     initialExpandRouting: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -1351,6 +1352,41 @@ fun SettingsScreen(
                                     value = xrayVersion ?: stringResource(R.string.settings_about_xray_version_unknown),
                                     tag = "about_xray_version_value"
                                 )
+                                OutlinedButton(
+                                    onClick = onCheckAppUpdate,
+                                    enabled = !uiState.isCheckingAppUpdate,
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, colors.border),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("about_check_update_button")
+                                ) {
+                                    if (uiState.isCheckingAppUpdate) {
+                                        CircularProgressIndicator(
+                                            strokeWidth = 2.dp,
+                                            color = colors.blueAccent,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = stringResource(R.string.app_update_checking),
+                                            color = colors.textSecondary
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Default.Refresh,
+                                            contentDescription = null,
+                                            tint = colors.blueAccent,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = stringResource(R.string.app_update_action_check),
+                                            color = colors.textEmphasis
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

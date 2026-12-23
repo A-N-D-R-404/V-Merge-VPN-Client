@@ -42,6 +42,7 @@ import com.example.model.ConnectivityIssue
 import com.example.model.ServerConfig
 import com.example.model.VpnAppRoutingMode
 import com.example.model.VpnConnectionState
+import com.example.ui.AppUpdateDialog
 import com.example.ui.MainViewModel
 import com.example.ui.PinLockScreen
 import com.example.ui.SettingsScreen
@@ -296,7 +297,8 @@ class MainActivity : ComponentActivity() {
                             onRemovePin = viewModel::removePinCode,
                             onPingCheckUrlChange = viewModel::setPingCheckUrl,
                             onToggleGeoRule = viewModel::setGeoRoutingRule,
-                            onUpdateGeoFiles = viewModel::updateGeoFiles
+                            onUpdateGeoFiles = viewModel::updateGeoFiles,
+                            onCheckAppUpdate = { viewModel.checkForAppUpdate(silent = false) }
                         )
                     } else {
                         VpnScreen(
@@ -309,7 +311,12 @@ class MainActivity : ComponentActivity() {
                             onSelectServer = viewModel::selectServer,
                             onConnectClick = startConnection,
                             onDisconnectClick = {
-                                baseContext.startService(VpnTunnelService.createDisconnectIntent(baseContext))
+                                baseContext.startService(
+                                    VpnTunnelService.createDisconnectIntent(
+                                        context = baseContext,
+                                        reason = "user_button"
+                                    )
+                                )
                             },
                             onTestServerClick = viewModel::testServer,
                             onTestAllClick = viewModel::testAllServers,
@@ -327,11 +334,17 @@ class MainActivity : ComponentActivity() {
                                 val activeId = (uiState.connectionState as? VpnConnectionState.Connected)?.server?.id
                                     ?: (uiState.connectionState as? VpnConnectionState.Connecting)?.server?.id
                                 if (activeId != null && activeId in deletedIds) {
-                                    baseContext.startService(VpnTunnelService.createDisconnectIntent(baseContext))
+                                    baseContext.startService(
+                                        VpnTunnelService.createDisconnectIntent(
+                                            context = baseContext,
+                                            reason = "deleted_active_config"
+                                        )
+                                    )
                                 }
                                 viewModel.deleteServers(deletedIds)
                             },
-                            onUpdateGeoFiles = viewModel::updateGeoFiles
+                            onUpdateGeoFiles = viewModel::updateGeoFiles,
+                            onOpenAppUpdate = viewModel::openAppUpdateDialog
                         )
                     }
 
@@ -349,6 +362,20 @@ class MainActivity : ComponentActivity() {
                                 showSettings = true
                             },
                             onExit = { finish() }
+                        )
+                    }
+
+                    val pendingUpdate = uiState.availableAppUpdate
+                    if (uiState.showAppUpdateDialog && pendingUpdate != null) {
+                        AppUpdateDialog(
+                            release = pendingUpdate,
+                            downloadState = uiState.appUpdateDownloadState,
+                            language = uiState.appLanguage,
+                            unknownSourcesHintVisible = uiState.unknownSourcesHintVisible,
+                            onDismiss = viewModel::dismissAppUpdateDialog,
+                            onStartDownload = viewModel::startAppUpdateDownload,
+                            onCancelDownload = viewModel::cancelAppUpdateDownload,
+                            onInstallApk = { viewModel.installDownloadedApk(baseContext) }
                         )
                     }
                     }

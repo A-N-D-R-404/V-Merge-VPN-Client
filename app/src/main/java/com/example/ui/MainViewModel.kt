@@ -8,6 +8,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.example.data.AppLogStore
+import com.example.data.AppReleaseUpdate
+import com.example.data.AppUpdateDownloadState
+import com.example.data.AppUpdateRepository
 import com.example.data.CountryResolver
 import com.example.data.GeoFilesRepository
 import com.example.data.GeoPreferencesState
@@ -109,7 +112,12 @@ data class MainUiState(
     val geoStatusMessage: String? = null,
     val isGeoStatusError: Boolean = false,
     val onlineUsersCount: Int? = null,
-    val isPresenceConfigured: Boolean = false
+    val isPresenceConfigured: Boolean = false,
+    val availableAppUpdate: AppReleaseUpdate? = null,
+    val appUpdateDownloadState: AppUpdateDownloadState = AppUpdateDownloadState.Idle,
+    val isCheckingAppUpdate: Boolean = false,
+    val showAppUpdateDialog: Boolean = false,
+    val unknownSourcesHintVisible: Boolean = false
 ) {
     val visibleServers: List<ServerConfig>
         get() = if (excludedCountryCodes.isEmpty()) {
@@ -233,7 +241,9 @@ class MainViewModel(
     private val geoFilesRepository: GeoFilesRepository =
         GeoFilesRepository(application.applicationContext),
     private val onlinePresenceRepository: OnlinePresenceRepository =
-        OnlinePresenceRepository()
+        OnlinePresenceRepository(),
+    private val appUpdateRepository: AppUpdateRepository =
+        AppUpdateRepository(application.applicationContext)
 ) : AndroidViewModel(application) {
 
     constructor(application: Application) : this(
@@ -243,7 +253,8 @@ class MainViewModel(
         installedAppsRepository = InstalledAppsRepository(application.applicationContext),
         countryResolver = CountryResolver(),
         geoFilesRepository = GeoFilesRepository(application.applicationContext),
-        onlinePresenceRepository = OnlinePresenceRepository()
+        onlinePresenceRepository = OnlinePresenceRepository(),
+        appUpdateRepository = AppUpdateRepository(application.applicationContext)
     )
 
     private val _uiState = MutableStateFlow(
@@ -267,6 +278,8 @@ class MainViewModel(
     private val singleTestJobs = mutableMapOf<String, Job>()
     private var presenceJob: Job? = null
     private var autoRefreshJob: Job? = null
+    private var appUpdateDownloadJob: Job? = null
+    private var refreshJob: Job? = null
     private var lastConnectedRawUri: String? = null
     private var lastRefreshStartedMs: Long = 0L
     private var initialCacheLoaded: Boolean = false
@@ -539,6 +552,7 @@ class MainViewModel(
         observeGeoPrefs()
         loadCachedAndRefreshIfScheduled()
         checkGeoFilesUpdate()
+        checkForAppUpdate(silent = true)
     }
 
     private fun localizedContext(language: AppLanguage = _uiState.value.appLanguage): Context {
@@ -1355,6 +1369,8 @@ class MainViewModel(
 
     override fun onCleared() {
         exitCountryJob?.cancel()
+        appUpdateDownloadJob?.cancel()
+        refreshJob?.cancel()
         stopSpeedTest()
         stopAutoRefreshLoop()
         stopPresenceTracking(sendLeave = true)
@@ -1367,7 +1383,8 @@ class MainViewModel(
         cancelAllTests()
         lastRefreshStartedMs = System.currentTimeMillis()
         AppLogStore.info("SUB", "Refreshing subscription...")
-        viewModelScope.launch {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isLoading = true,
@@ -1377,18 +1394,47 @@ class MainViewModel(
                     fetchError = null
                 )
             }
-            val result = repository.fetchAndParseSubscription()
-            result.onSuccess { parsed ->
+            val maxRetries = SubscriptionRepository.MAX_EMPTY_SUB_RETRIES
+            var lastParsed: com.example.model.SubscriptionParseResult? = null
+            var failedError: Throwable? = null
+            for (attempt in 0..maxRetries) {
+                val result = repository.fetchAndParseSubscription()
+                if (result.isFailure) {
+                    failedError = result.exceptionOrNull()
+                    break
+                }
+                val parsed = result.getOrThrow()
+                lastParsed = parsed
                 AppLogStore.info("SUB", "Loaded ${parsed.servers.size} configs (errors=${parsed.errors.size})")
-                applyLoadedSubscriptionResult(
-                    parsed = parsed,
-                    autoCheckPriority = autoCheckPriority,
-                    preserveUpdatedAt = false,
-                    successBanner = null
-                )
-            }.onFailure { err ->
+                if (parsed.servers.isNotEmpty()) {
+                    failedError = null
+                    break
+                }
+                if (attempt < maxRetries) {
+                    val delayMs = SubscriptionRepository.emptySubBackoffDelayMs(attempt)
+                    val lCtx = localizedContext()
+                    AppLogStore.warn(
+                        "SUB",
+                        "Loaded 0 configs (attempt ${attempt + 1}/$maxRetries), backoff retry in ${delayMs}ms"
+                    )
+                    _uiState.update {
+                        it.copy(
+                            actionMessage = lCtx.getString(
+                                R.string.sub_empty_retry_message,
+                                (delayMs / 1000L).coerceAtLeast(1L),
+                                attempt + 1,
+                                maxRetries
+                            ),
+                            isActionSuccess = false
+                        )
+                    }
+                    delay(delayMs)
+                }
+            }
+
+            if (failedError != null) {
                 val lCtx = localizedContext()
-                val errMsg = localizeRepositoryError(err, lCtx)
+                val errMsg = localizeRepositoryError(failedError, lCtx)
                 AppLogStore.error("SUB", "Refresh failed: $errMsg")
                 _uiState.update {
                     it.copy(
@@ -1403,6 +1449,13 @@ class MainViewModel(
                 if (autoCheckPriority && _uiState.value.servers.isNotEmpty()) {
                     checkPriorityServerOnEntry()
                 }
+            } else if (lastParsed != null) {
+                applyLoadedSubscriptionResult(
+                    parsed = lastParsed,
+                    autoCheckPriority = autoCheckPriority,
+                    preserveUpdatedAt = false,
+                    successBanner = null
+                )
             }
         }
     }
@@ -1908,7 +1961,20 @@ class MainViewModel(
                     repository.saveSelectedServerId(finalSelected)
                 }
                 if (!completedNormally || workingCount.get() > 0) {
-                    repository.saveLatencyCache(_uiState.value.latencies)
+                    val currentState = _uiState.value
+                    repository.saveLatencyCache(currentState.latencies)
+                    val slowUris = currentState.servers.mapNotNull { srv ->
+                        val res = currentState.latencies[srv.id]
+                        if (res is LatencyResult.Success && ServerLatencyTester.isSlowLatency(res.latencyMs)) {
+                            srv.rawUri
+                        } else {
+                            null
+                        }
+                    }
+                    ServerLatencyTester.saveSlowWorkingFile(getApplication(), slowUris)
+                    if (slowUris.isNotEmpty()) {
+                        AppLogStore.info("PING", "Saved ${slowUris.size} slow configs (>1500ms) to ${ServerLatencyTester.SLOW_WORKING_RELATIVE_PATH}")
+                    }
                 }
             }
         }
@@ -2049,6 +2115,121 @@ class MainViewModel(
 
     fun updateGeoFiles() {
         syncGeoFilesInternal(rulesOverride = null, onlyOutdatedOrMissing = true)
+    }
+
+    fun checkForAppUpdate(silent: Boolean = false) {
+        if (_uiState.value.isCheckingAppUpdate) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCheckingAppUpdate = true) }
+            val result = appUpdateRepository.checkLatestRelease(forceRefresh = !silent)
+            val lCtx = localizedContext()
+            result.onSuccess { release ->
+                _uiState.update { state ->
+                    state.copy(
+                        isCheckingAppUpdate = false,
+                        availableAppUpdate = release,
+                        showAppUpdateDialog = if (!silent && release != null) true else state.showAppUpdateDialog,
+                        actionMessage = if (!silent && release == null) {
+                            lCtx.getString(R.string.app_update_up_to_date, com.example.BuildConfig.VERSION_NAME)
+                        } else {
+                            state.actionMessage
+                        },
+                        isActionSuccess = if (!silent && release == null) true else state.isActionSuccess
+                    )
+                }
+            }.onFailure { err ->
+                val reason = err.message ?: err.javaClass.simpleName
+                _uiState.update { state ->
+                    state.copy(
+                        isCheckingAppUpdate = false,
+                        actionMessage = if (!silent) {
+                            lCtx.getString(R.string.app_update_check_failed, reason)
+                        } else {
+                            state.actionMessage
+                        },
+                        isActionSuccess = if (!silent) false else state.isActionSuccess
+                    )
+                }
+            }
+        }
+    }
+
+    fun openAppUpdateDialog() {
+        if (_uiState.value.availableAppUpdate != null) {
+            _uiState.update { it.copy(showAppUpdateDialog = true, unknownSourcesHintVisible = false) }
+        }
+    }
+
+    fun dismissAppUpdateDialog() {
+        _uiState.update { it.copy(showAppUpdateDialog = false) }
+    }
+
+    fun startAppUpdateDownload() {
+        val release = _uiState.value.availableAppUpdate ?: return
+        appUpdateDownloadJob?.cancel()
+        appUpdateDownloadJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    appUpdateDownloadState = AppUpdateDownloadState.Downloading(0, 0L, release.apkSizeBytes),
+                    unknownSourcesHintVisible = false
+                )
+            }
+            val result = appUpdateRepository.downloadApk(release) { percent, downloaded, total ->
+                _uiState.update { state ->
+                    if (state.appUpdateDownloadState is AppUpdateDownloadState.Downloading) {
+                        state.copy(
+                            appUpdateDownloadState = AppUpdateDownloadState.Downloading(
+                                progressPercent = percent,
+                                downloadedBytes = downloaded,
+                                totalBytes = total
+                            )
+                        )
+                    } else {
+                        state
+                    }
+                }
+            }
+            result.onSuccess { file ->
+                _uiState.update {
+                    it.copy(appUpdateDownloadState = AppUpdateDownloadState.ReadyToInstall(file, release))
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(appUpdateDownloadState = AppUpdateDownloadState.Error(err.message ?: "download error"))
+                }
+            }
+        }
+    }
+
+    fun cancelAppUpdateDownload() {
+        appUpdateDownloadJob?.cancel()
+        appUpdateDownloadJob = null
+        _uiState.update { it.copy(appUpdateDownloadState = AppUpdateDownloadState.Idle) }
+    }
+
+    fun installDownloadedApk(context: Context) {
+        val ready = _uiState.value.appUpdateDownloadState as? AppUpdateDownloadState.ReadyToInstall ?: return
+        if (!AppUpdateRepository.canInstallPackages(context)) {
+            AppLogStore.warn("UPDATE", "install failed: unknown app sources permission not granted")
+            _uiState.update { it.copy(unknownSourcesHintVisible = true) }
+            runCatching {
+                context.startActivity(AppUpdateRepository.createUnknownSourcesSettingsIntent(context))
+            }.onFailure { err ->
+                AppLogStore.error("UPDATE", "install failed: cannot open settings (${err.message ?: err.javaClass.simpleName})")
+            }
+            return
+        }
+        _uiState.update { it.copy(unknownSourcesHintVisible = false) }
+        runCatching {
+            context.startActivity(AppUpdateRepository.createInstallIntent(context, ready.apkFile))
+            AppLogStore.info("UPDATE", "install started: ${ready.apkFile.name}")
+        }.onFailure { err ->
+            val reason = err.message ?: err.javaClass.simpleName
+            AppLogStore.error("UPDATE", "install failed: $reason")
+            _uiState.update {
+                it.copy(appUpdateDownloadState = AppUpdateDownloadState.Error(reason))
+            }
+        }
     }
 
     private fun syncGeoFilesInternal(

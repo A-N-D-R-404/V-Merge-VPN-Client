@@ -3756,4 +3756,258 @@ class ExampleRobolectricTest {
     assertNotNull(resolved)
     assertEquals(MainActivity::class.java.name, resolved?.activityInfo?.name)
   }
+
+  @Test
+  fun `AppUpdateRepository compares semver, enforces HTTPS GitHub APK URLs, and filters release assets`() {
+    assertTrue(com.example.data.AppUpdateRepository.compareSemver("v1.2.10", "1.2.9") > 0)
+    assertTrue(com.example.data.AppUpdateRepository.compareSemver("1.1", "1.0.9") > 0)
+    assertEquals(0, com.example.data.AppUpdateRepository.compareSemver("v1.0.0", "1.0"))
+    assertTrue(com.example.data.AppUpdateRepository.compareSemver("1.0", "1.0.1") < 0)
+
+    assertTrue(
+      com.example.data.AppUpdateRepository.isAllowedApkUrl(
+        "https://github.com/A-N-D-R-404/V-Merge-VPN-Client/releases/download/v1.2.0/vmerge-1.2.0.apk"
+      )
+    )
+    assertTrue(
+      com.example.data.AppUpdateRepository.isAllowedApkUrl(
+        "https://objects.githubusercontent.com/github-production-release-asset/123/vmerge-1.2.0.apk"
+      )
+    )
+    assertFalse(
+      com.example.data.AppUpdateRepository.isAllowedApkUrl(
+        "http://github.com/A-N-D-R-404/V-Merge-VPN-Client/releases/download/v1.2.0/vmerge-1.2.0.apk"
+      )
+    )
+    assertFalse(
+      com.example.data.AppUpdateRepository.isAllowedApkUrl(
+        "https://evil.example.com/vmerge-1.2.0.apk"
+      )
+    )
+    assertFalse(
+      com.example.data.AppUpdateRepository.isAllowedApkUrl(
+        "https://github.com/A-N-D-R-404/V-Merge-VPN-Client/releases/download/v1.2.0/vmerge-1.2.0.zip"
+      )
+    )
+
+    val validReleaseJson = """
+      {
+        "tag_name": "v2.0.1",
+        "body": "Bug fixes and speed improvements",
+        "assets": [
+          {
+            "name": "source.zip",
+            "browser_download_url": "https://github.com/A-N-D-R-404/V-Merge-VPN-Client/releases/download/v2.0.1/source.zip",
+            "size": 10000000
+          },
+          {
+            "name": "tiny.apk",
+            "browser_download_url": "https://github.com/A-N-D-R-404/V-Merge-VPN-Client/releases/download/v2.0.1/tiny.apk",
+            "size": 500000
+          },
+          {
+            "name": "vmerge-2.0.1.apk",
+            "browser_download_url": "https://github.com/A-N-D-R-404/V-Merge-VPN-Client/releases/download/v2.0.1/vmerge-2.0.1.apk",
+            "size": 15000000
+          }
+        ]
+      }
+    """.trimIndent()
+
+    val parsed = com.example.data.AppUpdateRepository.parseLatestReleaseJson(validReleaseJson, "1.0")
+    assertNotNull(parsed)
+    assertEquals("2.0.1", parsed!!.versionName)
+    assertEquals("vmerge-2.0.1.apk", parsed.apkName)
+    assertEquals("Bug fixes and speed improvements", parsed.changelog)
+    assertNull(com.example.data.AppUpdateRepository.parseLatestReleaseJson(validReleaseJson, "2.0.1"))
+    assertNull(com.example.data.AppUpdateRepository.parseLatestReleaseJson(validReleaseJson, "2.1.0"))
+    assertTrue(com.example.data.AppUpdateRepository.compareSemver("v1.42", "1.41") > 0)
+    assertEquals("app-v1.42.apk", com.example.data.AppUpdateRepository.buildTargetApkFileName("1.42"))
+    assertEquals("app-v1.42.apk", com.example.data.AppUpdateRepository.buildTargetApkFileName("v1.42"))
+  }
+
+  @Test
+  fun `AppUpdateRepository caches releases response for 90 minutes, uses filesDir updates, and logs UPDATE`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    com.example.data.AppLogStore.clear(context)
+    context.getSharedPreferences("app_update_cache", Context.MODE_PRIVATE).edit().clear().commit()
+
+    val requestCount = java.util.concurrent.atomic.AtomicInteger(0)
+    val releaseJson = """
+      {
+        "tag_name": "v1.42",
+        "body": "- Fix ping\n- Add updater",
+        "assets": [
+          {
+            "name": "app-v1.42.apk",
+            "browser_download_url": "https://github.com/A-N-D-R-404/V-Merge-VPN-Client/releases/download/v1.42/app-v1.42.apk",
+            "size": 16500000
+          }
+        ]
+      }
+    """.trimIndent()
+
+    val mockClient = okhttp3.OkHttpClient.Builder()
+      .addInterceptor { chain ->
+        requestCount.incrementAndGet()
+        okhttp3.Response.Builder()
+          .request(chain.request())
+          .protocol(okhttp3.Protocol.HTTP_1_1)
+          .code(200)
+          .message("OK")
+          .body(releaseJson.toResponseBody(null))
+          .build()
+      }
+      .build()
+
+    val repo = com.example.data.AppUpdateRepository(
+      context = context,
+      httpClient = mockClient
+    )
+
+    assertEquals(java.io.File(context.filesDir, "updates").absolutePath, repo.getUpdatesDir().absolutePath)
+
+    val t0 = 1_700_000_000_000L
+    val first = kotlinx.coroutines.runBlocking { repo.checkLatestRelease("1.41", forceRefresh = false, nowMs = t0) }
+    val secondCached = kotlinx.coroutines.runBlocking {
+      repo.checkLatestRelease("1.41", forceRefresh = false, nowMs = t0 + 30L * 60L * 1000L)
+    }
+    val thirdForced = kotlinx.coroutines.runBlocking {
+      repo.checkLatestRelease("1.41", forceRefresh = true, nowMs = t0 + 31L * 60L * 1000L)
+    }
+    val fourthExpired = kotlinx.coroutines.runBlocking {
+      repo.checkLatestRelease(
+        "1.41",
+        forceRefresh = false,
+        nowMs = t0 + 31L * 60L * 1000L + com.example.data.AppUpdateRepository.UPDATE_CACHE_TTL_MS + 1000L
+      )
+    }
+
+    assertEquals("1.42", first.getOrNull()?.versionName)
+    assertEquals("1.42", secondCached.getOrNull()?.versionName)
+    assertEquals("1.42", thirdForced.getOrNull()?.versionName)
+    assertEquals("1.42", fourthExpired.getOrNull()?.versionName)
+    assertEquals(3, requestCount.get())
+    assertTrue(com.example.data.AppLogStore.asPlainText().contains("[UPDATE] local=1.41 remote=1.42 → update available"))
+
+    val staleApk = java.io.File(repo.getUpdatesDir(), "app-v1.40.apk").apply { writeText("old") }
+    val currentApk = java.io.File(repo.getUpdatesDir(), "app-v1.42.apk").apply { writeText("new") }
+    repo.cleanupOldApks(keepFileName = "app-v1.42.apk")
+    assertFalse(staleApk.exists())
+    assertTrue(currentApk.exists())
+    repo.cleanupOldApks()
+    assertFalse(currentApk.exists())
+  }
+
+  @Test
+  fun `AppUpdateDialog hides changelog block when body is blank`() {
+    val emptyChangelogRelease = com.example.data.AppReleaseUpdate(
+      versionName = "1.42",
+      tagName = "v1.42",
+      changelog = "   ",
+      apkUrl = "https://github.com/A-N-D-R-404/V-Merge-VPN-Client/releases/download/v1.42/app-v1.42.apk",
+      apkName = "app-v1.42.apk",
+      apkSizeBytes = 15_000_000L
+    )
+
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        com.example.ui.AppUpdateDialog(
+          release = emptyChangelogRelease,
+          downloadState = com.example.data.AppUpdateDownloadState.Idle,
+          language = com.example.model.AppLanguage.RUSSIAN,
+          unknownSourcesHintVisible = false,
+          onDismiss = {},
+          onStartDownload = {},
+          onCancelDownload = {},
+          onInstallApk = {}
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("app_update_changelog_label").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("app_update_changelog_box").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("app_update_download_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("app_update_later_button").assertIsDisplayed()
+  }
+
+  @Test
+  fun `AppUpdateDialog displays changelog block when body is non-empty`() {
+    val releaseWithBody = com.example.data.AppReleaseUpdate(
+      versionName = "1.42",
+      tagName = "v1.42",
+      changelog = "- Исправлен пинг\n- Добавлено автообновление",
+      apkUrl = "https://github.com/A-N-D-R-404/V-Merge-VPN-Client/releases/download/v1.42/app-v1.42.apk",
+      apkName = "app-v1.42.apk",
+      apkSizeBytes = 15_000_000L
+    )
+
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        com.example.ui.AppUpdateDialog(
+          release = releaseWithBody,
+          downloadState = com.example.data.AppUpdateDownloadState.Idle,
+          language = com.example.model.AppLanguage.RUSSIAN,
+          unknownSourcesHintVisible = false,
+          onDismiss = {},
+          onStartDownload = {},
+          onCancelDownload = {},
+          onInstallApk = {}
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("app_update_changelog_label").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("app_update_changelog_box").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Исправлен пинг", substring = true).assertIsDisplayed()
+  }
+
+  @Test
+  fun `ServerLatencyTester defaults, classification, and slow_working output file`() {
+    assertEquals(10, com.example.xray.ServerLatencyTester.DEFAULT_CONCURRENT_ENGINES)
+    assertEquals(12_000L, com.example.xray.ServerLatencyTester.TIMEOUT_MS)
+    assertEquals("OK (fast)", com.example.xray.ServerLatencyTester.classifyLatency(45L))
+    assertEquals("OK", com.example.xray.ServerLatencyTester.classifyLatency(100L))
+    assertEquals("OK", com.example.xray.ServerLatencyTester.classifyLatency(1500L))
+    assertEquals("OK (slow)", com.example.xray.ServerLatencyTester.classifyLatency(1501L))
+
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    com.example.xray.ServerLatencyTester.saveSlowWorkingFile(context, listOf("vless://slow-1", "ss://slow-2"))
+    val outFile = java.io.File(context.filesDir, com.example.xray.ServerLatencyTester.SLOW_WORKING_RELATIVE_PATH)
+    assertTrue(outFile.exists())
+    assertEquals("vless://slow-1\nss://slow-2\n", outFile.readText(Charsets.UTF_8))
+
+    com.example.xray.ServerLatencyTester.saveSlowWorkingFile(context, emptyList())
+    assertFalse(outFile.exists())
+  }
+
+  @Test
+  fun `SubscriptionRepository empty subscription exponential backoff sequence`() {
+    assertEquals(5, com.example.data.SubscriptionRepository.MAX_EMPTY_SUB_RETRIES)
+    assertEquals(1_000L, com.example.data.SubscriptionRepository.emptySubBackoffDelayMs(0))
+    assertEquals(2_000L, com.example.data.SubscriptionRepository.emptySubBackoffDelayMs(1))
+    assertEquals(4_000L, com.example.data.SubscriptionRepository.emptySubBackoffDelayMs(2))
+    assertEquals(8_000L, com.example.data.SubscriptionRepository.emptySubBackoffDelayMs(3))
+    assertEquals(16_000L, com.example.data.SubscriptionRepository.emptySubBackoffDelayMs(4))
+    assertEquals(30_000L, com.example.data.SubscriptionRepository.emptySubBackoffDelayMs(5))
+    assertEquals(30_000L, com.example.data.SubscriptionRepository.emptySubBackoffDelayMs(99))
+  }
+
+  @Test
+  fun `ShareLinkParser decodeVmessJson handles standard, url-safe unpadded, and url-encoded base64`() {
+    val rawJson = """{"v":"2","ps":"test~node?","add":"example.com","port":"443","id":"11111111-1111-1111-1111-111111111111","net":"ws"}"""
+    val paddedStd = android.util.Base64.encodeToString(rawJson.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
+    val urlSafeNoPad = android.util.Base64.encodeToString(
+      rawJson.toByteArray(Charsets.UTF_8),
+      android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
+    )
+    val urlEncoded = java.net.URLEncoder.encode(paddedStd, "UTF-8")
+
+    assertEquals("example.com", com.example.parser.ShareLinkParser.decodeVmessJson(paddedStd).getString("add"))
+    assertEquals("example.com", com.example.parser.ShareLinkParser.decodeVmessJson(urlSafeNoPad).getString("add"))
+    assertEquals("example.com", com.example.parser.ShareLinkParser.decodeVmessJson(urlEncoded).getString("add"))
+    assertEquals("test~node?", com.example.parser.ShareLinkParser.decodeVmessJson(urlSafeNoPad).getString("ps"))
+  }
 }

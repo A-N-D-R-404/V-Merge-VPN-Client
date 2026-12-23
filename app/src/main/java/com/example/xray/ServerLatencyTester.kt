@@ -43,16 +43,43 @@ class ServerLatencyTester(private val context: Context) {
     companion object {
         private const val TAG = "ServerLatencyTester"
         const val DEFAULT_TEST_URL = "https://cp.cloudflare.com/generate_204"
-        const val TIMEOUT_MS = 8000L
+        const val TIMEOUT_MS = 12_000L
         const val DEFAULT_CONCURRENT_TESTS = 5
         const val MIN_CONCURRENT_TESTS = 1
         const val RECOMMENDED_MAX_CONCURRENT_TESTS = 10
-        // Safe cap matching the in-process libXray engine limit (16 -> 8 -> 4 with backoff).
+        // Safe cap matching the in-process libXray engine limit (default 10, max 16, backoff -> 8 -> 4).
         const val MAX_CONCURRENT_TESTS = 16
+        const val DEFAULT_CONCURRENT_ENGINES = 10
         const val MAX_CONCURRENT_ENGINES = 16
         const val MID_CONCURRENT_ENGINES = 8
         const val MIN_CONCURRENT_ENGINES = 4
+        const val FAST_PING_THRESHOLD_MS = 100L
+        const val FAST_RECHECK_DELAY_MS = 2_000L
+        const val SLOW_PING_THRESHOLD_MS = 1_500L
+        const val SLOW_WORKING_RELATIVE_PATH = "output/slow_working.txt"
         private const val BACKOFF_FAILURE_THRESHOLD = 3
+
+        internal fun classifyLatency(latencyMs: Long): String = when {
+            latencyMs < FAST_PING_THRESHOLD_MS -> "OK (fast)"
+            latencyMs > SLOW_PING_THRESHOLD_MS -> "OK (slow)"
+            else -> "OK"
+        }
+
+        internal fun isSlowLatency(latencyMs: Long): Boolean = latencyMs > SLOW_PING_THRESHOLD_MS
+
+        internal fun isFastLatency(latencyMs: Long): Boolean = latencyMs in 1L until FAST_PING_THRESHOLD_MS
+
+        internal fun saveSlowWorkingFile(context: Context, slowUris: List<String>) {
+            runCatching {
+                val outFile = File(context.filesDir, SLOW_WORKING_RELATIVE_PATH)
+                outFile.parentFile?.mkdirs()
+                if (slowUris.isEmpty()) {
+                    if (outFile.exists()) outFile.delete()
+                } else {
+                    outFile.writeText(slowUris.joinToString("\n") + "\n", Charsets.UTF_8)
+                }
+            }
+        }
 
         internal fun isInfraFailureMessage(message: String?): Boolean {
             if (message.isNullOrBlank()) return false
@@ -189,17 +216,19 @@ class ServerLatencyTester(private val context: Context) {
         servers: List<ServerConfig>,
         concurrentTests: Int = DEFAULT_CONCURRENT_TESTS,
         testUrl: String = DEFAULT_TEST_URL,
+        maxConcurrentEngines: Int = DEFAULT_CONCURRENT_ENGINES,
         onServerStarted: (String) -> Unit,
         onServerFinished: (String, LatencyResult) -> Unit
     ) = withContext(Dispatchers.IO) {
         if (servers.isEmpty()) return@withContext
 
         val maxConcurrentChecks = concurrentTests.coerceIn(MIN_CONCURRENT_TESTS, MAX_CONCURRENT_TESTS)
-        val initialEngines = maxConcurrentChecks.coerceAtMost(MAX_CONCURRENT_ENGINES)
+        val engineCap = maxConcurrentEngines.coerceIn(MIN_CONCURRENT_TESTS, MAX_CONCURRENT_ENGINES)
+        val initialEngines = maxConcurrentChecks.coerceAtMost(engineCap)
         val budget = AdaptiveEngineBudget(initialEngines)
         AppLogStore.info(
             "PING",
-            "Effective limits: maxConcurrentChecks=$maxConcurrentChecks, maxConcurrentEngines=$initialEngines"
+            "Effective limits: maxConcurrentChecks=$maxConcurrentChecks, maxConcurrentEngines=$initialEngines (cap=$engineCap, timeout=${TIMEOUT_MS}ms)"
         )
 
         coreMutex.withLock {
@@ -355,9 +384,14 @@ class ServerLatencyTester(private val context: Context) {
         testUrl: String = DEFAULT_TEST_URL
     ): LatencyResult = withContext(Dispatchers.IO) {
         if (socksPort > 0) {
-            return@withContext measureHttpThroughSocks5(socksPort, "connected-tunnel", testUrl)
+            return@withContext measureHttpThroughSocks5(
+                socksPort = socksPort,
+                serverName = "connected-tunnel",
+                testUrl = testUrl,
+                recheckFast = false
+            )
         }
-        probeSingleUrl(baseHttpClient, testUrl, label = "connected-tunnel")
+        probeSingleUrl(baseHttpClient, testUrl, label = "connected-tunnel", recheckFast = false)
     }
 
     suspend fun testThroughSocks5Port(
@@ -366,7 +400,7 @@ class ServerLatencyTester(private val context: Context) {
         testUrl: String = DEFAULT_TEST_URL
     ): LatencyResult = withContext(Dispatchers.IO) {
         if (socksPort <= 0) return@withContext LatencyResult.Timeout
-        measureHttpThroughSocks5(socksPort, serverName, testUrl)
+        measureHttpThroughSocks5(socksPort, serverName, testUrl, recheckFast = false)
     }
 
     private suspend fun testSingleServerLocked(
@@ -481,19 +515,26 @@ class ServerLatencyTester(private val context: Context) {
         socksPort: Int,
         serverName: String,
         testUrl: String = DEFAULT_TEST_URL,
-        budget: AdaptiveEngineBudget? = null
+        budget: AdaptiveEngineBudget? = null,
+        recheckFast: Boolean = true
     ): LatencyResult {
-        // Match v2rayNG's real-delay check: verify end-to-end HTTP reachability
-        // through the proxy outbound without a separate blocking DNS probe.
+        // Real-delay check: full TLS/Reality handshake + HTTP GET through the SOCKS5 outbound.
         val client = buildSocks5Client(socksPort)
-        return probeSingleUrl(client, testUrl, label = serverName, budget = budget)
+        return probeSingleUrl(
+            client = client,
+            url = testUrl,
+            label = serverName,
+            budget = budget,
+            recheckFast = recheckFast
+        )
     }
 
     private suspend fun probeSingleUrl(
         client: OkHttpClient,
         url: String,
         label: String,
-        budget: AdaptiveEngineBudget? = null
+        budget: AdaptiveEngineBudget? = null,
+        recheckFast: Boolean = true
     ): LatencyResult {
         val trimmed = url.trim()
         val targetUrl = if (trimmed.isEmpty()) DEFAULT_TEST_URL else normalizeTestUrl(trimmed)
@@ -506,8 +547,27 @@ class ServerLatencyTester(private val context: Context) {
             .build()
         return when (val outcome = executeTimedRequest(client, request, label = label)) {
             is ProbeAttemptOutcome.Success -> {
+                val finalLatency = if (recheckFast && outcome.latencyMs < FAST_PING_THRESHOLD_MS) {
+                    delay(FAST_RECHECK_DELAY_MS)
+                    when (val recheck = executeTimedRequest(client, request, label = "$label#recheck")) {
+                        is ProbeAttemptOutcome.Success -> recheck.latencyMs
+                        else -> {
+                            AppLogStore.warn(
+                                "PING",
+                                "False fast OK rejected (<${FAST_PING_THRESHOLD_MS}ms): $label (first=${outcome.latencyMs}ms)"
+                            )
+                            return LatencyResult.Timeout
+                        }
+                    }
+                } else {
+                    outcome.latencyMs
+                }
                 budget?.recordSuccess()
-                LatencyResult.Success(outcome.latencyMs)
+                val labelClass = classifyLatency(finalLatency)
+                if (recheckFast && labelClass != "OK") {
+                    AppLogStore.info("PING", "$labelClass ${finalLatency}ms: $label")
+                }
+                LatencyResult.Success(finalLatency)
             }
             is ProbeAttemptOutcome.UnexpectedHttpStatus -> LatencyResult.Timeout
             is ProbeAttemptOutcome.NetworkFailure -> {
@@ -542,6 +602,14 @@ class ServerLatencyTester(private val context: Context) {
                     override fun onResponse(call: Call, response: Response) {
                         try {
                             response.use { res ->
+                                // Require a real TLS handshake for HTTPS probe URLs (reject fake/plaintext hits).
+                                if (request.url.isHttps && res.handshake == null) {
+                                    failureMessage = "missing TLS handshake"
+                                    if (cont.isActive) {
+                                        cont.resume(-1)
+                                    }
+                                    return
+                                }
                                 val body = res.body
                                 if (body != null) {
                                     val buf = ByteArray(4096)

@@ -326,7 +326,7 @@ class VpnToggleWidgetProvider : AppWidgetProvider() {
             currentState is VpnConnectionState.KillSwitchActive
         ) {
             runCatching {
-                context.startService(VpnTunnelService.createDisconnectIntent(context))
+                context.startService(VpnTunnelService.createDisconnectIntent(context, reason = "widget"))
             }
             updateAll(context)
             return

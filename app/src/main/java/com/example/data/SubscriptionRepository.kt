@@ -63,6 +63,13 @@ class SubscriptionRepository(
         const val SUBSCRIPTION_URL =
             "https://raw.githubusercontent.com/A-N-D-R-404/V-Merge.github.io/refs/heads/main/output/all_working.txt"
         const val COUNTRY_CACHE_VERSION = 2
+        const val MAX_EMPTY_SUB_RETRIES = 5
+        val EMPTY_SUB_BACKOFF_DELAYS_MS = longArrayOf(1_000L, 2_000L, 4_000L, 8_000L, 16_000L, 30_000L)
+
+        internal fun emptySubBackoffDelayMs(attemptIndex: Int): Long {
+            val safeIdx = attemptIndex.coerceAtLeast(0)
+            return EMPTY_SUB_BACKOFF_DELAYS_MS.getOrElse(safeIdx) { EMPTY_SUB_BACKOFF_DELAYS_MS.last() }
+        }
 
         private val KEY_CACHED_RAW_TEXT = stringPreferencesKey("cached_raw_text")
         private val KEY_LAST_UPDATED_MS = longPreferencesKey("last_updated_ms")
@@ -262,6 +269,7 @@ class SubscriptionRepository(
             .build()
 
         return client.newCall(request).execute().use { response ->
+            AppLogStore.info("SUB", "HTTP ${response.code} ${response.message.orEmpty().trim()} ($url)".trim())
             if (!response.isSuccessful) {
                 throw IOException("HTTP ${response.code}: ${response.message}")
             }

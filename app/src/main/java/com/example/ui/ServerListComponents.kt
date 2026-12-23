@@ -914,9 +914,24 @@ internal fun LatencyBadge(latencyResult: LatencyResult) {
     when (latencyResult) {
         is LatencyResult.Idle, is LatencyResult.Testing -> Unit
         is LatencyResult.Success -> {
-            val isFast = latencyResult.latencyMs < 500L
-            val fg = if (isFast) colors.greenText else colors.yellow
-            val bg = if (isFast) colors.greenSubtle else colors.yellowSubtle
+            val ms = latencyResult.latencyMs
+            val isFast = com.example.xray.ServerLatencyTester.isFastLatency(ms)
+            val isSlow = com.example.xray.ServerLatencyTester.isSlowLatency(ms)
+            val fg = when {
+                isSlow -> colors.red
+                ms < 500L -> colors.greenText
+                else -> colors.yellow
+            }
+            val bg = when {
+                isSlow -> colors.redSubtle
+                ms < 500L -> colors.greenSubtle
+                else -> colors.yellowSubtle
+            }
+            val badgeText = when {
+                isFast -> stringResource(R.string.label_latency_ms_fast, ms)
+                isSlow -> stringResource(R.string.label_latency_ms_slow, ms)
+                else -> stringResource(R.string.label_latency_ms, ms)
+            }
             Surface(
                 shape = CircleShape,
                 color = bg,
@@ -924,7 +939,7 @@ internal fun LatencyBadge(latencyResult: LatencyResult) {
                 modifier = Modifier.testTag("latency_badge")
             ) {
                 Text(
-                    text = stringResource(R.string.label_latency_ms, latencyResult.latencyMs),
+                    text = badgeText,
                     style = MaterialTheme.typography.labelSmall,
                     color = fg,
                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
