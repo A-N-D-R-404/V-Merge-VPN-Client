@@ -957,7 +957,7 @@ object ShareLinkParser {
                 parseTrojan(uri)
             }
             "shadowsocks", "ss" -> {
-                val srv = settings.optJSONArray("servers")?.optJSONObject(0) ?: return null
+                val srv = settings.optJSONArray("servers")?.optJSONObject(0) ?: settings
                 val host = srv.optCleanString("address")
                 val port = srv.optInt("port", 8388)
                 val method = srv.optCleanString("method")

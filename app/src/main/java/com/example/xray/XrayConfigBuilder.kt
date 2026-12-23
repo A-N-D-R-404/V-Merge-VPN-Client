@@ -378,14 +378,10 @@ object XrayConfigBuilder {
             put("tag", TAG_PROXY)
             put("protocol", "shadowsocks")
             put("settings", JSONObject().apply {
-                put("servers", JSONArray().apply {
-                    put(JSONObject().apply {
-                        put("address", server.host.trim())
-                        put("port", server.port)
-                        put("method", method)
-                        put("password", server.credential)
-                    })
-                })
+                put("address", server.host.trim())
+                put("port", server.port)
+                put("method", method)
+                put("password", server.credential)
             })
             if (network != "tcp" || security != "none") {
                 put("streamSettings", buildStreamSettings(server, network, security))

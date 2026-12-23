@@ -494,10 +494,9 @@ class ShareLinkParserTest {
         assertFalse(ssJson.contains("allowInsecure"))
         val ssOut = JSONObject(ssJson).getJSONArray("outbounds").getJSONObject(0)
         assertEquals("shadowsocks", ssOut.getString("protocol"))
-        assertEquals(
-            "aes-256-gcm",
-            ssOut.getJSONObject("settings").getJSONArray("servers").getJSONObject(0).getString("method")
-        )
+        val ssSettings = ssOut.getJSONObject("settings")
+        assertFalse(ssSettings.has("servers"))
+        assertEquals("aes-256-gcm", ssSettings.getString("method"))
 
         val wgJson = XrayConfigBuilder.buildFullXrayJson(wg, socksPort = 10808)
         assertFalse(wgJson.contains("allowInsecure"))
@@ -553,10 +552,9 @@ class ShareLinkParserTest {
         assertEquals(2, parsed.errors.size)
 
         val out = XrayConfigBuilder.buildOutbound(parsed.servers.single())
-        assertEquals(
-            "chacha20-poly1305",
-            out.getJSONObject("settings").getJSONArray("servers").getJSONObject(0).getString("method")
-        )
+        val outSettings = out.getJSONObject("settings")
+        assertFalse(outSettings.has("servers"))
+        assertEquals("chacha20-poly1305", outSettings.getString("method"))
 
         val cachedLegacy = parsed.servers.single().copy(cipher = "rc4-md5")
         val failedRc4 = runCatching { XrayConfigBuilder.buildOutbound(cachedLegacy) }
