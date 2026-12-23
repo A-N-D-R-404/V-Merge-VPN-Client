@@ -95,10 +95,25 @@ class GeoFilesRepository(
 ) {
     companion object {
         private val KEY_RULE_BLOCK_ADS = booleanPreferencesKey("geo_rule_block_ads")
+        private val KEY_RULE_BLOCK_ADS_RU = booleanPreferencesKey("geo_rule_block_ads_ru")
         private val KEY_RULE_BYPASS_RU = booleanPreferencesKey("geo_rule_bypass_ru")
         private val KEY_RULE_BYPASS_IR = booleanPreferencesKey("geo_rule_bypass_ir")
         private val KEY_RULE_BYPASS_CN = booleanPreferencesKey("geo_rule_bypass_cn")
         private val KEY_STORAGE_REVISION = longPreferencesKey("geo_storage_revision")
+
+        // Live RU AdList sources (xenolix/xeno-ads does not exist on GitHub).
+        val RU_ADLIST_URLS: List<String> = listOf(
+            "https://raw.githubusercontent.com/easylist/ruadlist/master/advblock.txt",
+            "https://raw.githubusercontent.com/easylist/ruadlist/master/cntblock.txt"
+        )
+        const val RU_ADLIST_CACHE_FILE_NAME = "xeno-ads-ruadlist.txt"
+        const val RU_ADLIST_MAX_AGE_MS = 24L * 60L * 60L * 1000L
+        const val MAX_RU_AD_DOMAINS = 5000
+        private val EASYLIST_DOMAIN_REGEX =
+            Regex("""^\|\|([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+)\^(?:\$([a-z0-9,~=_-]+))?$""")
+        private val EASYLIST_EXCEPTION_REGEX =
+            Regex("""^@@\|\|([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+)\^""")
+        private val IPV4_LITERAL_REGEX = Regex("""^\d{1,3}(?:\.\d{1,3}){3}$""")
 
         private val LEGACY_FILES = setOf("geoip.dat", "geosite.dat")
         private val activeTempPaths: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -210,6 +225,47 @@ class GeoFilesRepository(
             return SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(timeMs))
         }
 
+        /**
+         * Extracts safe whole-domain rules from EasyList/RU AdList filter texts.
+         * Skips cosmetic selectors, path-scoped rules (e.g. ||yandex.ru/ads/),
+         * initiator-scoped modifiers ($domain=), and applies @@||domain^ exceptions.
+         */
+        internal fun parseRuAdListDomains(
+            rawLists: List<String>,
+            maxDomains: Int = MAX_RU_AD_DOMAINS
+        ): Set<String> {
+            val blocked = LinkedHashSet<String>()
+            val whitelisted = HashSet<String>()
+            rawLists.forEach { rawText ->
+                rawText.lineSequence().forEach { rawLine ->
+                    val line = rawLine.trim().lowercase(Locale.ROOT)
+                    if (line.isEmpty() || line.startsWith("!") || line.startsWith("[")) return@forEach
+                    if ("##" in line || "#@#" in line || "#?#" in line) return@forEach
+
+                    val exMatch = EASYLIST_EXCEPTION_REGEX.find(line)
+                    if (exMatch != null) {
+                        whitelisted.add(exMatch.groupValues[1])
+                        return@forEach
+                    }
+
+                    val match = EASYLIST_DOMAIN_REGEX.matchEntire(line) ?: return@forEach
+                    val domain = match.groupValues[1]
+                    val modifiers = match.groupValues.getOrNull(2).orEmpty()
+                    if (IPV4_LITERAL_REGEX.matches(domain)) return@forEach
+                    if ("domain=" in modifiers || "badfilter" in modifiers || "elemhide" in modifiers) {
+                        return@forEach
+                    }
+                    blocked.add(domain)
+                }
+            }
+            blocked.removeAll(whitelisted)
+            return if (blocked.size <= maxDomains) {
+                blocked
+            } else {
+                blocked.take(maxDomains).toCollection(LinkedHashSet())
+            }
+        }
+
         internal fun requiredFilesForPack(pack: GeoPack, rules: GeoRoutingRules): List<Pair<String, Boolean>> {
             // Pair(targetFileName, isGeoIp)
             return when (pack) {
@@ -221,12 +277,14 @@ class GeoFilesRepository(
                         add(GeoRoutingRules.FILE_GEOIP_CN to true)
                     }
                 }
-                GeoPack.RU -> if (rules.bypassRu) {
-                    listOf(
-                        GeoRoutingRules.FILE_GEOSITE_RU to false,
-                        GeoRoutingRules.FILE_GEOIP_RU to true
-                    )
-                } else emptyList()
+                GeoPack.RU -> buildList {
+                    if (rules.bypassRu || rules.blockAdsRu) {
+                        add(GeoRoutingRules.FILE_GEOSITE_RU to false)
+                    }
+                    if (rules.bypassRu) {
+                        add(GeoRoutingRules.FILE_GEOIP_RU to true)
+                    }
+                }
                 GeoPack.IR -> if (rules.bypassIr) {
                     listOf(
                         GeoRoutingRules.FILE_GEOSITE_IR to false,
@@ -336,6 +394,7 @@ class GeoFilesRepository(
     private fun buildStateFromPrefs(prefs: Preferences): GeoPreferencesState {
         val rules = GeoRoutingRules(
             blockAds = prefs[KEY_RULE_BLOCK_ADS] ?: false,
+            blockAdsRu = prefs[KEY_RULE_BLOCK_ADS_RU] ?: false,
             bypassRu = prefs[KEY_RULE_BYPASS_RU] ?: false,
             bypassIr = prefs[KEY_RULE_BYPASS_IR] ?: false,
             bypassCn = prefs[KEY_RULE_BYPASS_CN] ?: false
@@ -359,6 +418,79 @@ class GeoFilesRepository(
 
     fun getGeoDatDir(): File = File(context.filesDir, "xray_dat").apply { mkdirs() }
 
+    fun getRulesDir(): File = File(context.filesDir, "rules").apply { mkdirs() }
+
+    fun getRuAdListCacheFile(): File = File(getRulesDir(), RU_ADLIST_CACHE_FILE_NAME)
+
+    fun readCachedRuAdListDomains(): Set<String> {
+        val file = getRuAdListCacheFile()
+        if (!file.isFile || file.length() <= 0L) return emptySet()
+        return runCatching {
+            file.readLines(Charsets.UTF_8)
+                .map { it.trim().lowercase(Locale.ROOT) }
+                .filter { it.isNotEmpty() && !it.startsWith("#") }
+                .toCollection(LinkedHashSet())
+        }.getOrDefault(emptySet())
+    }
+
+    suspend fun syncRuAdListCache(): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val rawLists = mutableListOf<String>()
+            var lastError: Throwable? = null
+            RU_ADLIST_URLS.forEach { url ->
+                runCatching {
+                    val request = Request.Builder()
+                        .url(url)
+                        .get()
+                        .cacheControl(CacheControl.FORCE_NETWORK)
+                        .header("User-Agent", "VMergeVPN-Android/1.0")
+                        .build()
+                    httpClient.newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) {
+                            throw IOException("HTTP ${response.code}: ${response.message}")
+                        }
+                        response.body?.string().orEmpty()
+                    }
+                }.onSuccess { body ->
+                    if (body.isNotBlank()) rawLists.add(body)
+                }.onFailure { err ->
+                    lastError = err
+                }
+            }
+            if (rawLists.isEmpty()) {
+                throw (lastError ?: IOException("Empty response from RU AdList sources"))
+            }
+            val domains = parseRuAdListDomains(rawLists)
+            if (domains.isEmpty()) {
+                throw IOException("No valid domain rules parsed from RU AdList")
+            }
+            val target = getRuAdListCacheFile()
+            val temp = File(target.parentFile, "${target.name}.${UUID.randomUUID()}.tmp")
+            synchronized(fileCommitLock) {
+                try {
+                    temp.writeText(domains.joinToString("\n"), Charsets.UTF_8)
+                    if (target.exists()) target.delete()
+                    if (!temp.renameTo(target)) {
+                        temp.copyTo(target, overwrite = true)
+                        temp.delete()
+                    }
+                } finally {
+                    if (temp.exists()) runCatching { temp.delete() }
+                }
+            }
+            AppLogStore.info("RULES", "xeno-ads.dat loaded: ${domains.size} domains")
+            domains.size
+        }.onFailure { err ->
+            val reason = err.message ?: err.javaClass.simpleName
+            val cachedCount = readCachedRuAdListDomains().size
+            if (cachedCount > 0) {
+                AppLogStore.warn("RULES", "xeno-ads.dat load failed: $reason (fallback cache: $cachedCount domains)")
+            } else {
+                AppLogStore.error("RULES", "xeno-ads.dat load failed: $reason")
+            }
+        }
+    }
+
     private fun scanInstalledManagedFiles(): Pair<Set<String>, Long> {
         val dir = getGeoDatDir()
         val names = linkedSetOf<String>()
@@ -369,6 +501,10 @@ class GeoFilesRepository(
                 names.add(fileName)
                 total += file.length()
             }
+        }
+        val ruAdListFile = File(File(context.filesDir, "rules"), RU_ADLIST_CACHE_FILE_NAME)
+        if (ruAdListFile.isFile && ruAdListFile.length() > 0L) {
+            total += ruAdListFile.length()
         }
         return names to total
     }
@@ -386,6 +522,12 @@ class GeoFilesRepository(
                     runCatching { file.delete() }
                 }
             }
+            if (!rules.blockAdsRu) {
+                val ruAdListFile = File(File(context.filesDir, "rules"), RU_ADLIST_CACHE_FILE_NAME)
+                if (ruAdListFile.isFile) {
+                    runCatching { ruAdListFile.delete() }
+                }
+            }
         }
     }
 
@@ -399,6 +541,7 @@ class GeoFilesRepository(
     suspend fun setRoutingRule(rule: GeoRoutingRule, enabled: Boolean): GeoRoutingRules {
         val key = when (rule) {
             GeoRoutingRule.BLOCK_ADS -> KEY_RULE_BLOCK_ADS
+            GeoRoutingRule.BLOCK_ADS_RU -> KEY_RULE_BLOCK_ADS_RU
             GeoRoutingRule.BYPASS_RU -> KEY_RULE_BYPASS_RU
             GeoRoutingRule.BYPASS_IR -> KEY_RULE_BYPASS_IR
             GeoRoutingRule.BYPASS_CN -> KEY_RULE_BYPASS_CN
@@ -408,6 +551,7 @@ class GeoFilesRepository(
             prefs[key] = enabled
             updatedRules = GeoRoutingRules(
                 blockAds = prefs[KEY_RULE_BLOCK_ADS] ?: false,
+                blockAdsRu = prefs[KEY_RULE_BLOCK_ADS_RU] ?: false,
                 bypassRu = prefs[KEY_RULE_BYPASS_RU] ?: false,
                 bypassIr = prefs[KEY_RULE_BYPASS_IR] ?: false,
                 bypassCn = prefs[KEY_RULE_BYPASS_CN] ?: false
@@ -538,6 +682,16 @@ class GeoFilesRepository(
                 updatedInfos.add(info)
             }
 
+            if (rules.blockAdsRu) {
+                val cacheFile = getRuAdListCacheFile()
+                val isMissing = !cacheFile.isFile || cacheFile.length() <= 0L
+                val isStale = !isMissing &&
+                    (System.currentTimeMillis() - cacheFile.lastModified()) > RU_ADLIST_MAX_AGE_MS
+                if (!onlyOutdatedOrMissing || isMissing || isStale) {
+                    syncRuAdListCache()
+                }
+            }
+
             // Always ensure revision refreshes so UI reflects current files and byte counts.
             context.geoPrefsDataStore.edit { prefs ->
                 prefs[KEY_STORAGE_REVISION] = System.nanoTime()
@@ -556,7 +710,7 @@ class GeoFilesRepository(
             cnIpTags = if (rules.bypassCn) {
                 readAvailableGeoCategories(File(dir, GeoRoutingRules.FILE_GEOIP_CN))
             } else emptySet(),
-            ruSiteTags = if (rules.bypassRu) {
+            ruSiteTags = if (rules.bypassRu || rules.blockAdsRu) {
                 readAvailableGeoCategories(File(dir, GeoRoutingRules.FILE_GEOSITE_RU))
             } else emptySet(),
             ruIpTags = if (rules.bypassRu) {
@@ -567,6 +721,9 @@ class GeoFilesRepository(
             } else emptySet(),
             irIpTags = if (rules.bypassIr) {
                 readAvailableGeoCategories(File(dir, GeoRoutingRules.FILE_GEOIP_IR))
+            } else emptySet(),
+            ruAdsDomains = if (rules.blockAdsRu) {
+                readCachedRuAdListDomains()
             } else emptySet()
         )
     }

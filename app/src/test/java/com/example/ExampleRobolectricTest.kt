@@ -2641,6 +2641,10 @@ class ExampleRobolectricTest {
       ruAndIr.requiredFileNames()
     )
 
+    val ruAdsOnly = com.example.model.GeoRoutingRules(blockAdsRu = true)
+    assertEquals(setOf(com.example.model.GeoPack.RU), ruAdsOnly.requiredPacks())
+    assertEquals(setOf("geosite_ru.dat"), ruAdsOnly.requiredFileNames())
+
     val json = """
       {
         "tag_name": "20261218",
@@ -2743,7 +2747,14 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("geo_storage_usage_text").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("geo_update_button").performScrollTo().assertIsNotEnabled()
     composeTestRule.onNodeWithTag("geo_rule_block_ads_card").performScrollTo().performClick()
-    assertEquals(listOf(com.example.model.GeoRoutingRule.BLOCK_ADS to true), toggledRules)
+    composeTestRule.onNodeWithTag("geo_rule_block_ads_ru_card").performScrollTo().performClick()
+    assertEquals(
+      listOf(
+        com.example.model.GeoRoutingRule.BLOCK_ADS to true,
+        com.example.model.GeoRoutingRule.BLOCK_ADS_RU to true
+      ),
+      toggledRules
+    )
   }
 
   @Test
@@ -2886,6 +2897,86 @@ class ExampleRobolectricTest {
       .map { directIpRule.getJSONArray("ip").getString(it) }
     assertEquals(listOf("ext:geoip_ru.dat:ru", "ext:geoip_cn.dat:cn"), directIps)
     assertFalse(directIpRule.has("domain"))
+  }
+
+  @Test
+  fun `GeoFilesRepository parseRuAdListDomains keeps whole domains, ignores cosmetic or path rules, and applies exceptions`() {
+    val raw = """
+      ! Comment line
+      ||adfox.ru^
+      ||target.my.com^${'$'}third-party
+      ||rs.mail.ru^
+      ||allowed.ru^
+      @@||allowed.ru^
+      ||yandex.ru/ads/banner.js
+      ||foo.ru^${'$'}domain=bar.ru
+      ||127.0.0.1^
+      example.com##.ad-banner
+      ||badfilter.ru^${'$'}badfilter
+      ||elem.ru^${'$'}elemhide
+    """.trimIndent()
+    val parsed = com.example.data.GeoFilesRepository.parseRuAdListDomains(listOf(raw))
+    assertEquals(setOf("adfox.ru", "target.my.com", "rs.mail.ru"), parsed)
+  }
+
+  @Test
+  fun `XrayConfigBuilder emits RU ad block rule before bypassRu direct rule when enabled`() {
+    val server = ServerConfig(
+      id = "s1",
+      name = "Test Node",
+      protocol = VpnProtocol.VLESS,
+      host = "1.2.3.4",
+      port = 443,
+      rawUri = "vless://uuid@1.2.3.4:443?security=tls#Test",
+      credential = "uuid",
+      security = "tls"
+    )
+    val installedTags = com.example.model.GeoInstalledTags(
+      globalSiteTags = setOf("category-ads-all"),
+      ruSiteTags = setOf("category-ads-all", "category-ru"),
+      ruIpTags = setOf("ru"),
+      ruAdsDomains = setOf("adfox.ru", "target.my.com", "rs.mail.ru")
+    )
+
+    val enabledJson = XrayConfigBuilder.buildFullXrayJson(
+      server = server,
+      socksPort = 10808,
+      geoRoutingRules = com.example.model.GeoRoutingRules(
+        blockAds = true,
+        blockAdsRu = true,
+        bypassRu = true
+      ),
+      installedGeoTags = installedTags
+    )
+    val enabledRules = org.json.JSONObject(enabledJson).getJSONObject("routing").getJSONArray("rules")
+    val enabledTags = (0 until enabledRules.length()).map { enabledRules.getJSONObject(it).getString("outboundTag") }
+    assertEquals(listOf("dns-out", "proxy", "direct", "block", "block", "direct", "direct", "proxy"), enabledTags)
+
+    val ruBlockDomains = enabledRules.getJSONObject(4).getJSONArray("domain")
+    val ruBlockList = (0 until ruBlockDomains.length()).map { ruBlockDomains.getString(it) }
+    assertEquals(
+      listOf(
+        "ext:geosite_ru.dat:category-ads-all",
+        "domain:adfox.ru",
+        "domain:target.my.com",
+        "domain:rs.mail.ru"
+      ),
+      ruBlockList
+    )
+
+    val disabledJson = XrayConfigBuilder.buildFullXrayJson(
+      server = server,
+      socksPort = 10808,
+      geoRoutingRules = com.example.model.GeoRoutingRules(
+        blockAds = true,
+        blockAdsRu = false,
+        bypassRu = true
+      ),
+      installedGeoTags = installedTags
+    )
+    val disabledRules = org.json.JSONObject(disabledJson).getJSONObject("routing").getJSONArray("rules")
+    val disabledTags = (0 until disabledRules.length()).map { disabledRules.getJSONObject(it).getString("outboundTag") }
+    assertEquals(listOf("dns-out", "proxy", "direct", "block", "direct", "direct", "proxy"), disabledTags)
   }
 
   @Test

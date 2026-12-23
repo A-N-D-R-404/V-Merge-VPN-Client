@@ -67,6 +67,14 @@ internal fun GeoFilesSettingsCard(
             switchTag = "geo_rule_block_ads_switch"
         )
         SwitchOptionCard(
+            title = stringResource(R.string.settings_geo_rule_block_ads_ru_title),
+            description = stringResource(R.string.settings_geo_rule_block_ads_ru_desc),
+            checked = rules.blockAdsRu,
+            onCheckedChange = { onToggleGeoRule(GeoRoutingRule.BLOCK_ADS_RU, it) },
+            modifier = Modifier.testTag("geo_rule_block_ads_ru_card"),
+            switchTag = "geo_rule_block_ads_ru_switch"
+        )
+        SwitchOptionCard(
             title = stringResource(R.string.settings_geo_rule_bypass_ru_title),
             description = stringResource(R.string.settings_geo_rule_bypass_ru_desc),
             checked = rules.bypassRu,

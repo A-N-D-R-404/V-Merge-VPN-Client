@@ -421,7 +421,14 @@ class VpnTunnelService : VpnService() {
             val requestedGeoRules = runCatching { geoRepo.geoPreferencesFlow.first().routingRules }
                 .getOrDefault(GeoRoutingRules())
             val installedGeoTags = if (requestedGeoRules.hasAnyEnabled) {
-                runCatching { geoRepo.readInstalledTagsForRules(requestedGeoRules) }.getOrNull()
+                if (requestedGeoRules.blockAdsRu && geoRepo.readCachedRuAdListDomains().isEmpty()) {
+                    runCatching { geoRepo.syncRuAdListCache() }
+                }
+                val tags = runCatching { geoRepo.readInstalledTagsForRules(requestedGeoRules) }.getOrNull()
+                if (requestedGeoRules.blockAdsRu && tags != null) {
+                    AppLogStore.info("RULES", "xeno-ads.dat active: ${tags.ruAdsDomains.size} domains")
+                }
+                tags
             } else {
                 null
             }

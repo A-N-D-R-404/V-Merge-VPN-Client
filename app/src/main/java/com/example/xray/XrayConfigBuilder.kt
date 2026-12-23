@@ -152,6 +152,27 @@ object XrayConfigBuilder {
             })
         }
 
+        if (geoRoutingRules.blockAdsRu) {
+            val ruBlockDomains = linkedSetOf<String>()
+            if (hasTag(installedGeoTags?.ruSiteTags, "category-ads-all")) {
+                ruBlockDomains.add("ext:${GeoRoutingRules.FILE_GEOSITE_RU}:category-ads-all")
+            }
+            installedGeoTags?.ruAdsDomains?.forEach { domain ->
+                val cleaned = domain.trim().lowercase(java.util.Locale.ROOT)
+                if (cleaned.isNotEmpty()) {
+                    ruBlockDomains.add("domain:$cleaned")
+                }
+            }
+            if (ruBlockDomains.isNotEmpty()) {
+                rules.add(JSONObject().apply {
+                    put("type", "field")
+                    put("inboundTag", JSONArray().apply { put(inboundTag) })
+                    put("domain", JSONArray(ruBlockDomains.toList()))
+                    put("outboundTag", TAG_BLOCK)
+                })
+            }
+        }
+
         val directDomains = linkedSetOf<String>()
         val directIps = linkedSetOf<String>()
 

@@ -183,6 +183,7 @@ enum class GeoPack(
 
 enum class GeoRoutingRule {
     BLOCK_ADS,
+    BLOCK_ADS_RU,
     BYPASS_RU,
     BYPASS_IR,
     BYPASS_CN
@@ -190,27 +191,30 @@ enum class GeoRoutingRule {
 
 data class GeoRoutingRules(
     val blockAds: Boolean = false,
+    val blockAdsRu: Boolean = false,
     val bypassRu: Boolean = false,
     val bypassIr: Boolean = false,
     val bypassCn: Boolean = false
 ) {
     val hasAnyEnabled: Boolean
-        get() = blockAds || bypassRu || bypassIr || bypassCn
+        get() = blockAds || blockAdsRu || bypassRu || bypassIr || bypassCn
 
     val enabledCount: Int
-        get() = listOf(blockAds, bypassRu, bypassIr, bypassCn).count { it }
+        get() = listOf(blockAds, blockAdsRu, bypassRu, bypassIr, bypassCn).count { it }
 
     fun requiredPacks(): Set<GeoPack> = buildSet {
         if (blockAds || bypassCn) add(GeoPack.GLOBAL)
-        if (bypassRu) add(GeoPack.RU)
+        if (bypassRu || blockAdsRu) add(GeoPack.RU)
         if (bypassIr) add(GeoPack.IR)
     }
 
     fun requiredFileNames(): Set<String> = buildSet {
         if (blockAds || bypassCn) add(FILE_GEOSITE_GLOBAL)
         if (bypassCn) add(FILE_GEOIP_CN)
-        if (bypassRu) {
+        if (bypassRu || blockAdsRu) {
             add(FILE_GEOSITE_RU)
+        }
+        if (bypassRu) {
             add(FILE_GEOIP_RU)
         }
         if (bypassIr) {
@@ -221,6 +225,7 @@ data class GeoRoutingRules(
 
     fun withRule(rule: GeoRoutingRule, enabled: Boolean): GeoRoutingRules = when (rule) {
         GeoRoutingRule.BLOCK_ADS -> copy(blockAds = enabled)
+        GeoRoutingRule.BLOCK_ADS_RU -> copy(blockAdsRu = enabled)
         GeoRoutingRule.BYPASS_RU -> copy(bypassRu = enabled)
         GeoRoutingRule.BYPASS_IR -> copy(bypassIr = enabled)
         GeoRoutingRule.BYPASS_CN -> copy(bypassCn = enabled)
@@ -242,7 +247,8 @@ data class GeoInstalledTags(
     val ruSiteTags: Set<String> = emptySet(),
     val ruIpTags: Set<String> = emptySet(),
     val irSiteTags: Set<String> = emptySet(),
-    val irIpTags: Set<String> = emptySet()
+    val irIpTags: Set<String> = emptySet(),
+    val ruAdsDomains: Set<String> = emptySet()
 )
 
 sealed interface LatencyResult {

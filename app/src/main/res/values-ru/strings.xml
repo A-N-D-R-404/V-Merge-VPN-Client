@@ -248,6 +248,8 @@
     <string name="settings_geo_rules_section_label">Правила маршрутизации</string>
     <string name="settings_geo_rule_block_ads_title">Блокировка рекламы</string>
     <string name="settings_geo_rule_block_ads_desc">Блокирует домены рекламы и трекеров (Loyalsoldier/v2ray-rules-dat).</string>
+    <string name="settings_geo_rule_block_ads_ru_title">Блокировка рекламы (Россия)</string>
+    <string name="settings_geo_rule_block_ads_ru_desc">Блокирует русскоязычные рекламные домены (RU AdList / xeno-ads.dat).</string>
     <string name="settings_geo_rule_bypass_ru_title">Трафик РФ напрямую</string>
     <string name="settings_geo_rule_bypass_ru_desc">Пускает российские домены и IP мимо VPN (runetfreedom/russia-v2ray-rules-dat).</string>
     <string name="settings_geo_rule_bypass_ir_title">Трафик Ирана напрямую</string>
