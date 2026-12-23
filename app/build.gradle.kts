@@ -45,24 +45,23 @@ android {
 
   signingConfigs {
     create("release") {
-      // 1. Приоритет: GitHub Secrets (KEYSTORE_FILE, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD)
       val githubKeystore = System.getenv("KEYSTORE_FILE")
-      if (githubKeystore != null && file(githubKeystore).exists()) {
-        storeFile = file(githubKeystore)
+      val keystoreFile = if (githubKeystore != null) rootProject.file(githubKeystore) else null
+      if (keystoreFile != null && keystoreFile.exists()) {
+        storeFile = keystoreFile
         storePassword = System.getenv("KEYSTORE_PASSWORD")
         keyAlias = System.getenv("KEY_ALIAS")
         keyPassword = System.getenv("KEY_PASSWORD")
       } else {
-        // 2. Fallback для AI Studio / локальной сборки
         val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
-        storeFile = file(keystorePath)
+        storeFile = rootProject.file(keystorePath)
         storePassword = System.getenv("STORE_PASSWORD") ?: System.getenv("KEYSTORE_PASSWORD")
         keyAlias = System.getenv("KEY_ALIAS") ?: "upload"
         keyPassword = System.getenv("KEY_PASSWORD")
       }
     }
     create("debugConfig") {
-      storeFile = file("${rootDir}/debug.keystore")
+      storeFile = rootProject.file("debug.keystore")
       storePassword = "android"
       keyAlias = "androiddebugkey"
       keyPassword = "android"
