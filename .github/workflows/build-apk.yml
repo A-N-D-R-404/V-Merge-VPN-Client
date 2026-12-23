@@ -5,6 +5,9 @@ on:
   push:
     branches: [ main, master ]
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -12,6 +15,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -36,16 +41,62 @@ jobs:
       - name: Decode Keystore
         run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > release.jks
 
+      # Авто-версия: 1.0, 1.1, 1.2 ... (каждая сборка = +1)
+      - name: Set auto version
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+            CODE="${{ github.run_number }}"
+          else
+            VER="1.${{ github.run_number }}"
+            CODE="${{ github.run_number }}"
+          fi
+          echo "VERSION_NAME=$VER" >> $GITHUB_ENV
+          echo "VERSION_CODE=$CODE" >> $GITHUB_ENV
+          echo "### Version: $VER (code $CODE)" >> $GITHUB_STEP_SUMMARY
+
       - name: Build Release APK
         run: ./gradlew assembleRelease
         env:
+          VERSION_NAME: ${{ env.VERSION_NAME }}
+          VERSION_CODE: ${{ env.VERSION_CODE }}
           KEYSTORE_FILE: release.jks
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
 
-      - name: Upload APK
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: app-release
+          name: app-release-${{ env.VERSION_NAME }}
           path: app/build/outputs/apk/release/*.apk
+
+      - name: Generate changelog
+        id: changelog
+        run: |
+          PREV_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
+          if [ -z "$PREV_TAG" ]; then
+            BODY="Первый релиз"
+          else
+            BODY=$(git log ${PREV_TAG}..HEAD --pretty=format:"- %s" | head -50)
+            [ -z "$BODY" ] && BODY="Техническое обновление"
+          fi
+          echo "body<<EOF" >> $GITHUB_OUTPUT
+          echo "$BODY" >> $GITHUB_OUTPUT
+          echo "EOF" >> $GITHUB_OUTPUT
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION_NAME }}
+          name: Release v${{ env.VERSION_NAME }}
+          body: |
+            ## Что изменилось
+            ${{ steps.changelog.outputs.body }}
+
+            **Версия:** ${{ env.VERSION_NAME }} (code ${{ env.VERSION_CODE }})
+          files: |
+            app/build/outputs/apk/release/*.apk
+          generate_release_notes: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
