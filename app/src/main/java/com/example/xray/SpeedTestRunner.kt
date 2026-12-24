@@ -36,15 +36,21 @@ class SpeedTestRunner(
 
         private const val PING_SAMPLES = 4
         private const val DOWNLOAD_MAX_DURATION_MS = 7_000L
-        private const val UPLOAD_MAX_BYTES = 4 * 1024 * 1024L // 4 MB
+        private const val UPLOAD_MAX_BYTES = 4 * 1024 * 1024L
         private const val UPLOAD_MAX_DURATION_MS = 7_000L
-        private const val UI_UPDATE_INTERVAL_MS = 200L
+        private const val UI_UPDATE_INTERVAL_MS = 250L
+        private const val SPEED_WINDOW_MS = 300L
         private const val META_TIMEOUT_MS = 4_000L
 
         private const val UPLOAD_CONNECT_TIMEOUT_SEC = 10L
         private const val UPLOAD_WRITE_TIMEOUT_SEC = 15L
         private const val UPLOAD_READ_TIMEOUT_SEC = 15L
         private const val UPLOAD_CALL_TIMEOUT_SEC = 30L
+
+        private const val SMOOTHING_ALPHA = 0.15
+        private const val MAX_RELATIVE_STEP = 0.25
+        private const val COOLDOWN_STEPS = 6
+        private const val COOLDOWN_STEP_MS = 80L
 
         private const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
@@ -63,6 +69,14 @@ class SpeedTestRunner(
             }
             return totalDiff / (samples.size - 1)
         }
+
+        internal fun smoothStep(prev: Double, instant: Double): Double {
+            val base = if (prev <= 0.0) 0.0 else prev * SMOOTHING_ALPHA
+            val blended = prev * (1.0 - SMOOTHING_ALPHA) + instant * SMOOTHING_ALPHA
+            val maxStep = if (prev <= 0.0) instant * 0.25 else prev * MAX_RELATIVE_STEP
+            val clamped = blended.coerceIn(prev - maxStep, prev + maxStep)
+            return if (prev <= 0.0) instant.coerceAtMost(instant * 0.3) else clamped
+        }
     }
 
     suspend fun runSpeedTest(
@@ -72,12 +86,7 @@ class SpeedTestRunner(
         onStateUpdate: (SpeedTestState) -> Unit
     ) = withContext(Dispatchers.IO) {
         if (socksPort <= 0) {
-            onStateUpdate(
-                SpeedTestState(
-                    phase = SpeedTestPhase.ERROR,
-                    errorMessage = noTunnelError
-                )
-            )
+            onStateUpdate(SpeedTestState(phase = SpeedTestPhase.ERROR, errorMessage = noTunnelError))
             return@withContext
         }
 
@@ -100,9 +109,7 @@ class SpeedTestRunner(
             for (i in 0 until PING_SAMPLES) {
                 if (!currentCoroutineContext().isActive) return@withContext
                 val rtt = measureSinglePing(client)
-                if (rtt != null) {
-                    pingSamples.add(rtt)
-                }
+                if (rtt != null) pingSamples.add(rtt)
                 val progress = 0.05f + ((i + 1).toFloat() / PING_SAMPLES) * 0.15f
                 state = state.copy(
                     pingMs = pingSamples.minOrNull(),
@@ -113,22 +120,12 @@ class SpeedTestRunner(
             }
 
             if (pingSamples.isEmpty()) {
-                onStateUpdate(
-                    state.copy(
-                        phase = SpeedTestPhase.ERROR,
-                        currentSpeedMbps = 0.0,
-                        errorMessage = networkError
-                    )
-                )
+                onStateUpdate(state.copy(phase = SpeedTestPhase.ERROR, currentSpeedMbps = 0.0, errorMessage = networkError))
                 return@withContext
             }
 
-            // Download
-            state = state.copy(
-                phase = SpeedTestPhase.DOWNLOAD,
-                currentSpeedMbps = 0.0,
-                progress = 0.20f
-            )
+            // DOWNLOAD
+            state = state.copy(phase = SpeedTestPhase.DOWNLOAD, currentSpeedMbps = 0.0, progress = 0.20f)
             onStateUpdate(state)
 
             val downloadMbps = measureDownload(client) { liveMbps, phaseFraction ->
@@ -142,34 +139,22 @@ class SpeedTestRunner(
             if (!currentCoroutineContext().isActive) return@withContext
 
             if (downloadMbps == null) {
-                onStateUpdate(
-                    state.copy(
-                        phase = SpeedTestPhase.ERROR,
-                        currentSpeedMbps = 0.0,
-                        errorMessage = networkError
-                    )
-                )
+                onStateUpdate(state.copy(phase = SpeedTestPhase.ERROR, currentSpeedMbps = 0.0, errorMessage = networkError))
                 return@withContext
             }
 
-            // Плавный сброс после Download перед Upload
-            onStateUpdate(
-                state.copy(
-                    currentSpeedMbps = 0.0,
-                    downloadMbps = downloadMbps
-                )
-            )
-            delay(150)
+            // Плавный сброс стрелки после Download
+            smoothCooldown(state, downloadMbps, onStateUpdate) { s -> s.copy(downloadMbps = downloadMbps) }
 
             state = state.copy(
-                downloadMbps = downloadMbps,
-                currentSpeedMbps = 0.0,
                 phase = SpeedTestPhase.UPLOAD,
+                currentSpeedMbps = 0.0,
+                downloadMbps = downloadMbps,
                 progress = 0.60f
             )
             onStateUpdate(state)
 
-            // Upload
+            // UPLOAD
             val uploadMbps = measureUploadWithRetry(client) { liveMbps, phaseFraction ->
                 state = state.copy(
                     currentSpeedMbps = liveMbps,
@@ -180,19 +165,14 @@ class SpeedTestRunner(
             }
             if (!currentCoroutineContext().isActive) return@withContext
 
+            val resolvedUpload = uploadMbps ?: 0.0
             if (uploadMbps == null) {
                 AppLogStore.warn("SPEEDTEST", "upload returned null after retry; completing with 0")
-                onStateUpdate(
-                    state.copy(
-                        phase = SpeedTestPhase.COMPLETED,
-                        currentSpeedMbps = 0.0,
-                        downloadMbps = downloadMbps,
-                        uploadMbps = 0.0,
-                        progress = 1f,
-                        errorMessage = null
-                    )
-                )
-                return@withContext
+            }
+
+            // Плавный сброс стрелки после Upload
+            smoothCooldown(state, resolvedUpload, onStateUpdate) { s ->
+                s.copy(downloadMbps = downloadMbps, uploadMbps = resolvedUpload)
             }
 
             onStateUpdate(
@@ -200,7 +180,7 @@ class SpeedTestRunner(
                     phase = SpeedTestPhase.COMPLETED,
                     currentSpeedMbps = 0.0,
                     downloadMbps = downloadMbps,
-                    uploadMbps = uploadMbps,
+                    uploadMbps = resolvedUpload,
                     progress = 1f,
                     errorMessage = null
                 )
@@ -209,73 +189,73 @@ class SpeedTestRunner(
             throw ce
         } catch (_: Exception) {
             if (currentCoroutineContext().isActive) {
-                onStateUpdate(
-                    state.copy(
-                        phase = SpeedTestPhase.ERROR,
-                        currentSpeedMbps = 0.0,
-                        errorMessage = networkError
-                    )
-                )
+                onStateUpdate(state.copy(phase = SpeedTestPhase.ERROR, currentSpeedMbps = 0.0, errorMessage = networkError))
             }
         }
     }
 
-    private data class SpeedTestMeta(
-        val exitIp: String?,
-        val serverLocation: String?,
-        val countryCode: String?
-    )
-
-    private fun fetchMetaBestEffort(client: OkHttpClient): SpeedTestMeta? {
-        return runCatching {
-            val metaClient = client.newBuilder()
-                .connectTimeout(META_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                .readTimeout(META_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                .callTimeout(META_TIMEOUT_MS + 1_000L, TimeUnit.MILLISECONDS)
-                .build()
-            val req = Request.Builder()
-                .url(META_URL)
-                .get()
-                .header("User-Agent", USER_AGENT)
-                .header("Referer", REFERER_URL)
-                .header("Connection", "close")
-                .build()
-            metaClient.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return null
-                val body = res.body?.string().orEmpty()
-                if (body.isBlank()) return null
-                val json = JSONObject(body)
-                val ip = json.optString("clientIp").takeIf { it.isNotBlank() }
-                val city = json.optString("city").takeIf { it.isNotBlank() }
-                val countryRaw = json.optString("country").takeIf { it.isNotBlank() }
-                val countryCode = com.example.data.CountryResolver.normalizeIsoCode(countryRaw)
-                val location = listOfNotNull(city, countryRaw).joinToString(", ").ifBlank { null }
-                if (ip == null && location == null && countryCode == null) {
-                    null
-                } else {
-                    SpeedTestMeta(ip, location, countryCode)
-                }
-            }
-        }.getOrNull()
+    private suspend fun smoothCooldown(
+        baseState: SpeedTestState,
+        finalValue: Double,
+        onStateUpdate: (SpeedTestState) -> Unit,
+        finalPatch: (SpeedTestState) -> SpeedTestState
+    ) {
+        val steps = COOLDOWN_STEPS
+        var value = finalValue
+        for (i in 0 until steps) {
+            value *= 0.6
+            if (value < 0.05) value = 0.0
+            val s = finalPatch(baseState.copy(currentSpeedMbps = value))
+            onStateUpdate(s)
+            if (value <= 0.0) break
+            delay(COOLDOWN_STEP_MS)
+        }
+        onStateUpdate(finalPatch(baseState.copy(currentSpeedMbps = 0.0)))
     }
 
-    private fun measureSinglePing(client: OkHttpClient): Long? {
-        return runCatching {
-            val req = Request.Builder()
-                .url(PING_URL)
-                .get()
-                .header("User-Agent", USER_AGENT)
-                .header("Referer", REFERER_URL)
-                .header("Cache-Control", "no-store")
-                .build()
-            val startNs = System.nanoTime()
-            client.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return null
-                res.body?.close()
-                ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
-            }
-        }.getOrNull()
-    }
+    private data class SpeedTestMeta(val exitIp: String?, val serverLocation: String?, val countryCode: String?)
+
+    private fun fetchMetaBestEffort(client: OkHttpClient): SpeedTestMeta? = runCatching {
+        val metaClient = client.newBuilder()
+            .connectTimeout(META_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .readTimeout(META_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .callTimeout(META_TIMEOUT_MS + 1_000L, TimeUnit.MILLISECONDS)
+            .build()
+        val req = Request.Builder()
+            .url(META_URL).get()
+            .header("User-Agent", USER_AGENT)
+            .header("Referer", REFERER_URL)
+            .header("Connection", "close")
+            .build()
+        metaClient.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return null
+            val body = res.body?.string().orEmpty()
+            if (body.isBlank()) return null
+            val json = JSONObject(body)
+            val ip = json.optString("clientIp").takeIf { it.isNotBlank() }
+            val city = json.optString("city").takeIf { it.isNotBlank() }
+            val countryRaw = json.optString("country").takeIf { it.isNotBlank() }
+            val countryCode = com.example.data.CountryResolver.normalizeIsoCode(countryRaw)
+            val location = listOfNotNull(city, countryRaw).joinToString(", ").ifBlank { null }
+            if (ip == null && location == null && countryCode == null) null
+            else SpeedTestMeta(ip, location, countryCode)
+        }
+    }.getOrNull()
+
+    private fun measureSinglePing(client: OkHttpClient): Long? = runCatching {
+        val req = Request.Builder()
+            .url(PING_URL).get()
+            .header("User-Agent", USER_AGENT)
+            .header("Referer", REFERER_URL)
+            .header("Cache-Control", "no-store")
+            .build()
+        val startNs = System.nanoTime()
+        client.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return null
+            res.body?.close()
+            ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+        }
+    }.getOrNull()
 
     private suspend fun measureDownload(
         client: OkHttpClient,
@@ -297,8 +277,7 @@ class SpeedTestRunner(
     ): Double? {
         val ctx = currentCoroutineContext()
         val req = Request.Builder()
-            .url(url)
-            .get()
+            .url(url).get()
             .header("User-Agent", USER_AGENT)
             .header("Referer", REFERER_URL)
             .header("Cache-Control", "no-store")
@@ -313,10 +292,10 @@ class SpeedTestRunner(
                 val expectedBytes = body.contentLength().takeIf { it > 0L } ?: 10_000_000L
                 val buffer = ByteArray(16 * 1024)
                 var totalBytes = 0L
-                var smoothedMbps = 0.0
+                var smoothed = 0.0
                 val startNs = System.nanoTime()
-                var lastReadNs = startNs
-                var lastReadBytes = 0L
+                var windowStartNs = startNs
+                var windowBytes = 0L
                 var lastEmitNs = startNs
                 val maxDurationNs = DOWNLOAD_MAX_DURATION_MS * 1_000_000L
 
@@ -324,24 +303,23 @@ class SpeedTestRunner(
                     val read = stream.read(buffer)
                     if (read <= 0) break
                     totalBytes += read
-
+                    windowBytes += read
                     val nowNs = System.nanoTime()
                     val elapsedNs = nowNs - startNs
-                    val deltaBytes = totalBytes - lastReadBytes
-                    val deltaNs = nowNs - lastReadNs
-                    if (deltaNs > 0L && deltaBytes > 0L) {
-                        val instantMbps = computeMbps(deltaBytes, deltaNs)
-                        smoothedMbps = if (smoothedMbps <= 0.0) instantMbps
-                        else (smoothedMbps * 0.7 + instantMbps * 0.3)
-                        lastReadNs = nowNs
-                        lastReadBytes = totalBytes
+
+                    if (nowNs - windowStartNs >= SPEED_WINDOW_MS * 1_000_000L) {
+                        val winNs = nowNs - windowStartNs
+                        val instant = computeMbps(windowBytes, winNs)
+                        smoothed = smoothStep(smoothed, instant)
+                        windowStartNs = nowNs
+                        windowBytes = 0L
                     }
 
                     if (nowNs - lastEmitNs >= UI_UPDATE_INTERVAL_MS * 1_000_000L && elapsedNs > 0L) {
                         lastEmitNs = nowNs
                         val timeFrac = elapsedNs.toFloat() / maxDurationNs.toFloat()
                         val bytesFrac = totalBytes.toFloat() / expectedBytes.toFloat()
-                        onProgress(smoothedMbps, maxOf(timeFrac, bytesFrac).coerceIn(0f, 1f))
+                        onProgress(smoothed, maxOf(timeFrac, bytesFrac).coerceIn(0f, 1f))
                     }
 
                     if (elapsedNs >= maxDurationNs) {
@@ -351,22 +329,16 @@ class SpeedTestRunner(
                 }
 
                 val totalElapsedNs = (System.nanoTime() - startNs).coerceAtLeast(1L)
-                if (totalBytes <= 0L) {
-                    null
-                } else {
+                if (totalBytes <= 0L) null
+                else {
                     val finalMbps = computeMbps(totalBytes, totalElapsedNs)
-                    onProgress(smoothedMbps.coerceAtLeast(finalMbps), 0.99f)
-                    delay(150)
-                    onProgress(0.0, 1f)
+                    onProgress(smoothed.coerceAtLeast(finalMbps), 1f)
                     finalMbps
                 }
             }
         } catch (ce: CancellationException) {
-            call.cancel()
-            throw ce
-        } catch (_: IOException) {
-            null
-        }
+            call.cancel(); throw ce
+        } catch (_: IOException) { null }
     }
 
     private suspend fun measureUploadWithRetry(
@@ -389,42 +361,42 @@ class SpeedTestRunner(
         val ctx = currentCoroutineContext()
         val chunk = ByteArray(16 * 1024) { 0x5A }
         var totalSent = 0L
-        var smoothedMbps = 0.0
+        var windowBytes = 0L
+        var smoothed = 0.0
         val startNs = System.nanoTime()
-        var lastFlushNs = startNs
-        var lastFlushBytes = 0L
+        var windowStartNs = startNs
         var lastEmitNs = startNs
         val maxDurationNs = UPLOAD_MAX_DURATION_MS * 1_000_000L
         var timedOutEarly = false
 
         val requestBody = object : RequestBody() {
             override fun contentType() = "application/octet-stream".toMediaType()
-
             override fun writeTo(sink: BufferedSink) {
                 while (ctx.isActive && totalSent < UPLOAD_MAX_BYTES) {
                     val toWrite = minOf(chunk.size.toLong(), UPLOAD_MAX_BYTES - totalSent).toInt()
                     sink.write(chunk, 0, toWrite)
                     totalSent += toWrite
+                    windowBytes += toWrite
                     sink.flush()
 
                     val nowNs = System.nanoTime()
                     val elapsedNs = nowNs - startNs
-                    val deltaBytes = totalSent - lastFlushBytes
-                    val deltaNs = nowNs - lastFlushNs
-                    if (deltaNs > 0L && deltaBytes > 0L) {
-                        val instantMbps = computeMbps(deltaBytes, deltaNs)
-                        smoothedMbps = if (smoothedMbps <= 0.0) instantMbps
-                        else (smoothedMbps * 0.7 + instantMbps * 0.3)
-                        lastFlushNs = nowNs
-                        lastFlushBytes = totalSent
+
+                    if (nowNs - windowStartNs >= SPEED_WINDOW_MS * 1_000_000L) {
+                        val winNs = nowNs - windowStartNs
+                        val instant = computeMbps(windowBytes, winNs)
+                        smoothed = smoothStep(smoothed, instant)
+                        windowStartNs = nowNs
+                        windowBytes = 0L
                     }
 
                     if (nowNs - lastEmitNs >= UI_UPDATE_INTERVAL_MS * 1_000_000L && elapsedNs > 0L) {
                         lastEmitNs = nowNs
                         val timeFrac = elapsedNs.toFloat() / maxDurationNs.toFloat()
                         val bytesFrac = totalSent.toFloat() / UPLOAD_MAX_BYTES.toFloat()
-                        onProgress(smoothedMbps, maxOf(timeFrac, bytesFrac).coerceIn(0f, 1f))
+                        onProgress(smoothed, maxOf(timeFrac, bytesFrac).coerceIn(0f, 1f))
                     }
+
                     if (elapsedNs >= maxDurationNs) {
                         timedOutEarly = true
                         break
@@ -435,8 +407,7 @@ class SpeedTestRunner(
         }
 
         val req = Request.Builder()
-            .url(UPLOAD_URL)
-            .post(requestBody)
+            .url(UPLOAD_URL).post(requestBody)
             .header("User-Agent", USER_AGENT)
             .header("Referer", REFERER_URL)
             .header("Cache-Control", "no-store")
@@ -455,29 +426,19 @@ class SpeedTestRunner(
         return try {
             call.execute().use { res ->
                 val elapsedNs = (System.nanoTime() - startNs).coerceAtLeast(1L)
-                AppLogStore.info(
-                    "SPEEDTEST",
-                    "upload sent=${totalSent}B elapsed=${elapsedNs / 1_000_000}ms code=${res.code}"
-                )
+                AppLogStore.info("SPEEDTEST", "upload sent=${totalSent}B elapsed=${elapsedNs / 1_000_000}ms code=${res.code}")
                 if (!res.isSuccessful && !timedOutEarly) return null
                 if (totalSent <= 0L) return null
                 val finalMbps = computeMbps(totalSent, elapsedNs)
-                onProgress(smoothedMbps.coerceAtLeast(finalMbps), 0.99f)
-                delay(150)
-                onProgress(0.0, 1f)
+                onProgress(smoothed.coerceAtLeast(finalMbps), 1f)
                 finalMbps
             }
         } catch (ce: CancellationException) {
-            call.cancel()
-            throw ce
+            call.cancel(); throw ce
         } catch (t: IOException) {
             AppLogStore.error("SPEEDTEST", "upload failed: ${t.message ?: t.javaClass.simpleName}")
             val elapsedNs = (System.nanoTime() - startNs).coerceAtLeast(1L)
-            if (timedOutEarly && totalSent > 0L) {
-                computeMbps(totalSent, elapsedNs)
-            } else {
-                null
-            }
+            if (timedOutEarly && totalSent > 0L) computeMbps(totalSent, elapsedNs) else null
         } catch (t: Throwable) {
             AppLogStore.error("SPEEDTEST", "upload failed: ${t.message ?: t.javaClass.simpleName}")
             null
