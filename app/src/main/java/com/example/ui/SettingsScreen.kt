@@ -177,10 +177,17 @@ fun SettingsScreen(
         }
     }
 
+    // Запоминаем последний показанный seq, чтобы тост не повторялся при каждом
+    // входе в экран Настроек. rememberSaveable сохраняет значение при
+    // пересоздании композиции / повороте экрана.
+    var lastShownUpdateSeq by rememberSaveable { mutableStateOf(0L) }
+
     LaunchedEffect(uiState.manualUpdateStatusSeq) {
         val msg = uiState.manualUpdateStatusMessage
-        if (uiState.manualUpdateStatusSeq > 0L && !msg.isNullOrBlank()) {
+        val seq = uiState.manualUpdateStatusSeq
+        if (seq > 0L && seq != lastShownUpdateSeq && !msg.isNullOrBlank()) {
             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            lastShownUpdateSeq = seq
         }
     }
 
