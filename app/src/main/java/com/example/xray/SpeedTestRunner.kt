@@ -40,7 +40,6 @@ class SpeedTestRunner(
         private const val UI_UPDATE_INTERVAL_MS = 200L
         private const val META_TIMEOUT_MS = 4_000L
 
-        // Upload timeouts (отдельный клиент)
         private const val UPLOAD_CONNECT_TIMEOUT_SEC = 10L
         private const val UPLOAD_WRITE_TIMEOUT_SEC = 15L
         private const val UPLOAD_READ_TIMEOUT_SEC = 15L
@@ -174,13 +173,12 @@ class SpeedTestRunner(
             if (!currentCoroutineContext().isActive) return@withContext
 
             if (uploadMbps == null) {
-                // Не выдаём мгновенный COMPLETED без Upload:
-                // помечаем uploadMbps = 0.0 (UI покажет 0) и логируем.
                 AppLogStore.warn("SPEEDTEST", "upload returned null after retry; completing with 0")
                 onStateUpdate(
                     state.copy(
                         phase = SpeedTestPhase.COMPLETED,
-                        currentSpeedMbps = downloadMbps,
+                        currentSpeedMbps = 0.0,
+                        downloadMbps = downloadMbps,
                         uploadMbps = 0.0,
                         progress = 1f,
                         errorMessage = null
@@ -192,7 +190,8 @@ class SpeedTestRunner(
             onStateUpdate(
                 state.copy(
                     phase = SpeedTestPhase.COMPLETED,
-                    currentSpeedMbps = downloadMbps,
+                    currentSpeedMbps = 0.0,
+                    downloadMbps = downloadMbps,
                     uploadMbps = uploadMbps,
                     progress = 1f,
                     errorMessage = null
@@ -416,7 +415,6 @@ class SpeedTestRunner(
             .header("Connection", "close")
             .build()
 
-        // Отдельный клиент для Upload с таймаутами
         val uploadClient = baseClient.newBuilder()
             .connectTimeout(UPLOAD_CONNECT_TIMEOUT_SEC, TimeUnit.SECONDS)
             .writeTimeout(UPLOAD_WRITE_TIMEOUT_SEC, TimeUnit.SECONDS)
@@ -436,7 +434,7 @@ class SpeedTestRunner(
                 if (!res.isSuccessful && !timedOutEarly) return null
                 if (totalSent <= 0L) return null
                 val finalMbps = computeMbps(totalSent, elapsedNs)
-                onProgress(finalMbps, 1f)
+                onProgress(0.0, 1f)
                 finalMbps
             }
         } catch (ce: CancellationException) {
