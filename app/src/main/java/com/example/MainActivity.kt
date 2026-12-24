@@ -298,7 +298,8 @@ class MainActivity : ComponentActivity() {
                             onPingCheckUrlChange = viewModel::setPingCheckUrl,
                             onToggleGeoRule = viewModel::setGeoRoutingRule,
                             onUpdateGeoFiles = viewModel::updateGeoFiles,
-                            onCheckAppUpdate = { viewModel.checkForAppUpdate(silent = false) }
+                            onCheckAppUpdate = { viewModel.checkForAppUpdate(silent = false) },
+                            onConsumeUpdateStatus = viewModel::consumeManualUpdateStatus
                         )
                     } else {
                         VpnScreen(
