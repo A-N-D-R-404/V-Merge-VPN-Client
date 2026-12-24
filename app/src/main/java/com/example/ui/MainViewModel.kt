@@ -117,7 +117,9 @@ data class MainUiState(
     val appUpdateDownloadState: AppUpdateDownloadState = AppUpdateDownloadState.Idle,
     val isCheckingAppUpdate: Boolean = false,
     val showAppUpdateDialog: Boolean = false,
-    val unknownSourcesHintVisible: Boolean = false
+    val unknownSourcesHintVisible: Boolean = false,
+    val manualUpdateStatusMessage: String? = null,
+    val manualUpdateStatusSeq: Long = 0L
 ) {
     val visibleServers: List<ServerConfig>
         get() = if (excludedCountryCodes.isEmpty()) {
@@ -2124,30 +2126,36 @@ class MainViewModel(
             val result = appUpdateRepository.checkLatestRelease(forceRefresh = !silent)
             val lCtx = localizedContext()
             result.onSuccess { release ->
+                val noUpdateMsg = if (!silent && release == null) {
+                    lCtx.getString(R.string.app_update_up_to_date, com.example.BuildConfig.VERSION_NAME)
+                } else {
+                    null
+                }
                 _uiState.update { state ->
                     state.copy(
                         isCheckingAppUpdate = false,
                         availableAppUpdate = release,
                         showAppUpdateDialog = if (!silent && release != null) true else state.showAppUpdateDialog,
-                        actionMessage = if (!silent && release == null) {
-                            lCtx.getString(R.string.app_update_up_to_date, com.example.BuildConfig.VERSION_NAME)
-                        } else {
-                            state.actionMessage
-                        },
-                        isActionSuccess = if (!silent && release == null) true else state.isActionSuccess
+                        actionMessage = noUpdateMsg ?: state.actionMessage,
+                        isActionSuccess = if (noUpdateMsg != null) true else state.isActionSuccess,
+                        manualUpdateStatusMessage = if (!silent) noUpdateMsg else state.manualUpdateStatusMessage,
+                        manualUpdateStatusSeq = if (noUpdateMsg != null) state.manualUpdateStatusSeq + 1L else state.manualUpdateStatusSeq
                     )
                 }
             }.onFailure { err ->
                 val reason = err.message ?: err.javaClass.simpleName
+                val failMsg = if (!silent) {
+                    lCtx.getString(R.string.app_update_check_failed, reason)
+                } else {
+                    null
+                }
                 _uiState.update { state ->
                     state.copy(
                         isCheckingAppUpdate = false,
-                        actionMessage = if (!silent) {
-                            lCtx.getString(R.string.app_update_check_failed, reason)
-                        } else {
-                            state.actionMessage
-                        },
-                        isActionSuccess = if (!silent) false else state.isActionSuccess
+                        actionMessage = failMsg ?: state.actionMessage,
+                        isActionSuccess = if (failMsg != null) false else state.isActionSuccess,
+                        manualUpdateStatusMessage = if (!silent) failMsg else state.manualUpdateStatusMessage,
+                        manualUpdateStatusSeq = if (failMsg != null) state.manualUpdateStatusSeq + 1L else state.manualUpdateStatusSeq
                     )
                 }
             }

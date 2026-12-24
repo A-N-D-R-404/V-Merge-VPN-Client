@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -173,6 +174,13 @@ fun SettingsScreen(
     LaunchedEffect(uiState.routingMode) {
         if (uiState.routingMode == VpnAppRoutingMode.SELECTED_APPS) {
             onLoadInstalledApps()
+        }
+    }
+
+    LaunchedEffect(uiState.manualUpdateStatusSeq) {
+        val msg = uiState.manualUpdateStatusMessage
+        if (uiState.manualUpdateStatusSeq > 0L && !msg.isNullOrBlank()) {
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1386,6 +1394,14 @@ fun SettingsScreen(
                                             color = colors.textEmphasis
                                         )
                                     }
+                                }
+                                uiState.manualUpdateStatusMessage?.takeIf { it.isNotBlank() }?.let { statusText ->
+                                    Text(
+                                        text = statusText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.textSecondary,
+                                        modifier = Modifier.testTag("about_check_update_status")
+                                    )
                                 }
                             }
                         }

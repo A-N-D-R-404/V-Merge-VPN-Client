@@ -3888,7 +3888,42 @@ class ExampleRobolectricTest {
     assertEquals("1.42", thirdForced.getOrNull()?.versionName)
     assertEquals("1.42", fourthExpired.getOrNull()?.versionName)
     assertEquals(3, requestCount.get())
-    assertTrue(com.example.data.AppLogStore.asPlainText().contains("[UPDATE] local=1.41 remote=1.42 → update available"))
+    val logText = com.example.data.AppLogStore.asPlainText()
+    assertTrue(logText.contains("[UPDATE] check start"))
+    assertTrue(logText.contains("[UPDATE] local=1.41 remote=1.42 → update available"))
+
+    val multiAssetJson = """
+      {
+        "tag_name": "v1.50",
+        "body": "Multi-ABI release",
+        "assets": [
+          {
+            "name": "app-armeabi-v7a-release.apk",
+            "browser_download_url": "https://github.com/A-N-D-R-404/V-Merge-VPN-Client/releases/download/v1.50/app-armeabi-v7a-release.apk",
+            "size": 15000000
+          },
+          {
+            "name": "app-universal-release.apk",
+            "browser_download_url": "https://github.com/A-N-D-R-404/V-Merge-VPN-Client/releases/download/v1.50/app-universal-release.apk",
+            "size": 25000000
+          },
+          {
+            "name": "app-arm64-v8a-release.apk",
+            "browser_download_url": "https://github.com/A-N-D-R-404/V-Merge-VPN-Client/releases/download/v1.50/app-arm64-v8a-release.apk",
+            "size": 16000000
+          }
+        ]
+      }
+    """.trimIndent()
+    assertEquals(
+      "app-arm64-v8a-release.apk",
+      com.example.data.AppUpdateRepository.parseLatestReleaseJson(multiAssetJson, "1.41")?.apkName
+    )
+    val universalFallbackJson = multiAssetJson.replace("app-arm64-v8a-release.apk", "app-x86_64-release.apk")
+    assertEquals(
+      "app-universal-release.apk",
+      com.example.data.AppUpdateRepository.parseLatestReleaseJson(universalFallbackJson, "1.41")?.apkName
+    )
 
     val staleApk = java.io.File(repo.getUpdatesDir(), "app-v1.40.apk").apply { writeText("old") }
     val currentApk = java.io.File(repo.getUpdatesDir(), "app-v1.42.apk").apply { writeText("new") }

@@ -9,6 +9,7 @@ import androidx.core.content.FileProvider
 import com.example.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.CacheControl
@@ -54,6 +55,8 @@ class AppUpdateRepository(
         const val DEFAULT_GITHUB_REPO = "A-N-D-R-404/V-Merge-VPN-Client"
         const val MIN_VALID_APK_BYTES = 1_048_576L // 1 MB
         const val UPDATE_CACHE_TTL_MS = 90L * 60L * 1000L // 1.5 hours (avoids GitHub 60/hr rate limit)
+        private const val API_TIMEOUT_SEC = 12L
+        private const val API_CALL_TIMEOUT_SEC = 15L
         private const val PREFS_NAME = "app_update_cache"
         private const val KEY_CACHED_JSON = "cached_release_json"
         private const val KEY_CACHED_AT_MS = "cached_at_ms"
@@ -61,7 +64,7 @@ class AppUpdateRepository(
 
         private fun defaultOkHttpClient(): OkHttpClient =
             OkHttpClient.Builder()
-                .connectTimeout(15, TimeUnit.SECONDS)
+                .connectTimeout(12, TimeUnit.SECONDS)
                 .readTimeout(60, TimeUnit.SECONDS)
                 .writeTimeout(15, TimeUnit.SECONDS)
                 .followRedirects(true)
@@ -126,6 +129,12 @@ class AppUpdateRepository(
             return "app-v$safeVersion.apk"
         }
 
+        private data class ParsedApkAsset(
+            val name: String,
+            val url: String,
+            val size: Long
+        )
+
         internal fun parseLatestReleaseJson(
             rawJson: String,
             currentVersion: String
@@ -136,9 +145,7 @@ class AppUpdateRepository(
             if (compareSemver(tagName, currentVersion) <= 0) return null
 
             val assets = obj.optJSONArray("assets") ?: return null
-            var chosenName = ""
-            var chosenUrl = ""
-            var chosenSize = 0L
+            val candidates = mutableListOf<ParsedApkAsset>()
             for (i in 0 until assets.length()) {
                 val asset = assets.optJSONObject(i) ?: continue
                 val name = asset.optString("name", "").trim()
@@ -147,12 +154,13 @@ class AppUpdateRepository(
                 if (!name.lowercase(Locale.ROOT).endsWith(".apk")) continue
                 if (!isAllowedApkUrl(url)) continue
                 if (size in 1L until MIN_VALID_APK_BYTES) continue
-                chosenName = name
-                chosenUrl = url
-                chosenSize = size
-                break
+                candidates += ParsedApkAsset(name = name, url = url, size = size)
             }
-            if (chosenUrl.isEmpty()) return null
+            // Prefer arm64 -> universal -> first valid .apk asset
+            val chosen = candidates.firstOrNull { it.name.contains("arm64", ignoreCase = true) }
+                ?: candidates.firstOrNull { it.name.contains("universal", ignoreCase = true) }
+                ?: candidates.firstOrNull()
+                ?: return null
 
             val normalizedVersion = tagName.removePrefix("v").removePrefix("V").trim()
             val body = obj.optString("body", "").trim()
@@ -160,9 +168,9 @@ class AppUpdateRepository(
                 versionName = normalizedVersion,
                 tagName = tagName,
                 changelog = body,
-                apkUrl = chosenUrl,
-                apkName = chosenName,
-                apkSizeBytes = chosenSize
+                apkUrl = chosen.url,
+                apkName = chosen.name,
+                apkSizeBytes = chosen.size
             )
         }
 
@@ -208,6 +216,14 @@ class AppUpdateRepository(
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
 
+    private val apiHttpClient by lazy {
+        httpClient.newBuilder()
+            .connectTimeout(API_TIMEOUT_SEC, TimeUnit.SECONDS)
+            .readTimeout(API_TIMEOUT_SEC, TimeUnit.SECONDS)
+            .callTimeout(API_CALL_TIMEOUT_SEC, TimeUnit.SECONDS)
+            .build()
+    }
+
     fun getUpdatesDir(): File = File(context.filesDir, "updates").apply { mkdirs() }
 
     /**
@@ -232,6 +248,7 @@ class AppUpdateRepository(
         nowMs: Long = System.currentTimeMillis()
     ): Result<AppReleaseUpdate?> = withContext(Dispatchers.IO) {
         val localClean = currentVersion.trim().removePrefix("v").removePrefix("V")
+        AppLogStore.info("UPDATE", "check start")
         runCatching {
             val cachedJson = cachePrefs.getString(KEY_CACHED_JSON, null)
             val cachedAtMs = cachePrefs.getLong(KEY_CACHED_AT_MS, 0L)
@@ -252,7 +269,7 @@ class AppUpdateRepository(
                     .header("User-Agent", "VMergeVPN-Android/$localClean")
                     .build()
 
-                httpClient.newCall(request).execute().use { response ->
+                apiHttpClient.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
                         throw IOException("HTTP ${response.code}: ${response.message}")
                     }
@@ -294,9 +311,18 @@ class AppUpdateRepository(
             return@withContext Result.failure(err)
         }
         val updatesDir = getUpdatesDir()
+        // Delete previous downloaded APKs before starting a new download.
+        cleanupOldApks()
         val targetFileName = buildTargetApkFileName(release.versionName)
         val targetFile = File(updatesDir, targetFileName)
         val partFile = File(updatesDir, "$targetFileName.part")
+
+        var callCancelHandle: okhttp3.Call? = null
+        val cancellationRegistration = coroutineContext[Job]?.invokeOnCompletion { cause ->
+            if (cause is CancellationException) {
+                callCancelHandle?.cancel()
+            }
+        }
 
         try {
             val request = Request.Builder()
@@ -306,7 +332,9 @@ class AppUpdateRepository(
                 .header("User-Agent", "VMergeVPN-Android/${BuildConfig.VERSION_NAME}")
                 .build()
 
-            httpClient.newCall(request).execute().use { response ->
+            val call = httpClient.newCall(request)
+            callCancelHandle = call
+            call.execute().use { response ->
                 val finalUrl = response.request.url.toString()
                 if (!isAllowedDownloadHost(finalUrl)) {
                     throw SecurityException("Redirected to untrusted host: ${response.request.url.host}")
@@ -386,6 +414,8 @@ class AppUpdateRepository(
             runCatching { partFile.delete() }
             AppLogStore.error("UPDATE", "download failed: ${t.message ?: t.javaClass.simpleName}")
             Result.failure(t)
+        } finally {
+            cancellationRegistration?.dispose()
         }
     }
 }
