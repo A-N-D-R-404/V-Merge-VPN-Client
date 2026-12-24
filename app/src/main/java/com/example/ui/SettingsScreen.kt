@@ -137,12 +137,12 @@ fun SettingsScreen(
     onToggleGeoRule: (GeoRoutingRule, Boolean) -> Unit = { _, _ -> },
     onUpdateGeoFiles: () -> Unit = {},
     onCheckAppUpdate: () -> Unit = {},
+    onConsumeUpdateStatus: () -> Unit = {},
     initialExpandRouting: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
 
-    // Consolidated HyperOS preference groups
     var isAppearanceExpanded by rememberSaveable { mutableStateOf(false) }
     var isRoutingExpanded by rememberSaveable(initialExpandRouting) { mutableStateOf(initialExpandRouting) }
     var isTestingExpanded by rememberSaveable { mutableStateOf(false) }
@@ -177,9 +177,6 @@ fun SettingsScreen(
         }
     }
 
-    // Запоминаем последний показанный seq, чтобы тост не повторялся при каждом
-    // входе в экран Настроек. rememberSaveable сохраняет значение при
-    // пересоздании композиции / повороте экрана.
     var lastShownUpdateSeq by rememberSaveable { mutableStateOf(0L) }
 
     LaunchedEffect(uiState.manualUpdateStatusSeq) {
@@ -188,6 +185,7 @@ fun SettingsScreen(
         if (seq > 0L && seq != lastShownUpdateSeq && !msg.isNullOrBlank()) {
             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
             lastShownUpdateSeq = seq
+            onConsumeUpdateStatus()
         }
     }
 
@@ -307,7 +305,6 @@ fun SettingsScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-            // 1. Appearance & Language (System/Light/Dark + Material You + Language)
             item(key = "appearance_section") {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     SectionHeaderRow(
@@ -381,7 +378,6 @@ fun SettingsScreen(
                 }
             }
 
-            // 2. Routing & Servers (App Routing + App List + Auto-Switch + Excluded Countries)
             item(key = "routing_section") {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     SectionHeaderRow(
@@ -787,7 +783,6 @@ fun SettingsScreen(
                 }
             }
 
-            // 3. Configs & Testing (Config Updates + Concurrency + Dead Config Removal + Ping Check Website)
             item(key = "testing_section") {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     SectionHeaderRow(
@@ -1067,7 +1062,6 @@ fun SettingsScreen(
             }
             }
 
-            // 4. Security (Kill Switch + App PIN Lock)
             item(key = "security_section") {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     SectionHeaderRow(
