@@ -60,7 +60,14 @@ class AppUpdateRepository(
         private const val PREFS_NAME = "app_update_cache"
         private const val KEY_CACHED_JSON = "cached_release_json"
         private const val KEY_CACHED_AT_MS = "cached_at_ms"
-        private val ALLOWED_HOSTS = setOf("github.com", "objects.githubusercontent.com")
+
+        // GitHub Release отдаёт APK через 302-редирект на CDN.
+        // release-assets.githubusercontent.com нужно явно разрешить.
+        private val ALLOWED_HOSTS = setOf(
+            "github.com",
+            "objects.githubusercontent.com",
+            "release-assets.githubusercontent.com"
+        )
 
         private fun defaultOkHttpClient(): OkHttpClient =
             OkHttpClient.Builder()
