@@ -1,5 +1,6 @@
 package com.example.xray
 
+import com.example.data.AppLogStore
 import com.example.model.SpeedTestPhase
 import com.example.model.SpeedTestState
 import kotlinx.coroutines.CancellationException
@@ -14,6 +15,7 @@ import okhttp3.RequestBody
 import okio.BufferedSink
 import org.json.JSONObject
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 class SpeedTestRunner(
@@ -37,6 +39,12 @@ class SpeedTestRunner(
         private const val UPLOAD_MAX_DURATION_MS = 7_000L
         private const val UI_UPDATE_INTERVAL_MS = 200L
         private const val META_TIMEOUT_MS = 4_000L
+
+        // Upload timeouts (отдельный клиент)
+        private const val UPLOAD_CONNECT_TIMEOUT_SEC = 10L
+        private const val UPLOAD_WRITE_TIMEOUT_SEC = 15L
+        private const val UPLOAD_READ_TIMEOUT_SEC = 15L
+        private const val UPLOAD_CALL_TIMEOUT_SEC = 30L
 
         private const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
@@ -155,7 +163,7 @@ class SpeedTestRunner(
             onStateUpdate(state)
 
             // 4. Upload speed phase
-            val uploadMbps = measureUpload(client) { liveMbps, phaseFraction ->
+            val uploadMbps = measureUploadWithRetry(client) { liveMbps, phaseFraction ->
                 state = state.copy(
                     currentSpeedMbps = liveMbps,
                     uploadMbps = liveMbps,
@@ -166,11 +174,14 @@ class SpeedTestRunner(
             if (!currentCoroutineContext().isActive) return@withContext
 
             if (uploadMbps == null) {
+                // Не выдаём мгновенный COMPLETED без Upload:
+                // помечаем uploadMbps = 0.0 (UI покажет 0) и логируем.
+                AppLogStore.warn("SPEEDTEST", "upload returned null after retry; completing with 0")
                 onStateUpdate(
                     state.copy(
                         phase = SpeedTestPhase.COMPLETED,
                         currentSpeedMbps = downloadMbps,
-                        uploadMbps = null,
+                        uploadMbps = 0.0,
                         progress = 1f,
                         errorMessage = null
                     )
@@ -211,9 +222,9 @@ class SpeedTestRunner(
     private fun fetchMetaBestEffort(client: OkHttpClient): SpeedTestMeta? {
         return runCatching {
             val metaClient = client.newBuilder()
-                .connectTimeout(META_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
-                .readTimeout(META_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
-                .callTimeout(META_TIMEOUT_MS + 1_000L, java.util.concurrent.TimeUnit.MILLISECONDS)
+                .connectTimeout(META_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                .readTimeout(META_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                .callTimeout(META_TIMEOUT_MS + 1_000L, TimeUnit.MILLISECONDS)
                 .build()
             val req = Request.Builder()
                 .url(META_URL)
@@ -341,8 +352,21 @@ class SpeedTestRunner(
         }
     }
 
-    private suspend fun measureUpload(
-        client: OkHttpClient,
+    private suspend fun measureUploadWithRetry(
+        baseClient: OkHttpClient,
+        onProgress: (liveMbps: Double, phaseFraction: Float) -> Unit
+    ): Double? {
+        val ctx = currentCoroutineContext()
+        onProgress(0.0, 0f)
+        val first = measureUploadOnce(baseClient, onProgress)
+        if (first != null) return first
+        if (!ctx.isActive) return null
+        AppLogStore.info("SPEEDTEST", "upload retry #1")
+        return measureUploadOnce(baseClient, onProgress)
+    }
+
+    private suspend fun measureUploadOnce(
+        baseClient: OkHttpClient,
         onProgress: (liveMbps: Double, phaseFraction: Float) -> Unit
     ): Double? {
         val ctx = currentCoroutineContext()
@@ -389,11 +413,26 @@ class SpeedTestRunner(
             .header("User-Agent", USER_AGENT)
             .header("Referer", REFERER_URL)
             .header("Cache-Control", "no-store")
+            .header("Connection", "close")
             .build()
-        val call = client.newCall(req)
+
+        // Отдельный клиент для Upload с таймаутами
+        val uploadClient = baseClient.newBuilder()
+            .connectTimeout(UPLOAD_CONNECT_TIMEOUT_SEC, TimeUnit.SECONDS)
+            .writeTimeout(UPLOAD_WRITE_TIMEOUT_SEC, TimeUnit.SECONDS)
+            .readTimeout(UPLOAD_READ_TIMEOUT_SEC, TimeUnit.SECONDS)
+            .callTimeout(UPLOAD_CALL_TIMEOUT_SEC, TimeUnit.SECONDS)
+            .build()
+
+        val call = uploadClient.newCall(req)
+        AppLogStore.info("SPEEDTEST", "upload start")
         return try {
             call.execute().use { res ->
                 val elapsedNs = (System.nanoTime() - startNs).coerceAtLeast(1L)
+                AppLogStore.info(
+                    "SPEEDTEST",
+                    "upload sent=${totalSent}B elapsed=${elapsedNs / 1_000_000}ms code=${res.code}"
+                )
                 if (!res.isSuccessful && !timedOutEarly) return null
                 if (totalSent <= 0L) return null
                 val finalMbps = computeMbps(totalSent, elapsedNs)
@@ -403,13 +442,17 @@ class SpeedTestRunner(
         } catch (ce: CancellationException) {
             call.cancel()
             throw ce
-        } catch (_: IOException) {
+        } catch (t: IOException) {
+            AppLogStore.error("SPEEDTEST", "upload failed: ${t.message ?: t.javaClass.simpleName}")
             val elapsedNs = (System.nanoTime() - startNs).coerceAtLeast(1L)
             if (timedOutEarly && totalSent > 0L) {
                 computeMbps(totalSent, elapsedNs)
             } else {
                 null
             }
+        } catch (t: Throwable) {
+            AppLogStore.error("SPEEDTEST", "upload failed: ${t.message ?: t.javaClass.simpleName}")
+            null
         }
     }
 }
