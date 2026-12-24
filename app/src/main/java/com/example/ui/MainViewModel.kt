@@ -2119,8 +2119,25 @@ class MainViewModel(
         syncGeoFilesInternal(rulesOverride = null, onlyOutdatedOrMissing = true)
     }
 
+    fun consumeManualUpdateStatus() {
+        _uiState.update {
+            it.copy(
+                manualUpdateStatusMessage = null,
+                manualUpdateStatusSeq = 0L
+            )
+        }
+    }
+
     fun checkForAppUpdate(silent: Boolean = false) {
         if (_uiState.value.isCheckingAppUpdate) return
+        if (!silent) {
+            _uiState.update {
+                it.copy(
+                    manualUpdateStatusMessage = null,
+                    manualUpdateStatusSeq = 0L
+                )
+            }
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isCheckingAppUpdate = true) }
             val result = appUpdateRepository.checkLatestRelease(forceRefresh = !silent)
