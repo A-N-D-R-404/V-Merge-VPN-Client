@@ -2,10 +2,14 @@ package com.example.data
 
 import com.example.model.AppLanguage
 import com.example.model.ServerConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -38,6 +42,7 @@ class CountryResolver(
 ) {
     companion object {
         private const val BATCH_SIZE = 20
+        private const val STREAM_WAVE_SIZE = 12
         private const val DNS_TIMEOUT_MS = 2500L
         private const val MAX_CONCURRENT_DNS = 12
         private const val MAX_CONCURRENT_VERIFY = 8
@@ -318,13 +323,35 @@ class CountryResolver(
             null
         }
 
-        private fun resolveViaDoh(
+        private suspend fun executeGetString(req: Request, client: OkHttpClient): String? {
+            currentCoroutineContext().ensureActive()
+            val call = client.newCall(req)
+            val completionHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+                if (cause != null) {
+                    runCatching { call.cancel() }
+                }
+            }
+            return try {
+                call.execute().use { resp ->
+                    if (!resp.isSuccessful) null else resp.body?.string()
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                null
+            } finally {
+                completionHandle?.dispose()
+            }
+        }
+
+        private suspend fun resolveViaDoh(
             host: String,
             recordType: String,
             expectedType: Int,
             dohUrl: String,
             client: OkHttpClient
-        ): String? = runCatching {
+        ): String? {
             val encodedHost = URLEncoder.encode(host, "UTF-8")
             val sep = if (dohUrl.contains('?')) "&" else "?"
             val req = Request.Builder()
@@ -333,21 +360,20 @@ class CountryResolver(
                 .header("Accept", "application/dns-json")
                 .header("User-Agent", "VMergeVPN-Android/1.0")
                 .build()
-            val body = client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return null
-                resp.body?.string().orEmpty()
-            }
+            val body = executeGetString(req, client).orEmpty()
             if (body.isBlank()) return null
-            val obj = JSONObject(body)
-            val answers = obj.optJSONArray("Answer") ?: return null
-            for (i in 0 until answers.length()) {
-                val entry = answers.optJSONObject(i) ?: continue
-                if (entry.optInt("type", -1) != expectedType) continue
-                val data = entry.optString("data", "").trim().trimStart('[').trimEnd(']')
-                if (isPublicIp(data)) return data
-            }
-            null
-        }.getOrNull()
+            return runCatching {
+                val obj = JSONObject(body)
+                val answers = obj.optJSONArray("Answer") ?: return null
+                for (i in 0 until answers.length()) {
+                    val entry = answers.optJSONObject(i) ?: continue
+                    if (entry.optInt("type", -1) != expectedType) continue
+                    val data = entry.optString("data", "").trim().trimStart('[').trimEnd(']')
+                    if (isPublicIp(data)) return@runCatching data
+                }
+                null
+            }.getOrNull()
+        }
 
         internal fun normalizeIsoCode(countryCode: String?): String? {
             val raw = countryCode?.trim()?.uppercase(Locale.ROOT).orEmpty()
@@ -501,7 +527,8 @@ class CountryResolver(
         existingCache: Map<String, String> = emptyMap(),
         language: AppLanguage = AppLanguage.RUSSIAN,
         forceRefresh: Boolean = false,
-        onProgress: (resolved: Int, total: Int) -> Unit = { _, _ -> }
+        onProgress: (resolved: Int, total: Int) -> Unit = { _, _ -> },
+        onPartialResult: (CountryResolutionResult) -> Unit = {}
     ): CountryResolutionResult = withContext(Dispatchers.IO) {
         if (servers.isEmpty()) {
             return@withContext CountryResolutionResult(emptyList(), existingCache)
@@ -536,74 +563,128 @@ class CountryResolver(
             }
         }
 
-        val totalWork = hostsToLookup.size
-        onProgress(0, totalWork)
+        val totalServers = servers.size
 
         if (hostsToLookup.isNotEmpty()) {
-            val dnsSem = Semaphore(MAX_CONCURRENT_DNS)
-            val hostToIp = coroutineScope {
-                hostsToLookup.map { host ->
-                    async {
-                        dnsSem.withPermit {
-                            val rawIp = dnsLookup(host)?.trim()?.trimStart('[')?.trimEnd(']')
-                            host to rawIp?.takeIf { isPublicIp(it) }
-                        }
+            val serversByHost = servers.groupBy { it.host.trim().lowercase(Locale.ROOT) }
+            val streamedOrdered = ArrayList<ServerConfig>(totalServers)
+            val streamedIds = HashSet<String>(totalServers)
+            val emitLock = Any()
+
+            fun recordResolvedHostLocked(host: String) {
+                val code = updatedCache[host]
+                if (code.isNullOrBlank() || code == UNKNOWN_COUNTRY_CODE) return
+                val matching = serversByHost[host].orEmpty()
+                if (matching.isEmpty()) return
+                val localized = applyCachedCountries(matching, updatedCache, language)
+                for (srv in localized) {
+                    if (streamedIds.add(srv.id)) {
+                        streamedOrdered.add(srv)
                     }
-                }.awaitAll()
-            }.toMap()
-
-            val uniqueIps = hostToIp.values.filterNotNull().distinct()
-            val geoJsResults = ConcurrentHashMap<String, String>()
-            val finalIpToCode = ConcurrentHashMap<String, String>()
-
-            fun reportProgress(completedIps: Set<String>) {
-                val resolvedHosts = hostsToLookup.count { host ->
-                    val ip = hostToIp[host]
-                    ip != null && ip in completedIps
                 }
-                onProgress(resolvedHosts.coerceAtMost(totalWork), totalWork)
             }
 
-            // Pass 1: Fast batch lookup via GeoJS.
-            uniqueIps.chunked(BATCH_SIZE).forEach { batch ->
-                geoJsResults.putAll(fetchGeoJsBatch(batch))
+            fun emitProgressSnapshot() {
+                val snapshotServers: List<ServerConfig>
+                synchronized(emitLock) {
+                    snapshotServers = streamedOrdered.toList()
+                }
+                onProgress(snapshotServers.size.coerceAtMost(totalServers), totalServers)
+                onPartialResult(
+                    CountryResolutionResult(
+                        servers = snapshotServers,
+                        hostCountryCache = updatedCache.toMap()
+                    )
+                )
             }
 
-            // Pass 2: Cross-check with api.country.is, escalate to ipwho.is (and ipinfo.io on conflict).
-            val completedIps = ConcurrentHashMap.newKeySet<String>()
+            val lookupSet = hostsToLookup.toHashSet()
+            synchronized(emitLock) {
+                uniqueHosts.forEach { host ->
+                    if (host !in lookupSet) {
+                        recordResolvedHostLocked(host)
+                    }
+                }
+            }
+            emitProgressSnapshot()
+
+            val dnsSem = Semaphore(MAX_CONCURRENT_DNS)
             val verifySem = Semaphore(MAX_CONCURRENT_VERIFY)
-            coroutineScope {
-                uniqueIps.map { ip ->
-                    async {
-                        verifySem.withPermit {
-                            val consensusCode = resolveIpWithConsensus(ip, geoJsResults[ip])
-                            if (!consensusCode.isNullOrBlank()) {
-                                finalIpToCode[ip] = consensusCode
+
+            for (hostWave in hostsToLookup.chunked(STREAM_WAVE_SIZE)) {
+                currentCoroutineContext().ensureActive()
+
+                val hostToIp = coroutineScope {
+                    hostWave.map { host ->
+                        async {
+                            dnsSem.withPermit {
+                                currentCoroutineContext().ensureActive()
+                                val rawIp = dnsLookup(host)?.trim()?.trimStart('[')?.trimEnd(']')
+                                host to rawIp?.takeIf { isPublicIp(it) }
                             }
-                            completedIps.add(ip)
-                            reportProgress(completedIps)
+                        }
+                    }.awaitAll()
+                }.toMap()
+
+                var anyDnsFallbackRecorded = false
+                for (host in hostWave) {
+                    if (hostToIp[host] == null) {
+                        val previousValid = resolveCodeFromCachedValue(updatedCache[host])
+                        if (forceRefresh && previousValid != null) {
+                            updatedCache[host] = previousValid
+                            synchronized(emitLock) { recordResolvedHostLocked(host) }
+                            anyDnsFallbackRecorded = true
+                        } else {
+                            updatedCache[host] = UNKNOWN_COUNTRY_CODE
                         }
                     }
-                }.awaitAll()
-            }
+                }
+                if (anyDnsFallbackRecorded) {
+                    emitProgressSnapshot()
+                }
 
-            for (host in hostsToLookup) {
-                val ip = hostToIp[host]
-                val code = ip?.let { finalIpToCode[it] }
-                if (!code.isNullOrBlank()) {
-                    updatedCache[host] = code
-                } else {
-                    val previousValid = resolveCodeFromCachedValue(updatedCache[host])
-                    if (forceRefresh && previousValid != null) {
-                        updatedCache[host] = previousValid
-                    } else {
-                        updatedCache[host] = UNKNOWN_COUNTRY_CODE
+                val hostsByIp = LinkedHashMap<String, MutableList<String>>()
+                for (host in hostWave) {
+                    val ip = hostToIp[host] ?: continue
+                    hostsByIp.getOrPut(ip) { mutableListOf() }.add(host)
+                }
+
+                val waveUniqueIps = hostsByIp.keys.toList()
+                if (waveUniqueIps.isNotEmpty()) {
+                    val geoJsResults = fetchGeoJsBatch(waveUniqueIps)
+                    coroutineScope {
+                        waveUniqueIps.map { ip ->
+                            async {
+                                verifySem.withPermit {
+                                    currentCoroutineContext().ensureActive()
+                                    val consensusCode = resolveIpWithConsensus(ip, geoJsResults[ip])
+                                    val mappedHosts = hostsByIp[ip].orEmpty()
+                                    synchronized(emitLock) {
+                                        for (host in mappedHosts) {
+                                            if (!consensusCode.isNullOrBlank()) {
+                                                updatedCache[host] = consensusCode
+                                                recordResolvedHostLocked(host)
+                                            } else {
+                                                val previousValid = resolveCodeFromCachedValue(updatedCache[host])
+                                                if (forceRefresh && previousValid != null) {
+                                                    updatedCache[host] = previousValid
+                                                    recordResolvedHostLocked(host)
+                                                } else {
+                                                    updatedCache[host] = UNKNOWN_COUNTRY_CODE
+                                                }
+                                            }
+                                        }
+                                    }
+                                    emitProgressSnapshot()
+                                }
+                            }
+                        }.awaitAll()
                     }
                 }
             }
         }
 
-        onProgress(totalWork, totalWork)
+        onProgress(totalServers, totalServers)
 
         val resolvedServers = applyCachedCountries(
             servers = servers,
@@ -617,7 +698,7 @@ class CountryResolver(
         )
     }
 
-    private fun resolveIpWithConsensus(ip: String, geoJsCode: String?): String? {
+    private suspend fun resolveIpWithConsensus(ip: String, geoJsCode: String?): String? {
         val countryIsCode = fetchCountryIs(ip)
         if (geoJsCode != null && countryIsCode != null && geoJsCode == countryIsCode) {
             return geoJsCode
@@ -634,21 +715,18 @@ class CountryResolver(
         return pickConsensusCountry(geoJsCode, countryIsCode, ipWhoIsCode, ipInfoCode)
     }
 
-    private fun fetchGeoJsBatch(ips: List<String>): Map<String, String> {
+    private suspend fun fetchGeoJsBatch(ips: List<String>): Map<String, String> {
         if (ips.isEmpty()) return emptyMap()
-        return runCatching {
-            val joined = ips.joinToString(",") { URLEncoder.encode(it, "UTF-8") }
-            val req = Request.Builder()
-                .url("${geoJsBaseUrl.trimEnd('/')}/v1/ip/country.json?ip=$joined")
-                .get()
-                .header("User-Agent", "VMergeVPN-Android/1.0")
-                .build()
-            val body = httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return emptyMap()
-                resp.body?.string().orEmpty()
-            }
-            if (body.isBlank()) return emptyMap()
+        val joined = ips.joinToString(",") { URLEncoder.encode(it, "UTF-8") }
+        val req = Request.Builder()
+            .url("${geoJsBaseUrl.trimEnd('/')}/v1/ip/country.json?ip=$joined")
+            .get()
+            .header("User-Agent", "VMergeVPN-Android/1.0")
+            .build()
+        val body = executeGetString(req, httpClient).orEmpty()
+        if (body.isBlank()) return emptyMap()
 
+        return runCatching {
             val result = mutableMapOf<String, String>()
             when (val parsed = JSONTokener(body).nextValue()) {
                 is JSONArray -> {
@@ -673,51 +751,46 @@ class CountryResolver(
         }
     }
 
-    private fun fetchCountryIs(ip: String): String? = runCatching {
+    private suspend fun fetchCountryIs(ip: String): String? {
         val req = Request.Builder()
             .url("${countryIsBaseUrl.trimEnd('/')}/$ip")
             .get()
             .header("User-Agent", "VMergeVPN-Android/1.0")
             .build()
-        val body = httpClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return null
-            resp.body?.string().orEmpty()
-        }
+        val body = executeGetString(req, httpClient).orEmpty()
         if (body.isBlank()) return null
-        val obj = JSONObject(body)
-        normalizeIsoCode(obj.optString("country", ""))
-    }.getOrNull()
+        return runCatching {
+            val obj = JSONObject(body)
+            normalizeIsoCode(obj.optString("country", ""))
+        }.getOrNull()
+    }
 
-    private fun fetchIpWhoIs(ip: String): String? = runCatching {
+    private suspend fun fetchIpWhoIs(ip: String): String? {
         val req = Request.Builder()
             .url("${ipWhoIsBaseUrl.trimEnd('/')}/$ip?fields=success,country,country_code")
             .get()
             .header("User-Agent", "VMergeVPN-Android/1.0")
             .build()
-        val body = httpClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return null
-            resp.body?.string().orEmpty()
-        }
+        val body = executeGetString(req, httpClient).orEmpty()
         if (body.isBlank()) return null
-        val obj = JSONObject(body)
-        if (!obj.optBoolean("success", false)) return null
-        normalizeIsoCode(obj.optString("country_code", ""))
-            ?: resolveCodeFromCachedValue(obj.optString("country", ""))
-    }.getOrNull()
+        return runCatching {
+            val obj = JSONObject(body)
+            if (!obj.optBoolean("success", false)) return null
+            normalizeIsoCode(obj.optString("country_code", ""))
+                ?: resolveCodeFromCachedValue(obj.optString("country", ""))
+        }.getOrNull()
+    }
 
-    private fun fetchIpInfoCountry(ip: String): String? = runCatching {
+    private suspend fun fetchIpInfoCountry(ip: String): String? {
         val req = Request.Builder()
             .url("${ipInfoBaseUrl.trimEnd('/')}/$ip/country")
             .get()
             .header("User-Agent", "VMergeVPN-Android/1.0")
             .build()
-        val body = httpClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return null
-            resp.body?.string().orEmpty().trim()
-        }
+        val body = executeGetString(req, httpClient)?.trim().orEmpty()
         if (body.isBlank() || body.length > 8) return null
-        normalizeIsoCode(body)
-    }.getOrNull()
+        return normalizeIsoCode(body)
+    }
 
     suspend fun resolveExitCountryThroughSocks5(
         socksPort: Int,

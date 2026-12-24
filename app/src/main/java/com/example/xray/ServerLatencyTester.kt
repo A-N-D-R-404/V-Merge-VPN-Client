@@ -11,7 +11,9 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -38,7 +40,10 @@ import java.util.concurrent.TimeUnit
 import javax.net.SocketFactory
 import kotlin.coroutines.resume
 
-class ServerLatencyTester(private val context: Context) {
+class ServerLatencyTester(
+    private val context: Context,
+    private val probeOverride: (suspend (ServerConfig, String) -> LatencyResult)? = null
+) {
 
     companion object {
         private const val TAG = "ServerLatencyTester"
@@ -166,10 +171,16 @@ class ServerLatencyTester(private val context: Context) {
             .build()
     }
 
+    fun isLiveHealthCheckAvailable(): Boolean = probeOverride != null || LibXrayBridge.isNativeAvailable()
+
     suspend fun testServer(
         server: ServerConfig,
         testUrl: String = DEFAULT_TEST_URL
     ): LatencyResult = withContext(Dispatchers.IO) {
+        if (probeOverride != null) {
+            currentCoroutineContext().ensureActive()
+            return@withContext probeOverride.invoke(server, testUrl)
+        }
         coreMutex.withLock {
             testSingleServerLocked(server, testUrl)
         }
@@ -231,12 +242,31 @@ class ServerLatencyTester(private val context: Context) {
             "Effective limits: maxConcurrentChecks=$maxConcurrentChecks, maxConcurrentEngines=$initialEngines (cap=$engineCap, timeout=${TIMEOUT_MS}ms)"
         )
 
+        if (probeOverride != null) {
+            val sem = Semaphore(maxConcurrentChecks)
+            coroutineScope {
+                servers.map { server ->
+                    async {
+                        sem.withPermit {
+                            currentCoroutineContext().ensureActive()
+                            onServerStarted(server.id)
+                            val result = probeOverride.invoke(server, testUrl)
+                            currentCoroutineContext().ensureActive()
+                            onServerFinished(server.id, result)
+                        }
+                    }
+                }.awaitAll()
+            }
+            return@withContext
+        }
+
         coreMutex.withLock {
             LibXrayBridge.initContext(context)
             val datDir = File(context.filesDir, "xray_dat").apply { mkdirs() }.absolutePath
 
             var offset = 0
             while (offset < servers.size) {
+                currentCoroutineContext().ensureActive()
                 val batchSize = budget.currentLimit()
                 val end = (offset + batchSize).coerceAtMost(servers.size)
                 val batch = servers.subList(offset, end)
@@ -465,6 +495,7 @@ class ServerLatencyTester(private val context: Context) {
 
     private suspend fun waitForLocalPort(port: Int): Boolean {
         repeat(100) {
+            currentCoroutineContext().ensureActive()
             val open = runCatching {
                 Socket().use { socket ->
                     socket.connect(InetSocketAddress("127.0.0.1", port), 150)

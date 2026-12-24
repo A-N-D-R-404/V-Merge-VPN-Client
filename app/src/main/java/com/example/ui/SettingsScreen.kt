@@ -1,6 +1,5 @@
 package com.example.ui
 
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -141,7 +140,10 @@ fun SettingsScreen(
     initialExpandRouting: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    BackHandler(onBack = onBack)
+    BackHandler {
+        onConsumeUpdateStatus()
+        onBack()
+    }
 
     var isAppearanceExpanded by rememberSaveable { mutableStateOf(false) }
     var isRoutingExpanded by rememberSaveable(initialExpandRouting) { mutableStateOf(initialExpandRouting) }
@@ -174,18 +176,6 @@ fun SettingsScreen(
     LaunchedEffect(uiState.routingMode) {
         if (uiState.routingMode == VpnAppRoutingMode.SELECTED_APPS) {
             onLoadInstalledApps()
-        }
-    }
-
-    var lastShownUpdateSeq by rememberSaveable { mutableStateOf(0L) }
-
-    LaunchedEffect(uiState.manualUpdateStatusSeq) {
-        val msg = uiState.manualUpdateStatusMessage
-        val seq = uiState.manualUpdateStatusSeq
-        if (seq > 0L && seq != lastShownUpdateSeq && !msg.isNullOrBlank()) {
-            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-            lastShownUpdateSeq = seq
-            onConsumeUpdateStatus()
         }
     }
 
@@ -254,7 +244,10 @@ fun SettingsScreen(
             TopAppBar(
                 navigationIcon = {
                     IconButton(
-                        onClick = onBack,
+                        onClick = {
+                            onConsumeUpdateStatus()
+                            onBack()
+                        },
                         modifier = Modifier
                             .padding(start = 6.dp)
                             .minimumInteractiveComponentSize()

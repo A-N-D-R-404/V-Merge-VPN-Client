@@ -36,6 +36,11 @@ object LibXrayBridge {
     private val portLock = Any()
     private val inUsePorts = mutableSetOf<Int>()
 
+    fun isNativeAvailable(): Boolean = runCatching {
+        LibXray.touch()
+        true
+    }.getOrDefault(false)
+
     fun initContext(context: Context) {
         AppLogStore.init(context)
         val initialized = runCatching {

@@ -503,11 +503,14 @@ internal fun RepoListHeaderBar(
 }
 
 @Composable
-internal fun CountryResolutionBanner(uiState: MainUiState) {
+internal fun CountryResolutionBanner(
+    uiState: MainUiState,
+    onCancelClick: () -> Unit = {}
+) {
     val colors = GhTheme.colors
     val isResolving = uiState.isResolvingCountries
     val total = uiState.countryResolutionTotal
-    val completed = uiState.countryResolutionProgress
+    val completed = uiState.countryResolutionProgress.coerceIn(0, total.coerceAtLeast(0))
     val hasProgress = isResolving && total > 0
     val progress = if (hasProgress) (completed.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
 
@@ -539,10 +542,8 @@ internal fun CountryResolutionBanner(uiState: MainUiState) {
                         color = colors.greenText
                     )
                     Text(
-                        text = if (isResolving && total > 0 && completed > 0) {
+                        text = if (isResolving && total > 0) {
                             stringResource(R.string.label_resolving_countries_progress, completed, total)
-                        } else if (isResolving) {
-                            stringResource(R.string.label_resolving_countries)
                         } else {
                             stringResource(R.string.label_loading_configs)
                         },
@@ -562,25 +563,61 @@ internal fun CountryResolutionBanner(uiState: MainUiState) {
                     )
                 }
             }
-            if (hasProgress) {
-                LinearProgressIndicator(
-                    progress = { progress },
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (hasProgress) {
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(4.dp)
+                            .clip(CircleShape),
+                        color = colors.greenActive,
+                        trackColor = colors.surfaceElevated
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(4.dp)
+                            .clip(CircleShape),
+                        color = colors.greenActive,
+                        trackColor = colors.surfaceElevated
+                    )
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = colors.redSubtle,
+                    border = BorderStroke(1.dp, colors.red.copy(alpha = 0.45f)),
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(CircleShape),
-                    color = colors.greenActive,
-                    trackColor = colors.surfaceElevated
-                )
-            } else {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(CircleShape),
-                    color = colors.greenActive,
-                    trackColor = colors.surfaceElevated
-                )
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .clickable(onClick = onCancelClick)
+                        .testTag("cancel_loading_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = null,
+                            tint = colors.red,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.action_cancel),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.red,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
             }
         }
     }
@@ -1635,10 +1672,11 @@ internal fun TopHeaderActionsBlock(
     onRefresh: () -> Unit
 ) {
     val colors = GhTheme.colors
+    val isRefreshing = uiState.isLoading || uiState.isResolvingCountries
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Button(
             onClick = onRefresh,
-            enabled = !uiState.isLoading,
+            enabled = !isRefreshing,
             shape = CircleShape,
             border = BorderStroke(1.dp, colors.border),
             colors = ButtonDefaults.buttonColors(
@@ -1660,7 +1698,7 @@ internal fun TopHeaderActionsBlock(
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.width(8.dp))
-            if (uiState.isLoading) {
+            if (isRefreshing) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(16.dp),
                     strokeWidth = 2.dp,

@@ -309,6 +309,7 @@ class MainActivity : ComponentActivity() {
                             onStartSpeedTest = viewModel::startSpeedTest,
                             onStopSpeedTest = { viewModel.stopSpeedTest(resetState = false) },
                             onRefresh = { viewModel.refreshServers(autoCheckPriority = false) },
+                            onCancelRefresh = viewModel::cancelRefresh,
                             onSelectServer = viewModel::selectServer,
                             onConnectClick = startConnection,
                             onDisconnectClick = {

@@ -929,15 +929,16 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `VpnScreen hides configs during country resolution and collapses or expands server list on header tap`() {
+  fun `VpnScreen shows loading progress banner cancel button and resolved configs below during loading`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
     val s1 = ServerConfig("s1", "Германия", VpnProtocol.VLESS, "185.10.10.10", 443, "vless://1", "1")
-    val s2 = ServerConfig("s2", "Финляндия", VpnProtocol.SHADOWSOCKS, "95.20.20.20", 8388, "ss://2", "2")
+    var cancelled = false
 
     composeTestRule.setContent {
       VMergeVpnTheme {
         VpnScreen(
           uiState = MainUiState(
-            servers = listOf(s1, s2),
+            servers = listOf(s1),
             isResolvingCountries = true,
             countryResolutionProgress = 1,
             countryResolutionTotal = 2
@@ -951,17 +952,32 @@ class ExampleRobolectricTest {
           onSearchQueryChange = {},
           onProtocolFilterClick = {},
           onDismissFetchError = {},
-          onClearActionMessage = {}
+          onClearActionMessage = {},
+          onCancelRefresh = { cancelled = true }
         )
       }
     }
 
     composeTestRule.waitForIdle()
+    val expectedProgressText = context.getString(R.string.label_resolving_countries_progress, 1, 2)
+    assertFalse(expectedProgressText.contains("стран", ignoreCase = true))
+    assertFalse(expectedProgressText.contains("countries", ignoreCase = true))
+
     composeTestRule.onNodeWithTag("server_list")
       .performScrollToNode(androidx.compose.ui.test.hasTestTag("country_resolving_banner"))
     composeTestRule.onNodeWithTag("country_resolving_banner").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("server_card_s1").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("server_list_collapse_header").assertDoesNotExist()
+    composeTestRule.onNodeWithText(expectedProgressText).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("cancel_loading_button").assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("server_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("server_card_s1"))
+    composeTestRule.onNodeWithTag("server_list_collapse_header").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("server_card_s1").assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("server_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("cancel_loading_button"))
+    composeTestRule.onNodeWithTag("cancel_loading_button").performClick()
+    assertTrue(cancelled)
   }
 
   @Test
@@ -1250,13 +1266,25 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `SubscriptionRepository fetches only merged SUBSCRIPTION_URL and deduplicates servers`() {
+  fun `SubscriptionRepository fetches sources from SUBSCRIPTION_URL and deduplicates servers`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
+    assertEquals(
+      "https://raw.githubusercontent.com/A-N-D-R-404/V-Merge.github.io/refs/heads/main/scripts/sources.txt",
+      com.example.data.SubscriptionRepository.SUBSCRIPTION_URL
+    )
     val requestedUrls = mutableListOf<String>()
-    val mergedTxt = """
+    val source1Url = "https://example.com/list1.txt"
+    val source2Url = "https://example.com/list2.txt"
+    val sourcesTxt = """
       # Last updated: 14.12.2026 12:30
+      $source1Url
+      $source2Url # inline comment
+    """.trimIndent()
+    val list1Txt = """
       vless://11111111-1111-1111-1111-111111111111@1.1.1.1:443#Node1
       trojan://secret@2.2.2.2:443#Node2
+    """.trimIndent()
+    val list2Txt = """
       vless://11111111-1111-1111-1111-111111111111@1.1.1.1:443#DuplicateName
       ss://YWVzLTI1Ni1nY206cGFzcw==@3.3.3.3:8388#Node3
     """.trimIndent()
@@ -1264,10 +1292,12 @@ class ExampleRobolectricTest {
     val mockClient = okhttp3.OkHttpClient.Builder()
       .addInterceptor { chain ->
         val url = chain.request().url.toString()
-        requestedUrls.add(url)
+        synchronized(requestedUrls) { requestedUrls.add(url) }
         val body = when (url) {
-          com.example.data.SubscriptionRepository.SUBSCRIPTION_URL -> mergedTxt
-          else -> "vless://99999999-9999-9999-9999-999999999999@9.9.9.9:443#OtherSourceShouldNotLoad"
+          com.example.data.SubscriptionRepository.SUBSCRIPTION_URL -> sourcesTxt
+          source1Url -> list1Txt
+          source2Url -> list2Txt
+          else -> ""
         }
         okhttp3.Response.Builder()
           .request(chain.request())
@@ -1284,10 +1314,132 @@ class ExampleRobolectricTest {
       repo.fetchAndParseSubscription().getOrThrow()
     }
 
-    assertEquals(listOf(com.example.data.SubscriptionRepository.SUBSCRIPTION_URL), requestedUrls)
+    assertEquals(com.example.data.SubscriptionRepository.SUBSCRIPTION_URL, requestedUrls.first())
+    assertTrue(requestedUrls.containsAll(listOf(source1Url, source2Url)))
     assertEquals(3, result.servers.size)
     assertEquals(listOf("1.1.1.1", "2.2.2.2", "3.3.3.3"), result.servers.map { it.host })
     assertEquals("14.12.2026 12:30", result.repoUpdatedAtText)
+  }
+
+  @Test
+  fun `SubscriptionRepository parseSourceUrls handles comments duplicates proxy creds and self exclusion`() {
+    val raw = """
+      # Main header
+      // Slash comment
+      ; Semicolon comment
+
+      https://example.com/sub1.txt
+      https://example.com/sub1.txt
+      https://example.com/sub2.txt   # inline comment
+      http://user:pass@1.2.3.4:8080#HttpProxyNotASource
+      ${com.example.data.SubscriptionRepository.SUBSCRIPTION_URL}
+      vless://11111111-1111-1111-1111-111111111111@5.5.5.5:443#DirectNode
+    """.trimIndent()
+
+    val (urls, remaining) = com.example.data.SubscriptionRepository.extractSourceUrlsAndRemaining(
+      rawText = raw,
+      excludeUrl = com.example.data.SubscriptionRepository.SUBSCRIPTION_URL
+    )
+
+    assertEquals(
+      listOf("https://example.com/sub1.txt", "https://example.com/sub2.txt"),
+      urls
+    )
+    assertTrue(remaining.contains("http://user:pass@1.2.3.4:8080#HttpProxyNotASource"))
+    assertTrue(remaining.contains("vless://11111111-1111-1111-1111-111111111111@5.5.5.5:443#DirectNode"))
+    assertFalse(remaining.contains("https://example.com/sub1.txt"))
+  }
+
+  @Test
+  fun `SubscriptionRepository dynamically picks up added and removed URLs in sources_txt`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val urlA = "https://example.com/source_a.txt"
+    val urlB = "https://example.com/source_b.txt"
+    val urlC = "https://example.com/source_c.txt"
+    var currentSourcesBody = "$urlA\n$urlB"
+    val requestedUrls = mutableListOf<String>()
+
+    val mockClient = okhttp3.OkHttpClient.Builder()
+      .addInterceptor { chain ->
+        val url = chain.request().url.toString()
+        synchronized(requestedUrls) { requestedUrls.add(url) }
+        val body = when (url) {
+          com.example.data.SubscriptionRepository.SUBSCRIPTION_URL -> currentSourcesBody
+          urlA -> "vless://11111111-1111-1111-1111-111111111111@10.0.0.1:443#NodeA"
+          urlB -> "vless://22222222-2222-2222-2222-222222222222@10.0.0.2:443#NodeB"
+          urlC -> "vless://33333333-3333-3333-3333-333333333333@10.0.0.3:443#NodeC"
+          else -> ""
+        }
+        okhttp3.Response.Builder()
+          .request(chain.request())
+          .protocol(okhttp3.Protocol.HTTP_1_1)
+          .code(200)
+          .message("OK")
+          .body(body.toResponseBody(null))
+          .build()
+      }
+      .build()
+
+    val repo = com.example.data.SubscriptionRepository(context, mockClient)
+
+    // Refresh 1: sources.txt = [urlA, urlB]
+    val first = kotlinx.coroutines.runBlocking { repo.fetchAndParseSubscription().getOrThrow() }
+    assertEquals(setOf("10.0.0.1", "10.0.0.2"), first.servers.map { it.host }.toSet())
+
+    // Simulate editing sources.txt on GitHub: remove urlA, add urlC
+    requestedUrls.clear()
+    currentSourcesBody = "$urlB\n$urlC"
+
+    // Refresh 2: sources.txt = [urlB, urlC]
+    val second = kotlinx.coroutines.runBlocking { repo.fetchAndParseSubscription().getOrThrow() }
+    assertFalse(requestedUrls.contains(urlA))
+    assertTrue(requestedUrls.contains(urlB))
+    assertTrue(requestedUrls.contains(urlC))
+    assertEquals(setOf("10.0.0.2", "10.0.0.3"), second.servers.map { it.host }.toSet())
+  }
+
+  @Test
+  fun `SubscriptionRepository tolerates failing source and decodes Base64 and plain sources`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val failingUrl = "https://example.com/down.txt"
+    val base64Url = "https://example.com/b64.txt"
+    val plainUrl = "https://example.com/plain.txt"
+    val encodedPayload = java.util.Base64.getEncoder().encodeToString(
+      "vless://44444444-4444-4444-4444-444444444444@4.4.4.4:443#FromBase64".toByteArray()
+    )
+
+    val mockClient = okhttp3.OkHttpClient.Builder()
+      .addInterceptor { chain ->
+        val url = chain.request().url.toString()
+        if (url == failingUrl) {
+          okhttp3.Response.Builder()
+            .request(chain.request())
+            .protocol(okhttp3.Protocol.HTTP_1_1)
+            .code(500)
+            .message("Internal Server Error")
+            .body("fail".toResponseBody(null))
+            .build()
+        } else {
+          val body = when (url) {
+            com.example.data.SubscriptionRepository.SUBSCRIPTION_URL -> "$failingUrl\n$base64Url\n$plainUrl"
+            base64Url -> encodedPayload
+            plainUrl -> "trojan://secret@5.5.5.5:443#FromPlain"
+            else -> ""
+          }
+          okhttp3.Response.Builder()
+            .request(chain.request())
+            .protocol(okhttp3.Protocol.HTTP_1_1)
+            .code(200)
+            .message("OK")
+            .body(body.toResponseBody(null))
+            .build()
+        }
+      }
+      .build()
+
+    val repo = com.example.data.SubscriptionRepository(context, mockClient)
+    val result = kotlinx.coroutines.runBlocking { repo.fetchAndParseSubscription().getOrThrow() }
+    assertEquals(setOf("4.4.4.4", "5.5.5.5"), result.servers.map { it.host }.toSet())
   }
 
   @Test
@@ -4108,5 +4260,249 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithText("85.4").assertExists()
     composeTestRule.onNodeWithText("31.2").assertExists()
     composeTestRule.onNodeWithText("42").assertExists()
+  }
+
+  @Test
+  fun `SettingsScreen shows manual update up-to-date status inline under button without Toast popup`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val msg = context.getString(R.string.app_update_up_to_date, BuildConfig.VERSION_NAME)
+    org.robolectric.shadows.ShadowToast.reset()
+
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        com.example.ui.SettingsScreen(
+          uiState = MainUiState(
+            manualUpdateStatusMessage = msg,
+            manualUpdateStatusSeq = 1L
+          ),
+          onBack = {},
+          onLoadInstalledApps = {},
+          onSelectRoutingMode = {},
+          onToggleAppPackage = {},
+          onSelectAllApps = {},
+          onClearSelectedApps = {},
+          onAppSearchQueryChange = {},
+          onReconnectVpn = {}
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_section_about_header"))
+    composeTestRule.onNodeWithTag("settings_section_about_header").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("about_check_update_status"))
+    composeTestRule.onNodeWithTag("about_check_update_status").assertIsDisplayed()
+    composeTestRule.onNodeWithText(msg).assertIsDisplayed()
+    assertNull("Expected no Toast popup when showing inline update status", org.robolectric.shadows.ShadowToast.getLatestToast())
+  }
+
+  @Test
+  fun `MainViewModel streams resolved configs during refresh and keeps only resolved configs on cancelRefresh`() {
+    val context = ApplicationProvider.getApplicationContext<Application>()
+    val sourceUrl = "https://example.com/stream_sub.txt"
+    val subBody = """
+      vless://11111111-1111-1111-1111-111111111111@1.1.1.1:443#FastDE
+      vless://22222222-2222-2222-2222-222222222222@2.2.2.2:443#SlowUS
+    """.trimIndent()
+
+    val mockClient = okhttp3.OkHttpClient.Builder()
+      .addInterceptor { chain ->
+        val url = chain.request().url.toString()
+        val body = when {
+          url == com.example.data.SubscriptionRepository.SUBSCRIPTION_URL -> sourceUrl
+          url == sourceUrl -> subBody
+          url.contains("get.geojs.io") -> """[{"ip":"1.1.1.1","country":"DE"}]"""
+          url.contains("api.country.is/1.1.1.1") -> """{"ip":"1.1.1.1","country":"DE"}"""
+          url.contains("2.2.2.2") -> {
+            Thread.sleep(2500L)
+            """{"ip":"2.2.2.2","country":"US"}"""
+          }
+          else -> "{}"
+        }
+        okhttp3.Response.Builder()
+          .request(chain.request())
+          .protocol(okhttp3.Protocol.HTTP_1_1)
+          .code(200)
+          .message("OK")
+          .body(body.toResponseBody(null))
+          .build()
+      }
+      .build()
+
+    val repo = com.example.data.SubscriptionRepository(context, mockClient)
+    val countryResolver = com.example.data.CountryResolver(
+      httpClient = mockClient,
+      dnsLookup = { host ->
+        if (host == "2.2.2.2") {
+          Thread.sleep(1500L)
+        }
+        host
+      }
+    )
+    val vm = MainViewModel(
+      application = context,
+      repository = repo,
+      latencyTester = com.example.xray.ServerLatencyTester(context),
+      countryResolver = countryResolver
+    )
+
+    vm.refreshServers()
+    val streamDeadline = System.currentTimeMillis() + 5_000L
+    var sawFastConfigWhileStillLoading = false
+    while (System.currentTimeMillis() < streamDeadline) {
+      val st = vm.uiState.value
+      if (st.isResolvingCountries &&
+        st.countryResolutionTotal == 2 &&
+        st.countryResolutionProgress == 1 &&
+        st.servers.map { it.host } == listOf("1.1.1.1")
+      ) {
+        sawFastConfigWhileStillLoading = true
+        break
+      }
+      Thread.sleep(30)
+      org.robolectric.shadows.ShadowLooper.idleMainLooper()
+    }
+    assertTrue("Expected resolved 1.1.1.1 config to stream immediately while 2.2.2.2 is still loading", sawFastConfigWhileStillLoading)
+
+    vm.cancelRefresh()
+    val cancelDeadline = System.currentTimeMillis() + 3_000L
+    while (System.currentTimeMillis() < cancelDeadline) {
+      val st = vm.uiState.value
+      if (!st.isLoading && !st.isResolvingCountries) break
+      Thread.sleep(30)
+      org.robolectric.shadows.ShadowLooper.idleMainLooper()
+    }
+
+    val finalState = vm.uiState.value
+    assertFalse(finalState.isLoading)
+    assertFalse(finalState.isResolvingCountries)
+    assertEquals(listOf("1.1.1.1"), finalState.servers.map { it.host })
+    val cachedAfterCancel = kotlinx.coroutines.runBlocking { repo.cachedSubscriptionFlow.first() }
+    assertTrue(cachedAfterCancel.rawText.contains("1.1.1.1"))
+    assertFalse(cachedAfterCancel.rawText.contains("2.2.2.2"))
+  }
+
+  @Test
+  fun `MainViewModel health-checks configs first, removes dead configs, resolves working country, and streams below`() {
+    val context = ApplicationProvider.getApplicationContext<Application>()
+    val sourceUrl = "https://example.com/health_stream_sub.txt"
+    val subBody = """
+      vless://11111111-1111-1111-1111-111111111111@1.1.1.1:443#WorkingDE
+      vless://22222222-2222-2222-2222-222222222222@2.2.2.2:443#DeadHost
+      vless://33333333-3333-3333-3333-333333333333@3.3.3.3:443#SlowUS
+    """.trimIndent()
+
+    val resolvedHosts = java.util.Collections.synchronizedList(mutableListOf<String>())
+    val mockClient = okhttp3.OkHttpClient.Builder()
+      .addInterceptor { chain ->
+        val url = chain.request().url.toString()
+        val body = when {
+          url == com.example.data.SubscriptionRepository.SUBSCRIPTION_URL -> sourceUrl
+          url == sourceUrl -> subBody
+          url.contains("get.geojs.io") -> """[{"ip":"1.1.1.1","country":"DE"},{"ip":"3.3.3.3","country":"US"}]"""
+          url.contains("api.country.is/1.1.1.1") -> """{"ip":"1.1.1.1","country":"DE"}"""
+          url.contains("api.country.is/3.3.3.3") -> """{"ip":"3.3.3.3","country":"US"}"""
+          else -> "{}"
+        }
+        okhttp3.Response.Builder()
+          .request(chain.request())
+          .protocol(okhttp3.Protocol.HTTP_1_1)
+          .code(200)
+          .message("OK")
+          .body(body.toResponseBody(null))
+          .build()
+      }
+      .build()
+
+    val repo = com.example.data.SubscriptionRepository(context, mockClient)
+    val countryResolver = com.example.data.CountryResolver(
+      httpClient = mockClient,
+      dnsLookup = { host ->
+        resolvedHosts.add(host)
+        if (host == "3.3.3.3") {
+          Thread.sleep(2500L)
+        }
+        host
+      }
+    )
+    val latencyTester = com.example.xray.ServerLatencyTester(context) { server, _ ->
+      when (server.host) {
+        "1.1.1.1" -> com.example.model.LatencyResult.Success(85L)
+        "2.2.2.2" -> com.example.model.LatencyResult.Timeout
+        "3.3.3.3" -> com.example.model.LatencyResult.Success(190L)
+        else -> com.example.model.LatencyResult.Timeout
+      }
+    }
+    val vm = MainViewModel(
+      application = context,
+      repository = repo,
+      latencyTester = latencyTester,
+      countryResolver = countryResolver
+    )
+
+    vm.refreshServers()
+    val streamDeadline = System.currentTimeMillis() + 6_000L
+    var sawWorkingStreamWhilePending = false
+    while (System.currentTimeMillis() < streamDeadline) {
+      val st = vm.uiState.value
+      if (st.isResolvingCountries &&
+        st.countryResolutionTotal == 3 &&
+        st.servers.map { it.host } == listOf("1.1.1.1") &&
+        (st.latencies[st.servers.first().id] as? com.example.model.LatencyResult.Success)?.latencyMs == 85L
+      ) {
+        sawWorkingStreamWhilePending = true
+        break
+      }
+      Thread.sleep(30)
+      org.robolectric.shadows.ShadowLooper.idleMainLooper()
+    }
+    assertTrue("Expected working 1.1.1.1 config with country + ping to stream while others finish", sawWorkingStreamWhilePending)
+    assertFalse("Dead host 2.2.2.2 must never invoke country DNS lookup", resolvedHosts.contains("2.2.2.2"))
+
+    vm.cancelRefresh()
+    val cancelDeadline = System.currentTimeMillis() + 3_000L
+    while (System.currentTimeMillis() < cancelDeadline) {
+      val st = vm.uiState.value
+      if (!st.isLoading && !st.isResolvingCountries) break
+      Thread.sleep(30)
+      org.robolectric.shadows.ShadowLooper.idleMainLooper()
+    }
+
+    val finalState = vm.uiState.value
+    assertFalse(finalState.isLoading)
+    assertFalse(finalState.isResolvingCountries)
+    assertEquals(listOf("1.1.1.1"), finalState.servers.map { it.host })
+    assertEquals(
+      com.example.data.CountryResolver.countryCodeToNameOrNull("DE", finalState.appLanguage),
+      finalState.servers.first().name
+    )
+    assertEquals(
+      com.example.model.LatencyResult.Success(85L),
+      finalState.latencies[finalState.servers.first().id]
+    )
+    val cachedAfterCancel = kotlinx.coroutines.runBlocking { repo.cachedSubscriptionFlow.first() }
+    assertTrue(cachedAfterCancel.rawText.contains("1.1.1.1"))
+    assertFalse(cachedAfterCancel.rawText.contains("2.2.2.2"))
+    assertFalse(cachedAfterCancel.rawText.contains("3.3.3.3"))
+  }
+
+  @Test
+  fun `Russian localization covers fast slow latency badges and repository errors`() {
+    val context = ApplicationProvider.getApplicationContext<Application>()
+    val ruContext = com.example.data.SubscriptionRepository.createLocalizedContext(
+      context,
+      com.example.model.AppLanguage.RUSSIAN
+    )
+    val fastLabel = ruContext.getString(R.string.label_latency_ms_fast, 50)
+    val slowLabel = ruContext.getString(R.string.label_latency_ms_slow, 1800)
+    assertTrue(fastLabel.contains("быстрый"))
+    assertFalse(fastLabel.contains("fast"))
+    assertTrue(slowLabel.contains("медленный"))
+    assertFalse(slowLabel.contains("slow"))
+    assertTrue(ruContext.getString(R.string.error_empty_ru_adlist_response).contains("RU AdList"))
+    assertTrue(ruContext.getString(R.string.error_empty_apk_response_body).contains("APK"))
   }
 }

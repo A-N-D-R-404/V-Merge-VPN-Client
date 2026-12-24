@@ -104,6 +104,7 @@ fun VpnScreen(
     onStartSpeedTest: () -> Unit = {},
     onStopSpeedTest: () -> Unit = {},
     onOpenAppUpdate: () -> Unit = {},
+    onCancelRefresh: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showInvalidDetails by rememberSaveable { mutableStateOf(false) }
@@ -386,79 +387,83 @@ fun VpnScreen(
                         ) {
                             if (uiState.isLoading || uiState.isResolvingCountries) {
                                 item(key = "wide_country_resolving") {
-                                    CountryResolutionBanner(uiState = uiState)
-                                }
-                            } else {
-                                item(key = "wide_filter_bar") {
-                                    ServerFilterBar(
+                                    CountryResolutionBanner(
                                         uiState = uiState,
-                                        filteredCount = filteredServers.size,
-                                        onSearchQueryChange = onSearchQueryChange,
-                                        onProtocolFilterClick = onProtocolFilterClick,
-                                        onCountryFilterClick = onCountryFilterClick,
-                                        onTestAllClick = onTestAllClick
+                                        onCancelClick = onCancelRefresh
                                     )
                                 }
-                                if (uiState.isTestingAll && uiState.testingTotalCount > 0) {
-                                    item(key = "wide_test_progress") {
-                                        TestAllProgressBanner(
-                                            completed = uiState.testingProgressCount,
-                                            total = uiState.testingTotalCount
-                                        )
-                                    }
-                                }
-                                item(key = "wide_collapse_header") {
-                                    ServerListCollapseHeader(
-                                        count = filteredServers.size,
-                                        expanded = isServerListExpanded,
-                                        onToggle = { isServerListExpanded = !isServerListExpanded }
+                            }
+                            item(key = "wide_filter_bar") {
+                                ServerFilterBar(
+                                    uiState = uiState,
+                                    filteredCount = filteredServers.size,
+                                    onSearchQueryChange = onSearchQueryChange,
+                                    onProtocolFilterClick = onProtocolFilterClick,
+                                    onCountryFilterClick = onCountryFilterClick,
+                                    onTestAllClick = onTestAllClick
+                                )
+                            }
+                            if (uiState.isTestingAll && uiState.testingTotalCount > 0) {
+                                item(key = "wide_test_progress") {
+                                    TestAllProgressBanner(
+                                        completed = uiState.testingProgressCount,
+                                        total = uiState.testingTotalCount
                                     )
                                 }
-                                if (isServerListExpanded) {
-                                    if (filteredServers.isEmpty()) {
+                            }
+                            item(key = "wide_collapse_header") {
+                                ServerListCollapseHeader(
+                                    count = filteredServers.size,
+                                    expanded = isServerListExpanded,
+                                    onToggle = { isServerListExpanded = !isServerListExpanded }
+                                )
+                            }
+                            if (isServerListExpanded) {
+                                if (filteredServers.isEmpty()) {
+                                    if (!uiState.isLoading && !uiState.isResolvingCountries) {
                                         item(key = "wide_empty_state") {
                                             EmptyServerState(
                                                 hasAnyServers = uiState.visibleServers.isNotEmpty(),
                                                 onRefresh = onRefresh
                                             )
                                         }
-                                    } else {
-                                        if (shouldShowRepoListHeader(uiState, brokenServerCount)) {
-                                            item(key = "wide_repo_list_header") {
-                                                RepoListHeaderBar(
-                                                    isSortedByLatency = uiState.isSortedByLatency,
-                                                    brokenServerCount = brokenServerCount,
-                                                    isTestingAll = uiState.isTestingAll,
-                                                    onRemoveBrokenClick = onRemoveBrokenClick
-                                                )
-                                            }
-                                        }
-                                        itemsIndexed(
-                                            items = filteredServers,
-                                            key = { _, item -> item.id },
-                                            contentType = { _, _ -> "server_row" }
-                                        ) { _, server ->
-                                            val isActiveServer = when (val cs = uiState.connectionState) {
-                                                is VpnConnectionState.Connected -> cs.server.id == server.id
-                                                is VpnConnectionState.Connecting -> cs.server.id == server.id
-                                                else -> false
-                                            }
-                                            RepoServerRow(
-                                                server = server,
-                                                isSelected = server.id == uiState.selectedServerId,
-                                                isActiveTunnel = isActiveServer,
-                                                isPinned = server.id == uiState.pinnedServerId,
-                                                isFastest = server.id == fastestServerId,
-                                                latencyResult = uiState.latencies[server.id] ?: LatencyResult.Idle,
-                                                isMultiSelectMode = isSelectionMode,
-                                                isCheckedForDeletion = server.id in selectedIdsForDelete,
-                                                onSelectClick = { handleServerTap(server) },
-                                                onLongClick = {
-                                                    selectedIdsForDelete = selectedIdsForDelete + server.id
-                                                },
-                                                onTestClick = { onTestServerClick(server) }
+                                    }
+                                } else {
+                                    if (shouldShowRepoListHeader(uiState, brokenServerCount)) {
+                                        item(key = "wide_repo_list_header") {
+                                            RepoListHeaderBar(
+                                                isSortedByLatency = uiState.isSortedByLatency,
+                                                brokenServerCount = brokenServerCount,
+                                                isTestingAll = uiState.isTestingAll,
+                                                onRemoveBrokenClick = onRemoveBrokenClick
                                             )
                                         }
+                                    }
+                                    itemsIndexed(
+                                        items = filteredServers,
+                                        key = { _, item -> item.id },
+                                        contentType = { _, _ -> "server_row" }
+                                    ) { _, server ->
+                                        val isActiveServer = when (val cs = uiState.connectionState) {
+                                            is VpnConnectionState.Connected -> cs.server.id == server.id
+                                            is VpnConnectionState.Connecting -> cs.server.id == server.id
+                                            else -> false
+                                        }
+                                        RepoServerRow(
+                                            server = server,
+                                            isSelected = server.id == uiState.selectedServerId,
+                                            isActiveTunnel = isActiveServer,
+                                            isPinned = server.id == uiState.pinnedServerId,
+                                            isFastest = server.id == fastestServerId,
+                                            latencyResult = uiState.latencies[server.id] ?: LatencyResult.Idle,
+                                            isMultiSelectMode = isSelectionMode,
+                                            isCheckedForDeletion = server.id in selectedIdsForDelete,
+                                            onSelectClick = { handleServerTap(server) },
+                                            onLongClick = {
+                                                selectedIdsForDelete = selectedIdsForDelete + server.id
+                                            },
+                                            onTestClick = { onTestServerClick(server) }
+                                        )
                                     }
                                 }
                             }
@@ -471,42 +476,44 @@ fun VpnScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             if (uiState.isLoading || uiState.isResolvingCountries) {
-                                CountryResolutionBanner(uiState = uiState)
-                            } else {
-                                ServerFilterBar(
+                                CountryResolutionBanner(
                                     uiState = uiState,
-                                    filteredCount = filteredServers.size,
-                                    onSearchQueryChange = onSearchQueryChange,
-                                    onProtocolFilterClick = onProtocolFilterClick,
-                                    onCountryFilterClick = onCountryFilterClick,
-                                    onTestAllClick = onTestAllClick
-                                )
-                                if (uiState.isTestingAll && uiState.testingTotalCount > 0) {
-                                    TestAllProgressBanner(
-                                        completed = uiState.testingProgressCount,
-                                        total = uiState.testingTotalCount
-                                    )
-                                }
-                                WideServerListContainer(
-                                    uiState = uiState,
-                                    filteredServers = filteredServers,
-                                    fastestServerId = fastestServerId,
-                                    brokenServerCount = brokenServerCount,
-                                    animateRows = animateRows,
-                                    isExpanded = isServerListExpanded,
-                                    isMultiSelectMode = isSelectionMode,
-                                    selectedIdsForDelete = selectedIdsForDelete,
-                                    onToggleExpanded = { isServerListExpanded = !isServerListExpanded },
-                                    onSelectServer = handleServerTap,
-                                    onLongClickServer = { srv ->
-                                        selectedIdsForDelete = selectedIdsForDelete + srv.id
-                                    },
-                                    onTestServerClick = onTestServerClick,
-                                    onRemoveBrokenClick = onRemoveBrokenClick,
-                                    onRefresh = onRefresh,
-                                    modifier = Modifier.weight(1f)
+                                    onCancelClick = onCancelRefresh
                                 )
                             }
+                            ServerFilterBar(
+                                uiState = uiState,
+                                filteredCount = filteredServers.size,
+                                onSearchQueryChange = onSearchQueryChange,
+                                onProtocolFilterClick = onProtocolFilterClick,
+                                onCountryFilterClick = onCountryFilterClick,
+                                onTestAllClick = onTestAllClick
+                            )
+                            if (uiState.isTestingAll && uiState.testingTotalCount > 0) {
+                                TestAllProgressBanner(
+                                    completed = uiState.testingProgressCount,
+                                    total = uiState.testingTotalCount
+                                )
+                            }
+                            WideServerListContainer(
+                                uiState = uiState,
+                                filteredServers = filteredServers,
+                                fastestServerId = fastestServerId,
+                                brokenServerCount = brokenServerCount,
+                                animateRows = animateRows,
+                                isExpanded = isServerListExpanded,
+                                isMultiSelectMode = isSelectionMode,
+                                selectedIdsForDelete = selectedIdsForDelete,
+                                onToggleExpanded = { isServerListExpanded = !isServerListExpanded },
+                                onSelectServer = handleServerTap,
+                                onLongClickServer = { srv ->
+                                    selectedIdsForDelete = selectedIdsForDelete + srv.id
+                                },
+                                onTestServerClick = onTestServerClick,
+                                onRemoveBrokenClick = onRemoveBrokenClick,
+                                onRefresh = onRefresh,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
                     }
                 }
@@ -591,95 +598,100 @@ fun VpnScreen(
 
                     if (uiState.isLoading || uiState.isResolvingCountries) {
                         item(key = "country_resolving") {
-                            CountryResolutionBanner(uiState = uiState)
-                        }
-                    } else {
-                        item(key = "filter_bar") {
-                            ServerFilterBar(
+                            CountryResolutionBanner(
                                 uiState = uiState,
-                                filteredCount = filteredServers.size,
-                                onSearchQueryChange = onSearchQueryChange,
-                                onProtocolFilterClick = onProtocolFilterClick,
-                                onCountryFilterClick = onCountryFilterClick,
-                                onTestAllClick = onTestAllClick
+                                onCancelClick = onCancelRefresh
                             )
                         }
+                    }
 
-                        if (uiState.isTestingAll && uiState.testingTotalCount > 0) {
-                            item(key = "test_progress_banner") {
-                                TestAllProgressBanner(
-                                    completed = uiState.testingProgressCount,
-                                    total = uiState.testingTotalCount
-                                )
-                            }
-                        }
+                    item(key = "filter_bar") {
+                        ServerFilterBar(
+                            uiState = uiState,
+                            filteredCount = filteredServers.size,
+                            onSearchQueryChange = onSearchQueryChange,
+                            onProtocolFilterClick = onProtocolFilterClick,
+                            onCountryFilterClick = onCountryFilterClick,
+                            onTestAllClick = onTestAllClick
+                        )
+                    }
 
-                        item(key = "server_list_collapse") {
-                            ServerListCollapseHeader(
-                                count = filteredServers.size,
-                                expanded = isServerListExpanded,
-                                onToggle = { isServerListExpanded = !isServerListExpanded }
+                    if (uiState.isTestingAll && uiState.testingTotalCount > 0) {
+                        item(key = "test_progress_banner") {
+                            TestAllProgressBanner(
+                                completed = uiState.testingProgressCount,
+                                total = uiState.testingTotalCount
                             )
                         }
+                    }
 
-                        if (isServerListExpanded) {
-                            if (filteredServers.isEmpty()) {
+                    item(key = "server_list_collapse") {
+                        ServerListCollapseHeader(
+                            count = filteredServers.size,
+                            expanded = isServerListExpanded,
+                            onToggle = { isServerListExpanded = !isServerListExpanded }
+                        )
+                    }
+
+                    if (isServerListExpanded) {
+                        if (filteredServers.isEmpty()) {
+                            if (!uiState.isLoading && !uiState.isResolvingCountries) {
                                 item(key = "empty_state") {
                                     EmptyServerState(
                                         hasAnyServers = uiState.visibleServers.isNotEmpty(),
                                         onRefresh = onRefresh
                                     )
                                 }
-                            } else {
-                                if (shouldShowRepoListHeader(uiState, brokenServerCount)) {
-                                    item(key = "repo_list_header") {
-                                        RepoListHeaderBar(
-                                            isSortedByLatency = uiState.isSortedByLatency,
-                                            brokenServerCount = brokenServerCount,
-                                            isTestingAll = uiState.isTestingAll,
-                                            onRemoveBrokenClick = onRemoveBrokenClick
-                                        )
-                                    }
-                                }
-
-                                itemsIndexed(
-                                    items = filteredServers,
-                                    key = { _, item -> item.id },
-                                    contentType = { _, _ -> "server_row" }
-                                ) { _, server ->
-                                    val isActiveServer = when (val cs = uiState.connectionState) {
-                                        is VpnConnectionState.Connected -> cs.server.id == server.id
-                                        is VpnConnectionState.Connecting -> cs.server.id == server.id
-                                        else -> false
-                                    }
-                                    val isPinned = server.id == uiState.pinnedServerId
-                                    val latencyResult = uiState.latencies[server.id] ?: LatencyResult.Idle
-                                    val isFastestBadge = server.id == fastestServerId
-                                    RepoServerRow(
-                                        server = server,
-                                        isSelected = server.id == uiState.selectedServerId,
-                                        isActiveTunnel = isActiveServer,
-                                        isPinned = isPinned,
-                                        isFastest = isFastestBadge,
-                                        latencyResult = latencyResult,
-                                        isMultiSelectMode = isSelectionMode,
-                                        isCheckedForDeletion = server.id in selectedIdsForDelete,
-                                        onSelectClick = { handleServerTap(server) },
-                                        onLongClick = {
-                                            selectedIdsForDelete = selectedIdsForDelete + server.id
-                                        },
-                                        onTestClick = { onTestServerClick(server) },
-                                        modifier = if (animateRows) {
-                                            Modifier.animateItem(
-                                                fadeInSpec = tween(180),
-                                                fadeOutSpec = tween(180),
-                                                placementSpec = spring(stiffness = 380f)
-                                            )
-                                        } else {
-                                            Modifier
-                                        }
+                            }
+                        } else {
+                            if (shouldShowRepoListHeader(uiState, brokenServerCount)) {
+                                item(key = "repo_list_header") {
+                                    RepoListHeaderBar(
+                                        isSortedByLatency = uiState.isSortedByLatency,
+                                        brokenServerCount = brokenServerCount,
+                                        isTestingAll = uiState.isTestingAll,
+                                        onRemoveBrokenClick = onRemoveBrokenClick
                                     )
                                 }
+                            }
+
+                            itemsIndexed(
+                                items = filteredServers,
+                                key = { _, item -> item.id },
+                                contentType = { _, _ -> "server_row" }
+                            ) { _, server ->
+                                val isActiveServer = when (val cs = uiState.connectionState) {
+                                    is VpnConnectionState.Connected -> cs.server.id == server.id
+                                    is VpnConnectionState.Connecting -> cs.server.id == server.id
+                                    else -> false
+                                }
+                                val isPinned = server.id == uiState.pinnedServerId
+                                val latencyResult = uiState.latencies[server.id] ?: LatencyResult.Idle
+                                val isFastestBadge = server.id == fastestServerId
+                                RepoServerRow(
+                                    server = server,
+                                    isSelected = server.id == uiState.selectedServerId,
+                                    isActiveTunnel = isActiveServer,
+                                    isPinned = isPinned,
+                                    isFastest = isFastestBadge,
+                                    latencyResult = latencyResult,
+                                    isMultiSelectMode = isSelectionMode,
+                                    isCheckedForDeletion = server.id in selectedIdsForDelete,
+                                    onSelectClick = { handleServerTap(server) },
+                                    onLongClick = {
+                                        selectedIdsForDelete = selectedIdsForDelete + server.id
+                                    },
+                                    onTestClick = { onTestServerClick(server) },
+                                    modifier = if (animateRows) {
+                                        Modifier.animateItem(
+                                            fadeInSpec = tween(180),
+                                            fadeOutSpec = tween(180),
+                                            placementSpec = spring(stiffness = 380f)
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                             }
                         }
                     }
@@ -757,11 +769,13 @@ private fun WideServerListContainer(
             modifier = Modifier.fillMaxSize()
         ) {
             if (filteredServers.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    EmptyServerState(
-                        hasAnyServers = uiState.visibleServers.isNotEmpty(),
-                        onRefresh = onRefresh
-                    )
+                if (!uiState.isLoading && !uiState.isResolvingCountries) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        EmptyServerState(
+                            hasAnyServers = uiState.visibleServers.isNotEmpty(),
+                            onRefresh = onRefresh
+                        )
+                    }
                 }
             } else {
                 Column(

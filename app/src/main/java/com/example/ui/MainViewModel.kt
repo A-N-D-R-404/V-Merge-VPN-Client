@@ -39,10 +39,16 @@ import com.example.vpn.AutoSwitchSelector
 import com.example.vpn.VpnStateHolder
 import com.example.xray.ServerLatencyTester
 import com.example.xray.SpeedTestRunner
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -52,8 +58,13 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 data class MainUiState(
@@ -280,8 +291,11 @@ class MainViewModel(
     private val singleTestJobs = mutableMapOf<String, Job>()
     private var presenceJob: Job? = null
     private var autoRefreshJob: Job? = null
+    private var appUpdateCheckJob: Job? = null
     private var appUpdateDownloadJob: Job? = null
     private var refreshJob: Job? = null
+    @Volatile
+    private var refreshCancelledByUser: Boolean = false
     private var lastConnectedRawUri: String? = null
     private var lastRefreshStartedMs: Long = 0L
     private var initialCacheLoaded: Boolean = false
@@ -554,7 +568,7 @@ class MainViewModel(
         observeGeoPrefs()
         loadCachedAndRefreshIfScheduled()
         checkGeoFilesUpdate()
-        checkForAppUpdate(silent = true)
+        maybeCheckAppUpdateAfterEntry()
     }
 
     private fun localizedContext(language: AppLanguage = _uiState.value.appLanguage): Context {
@@ -567,6 +581,27 @@ class MainViewModel(
         return when {
             raw == "Empty response from subscription source" ->
                 lCtx.getString(R.string.error_empty_subscription_response)
+            raw == "Empty response from RU AdList sources" ->
+                lCtx.getString(R.string.error_empty_ru_adlist_response)
+            raw == "No valid domain rules parsed from RU AdList" ->
+                lCtx.getString(R.string.error_empty_ru_adlist_rules)
+            raw == "Empty APK response body" ->
+                lCtx.getString(R.string.error_empty_apk_response_body)
+            raw == "Downloaded file is not a valid APK" ->
+                lCtx.getString(R.string.error_invalid_downloaded_apk)
+            raw == "download error" ->
+                lCtx.getString(R.string.error_apk_download_generic)
+            raw.startsWith("Invalid APK file: ") ->
+                lCtx.getString(R.string.error_invalid_apk_file_details, raw.removePrefix("Invalid APK file: "))
+            raw.startsWith("Blocked untrusted APK URL: ") ->
+                lCtx.getString(R.string.error_blocked_untrusted_apk_url, raw.removePrefix("Blocked untrusted APK URL: "))
+            raw.startsWith("Redirected to untrusted host: ") ->
+                lCtx.getString(R.string.error_redirected_untrusted_host, raw.removePrefix("Redirected to untrusted host: "))
+            raw.startsWith("Downloaded APK is too small (") && raw.endsWith(")") ->
+                lCtx.getString(
+                    R.string.error_downloaded_apk_too_small,
+                    raw.removePrefix("Downloaded APK is too small (").removeSuffix(")")
+                )
             raw.startsWith("Invalid release metadata from ") ->
                 lCtx.getString(R.string.error_invalid_geo_metadata, raw.removePrefix("Invalid release metadata from "))
             raw.startsWith("Empty response body for ") ->
@@ -691,6 +726,9 @@ class MainViewModel(
                         isUserAgreementResolved = true
                     )
                 }
+                if (accepted) {
+                    maybeCheckAppUpdateAfterEntry()
+                }
             }
         }
     }
@@ -705,6 +743,7 @@ class MainViewModel(
         viewModelScope.launch {
             repository.saveUserAgreementAccepted(true)
         }
+        maybeCheckAppUpdateAfterEntry()
     }
 
     private fun observeSecurityAndAdvancedPrefs() {
@@ -736,6 +775,7 @@ class MainViewModel(
                         isPinStateResolved = true
                     )
                 }
+                maybeCheckAppUpdateAfterEntry()
             }
         }
     }
@@ -1143,6 +1183,7 @@ class MainViewModel(
     private data class Tuple5<A, B, C, D, E>(val first: A, val second: B, val third: C, val fourth: D, val fifth: E)
 
     fun onAppForegrounded() {
+        maybeCheckAppUpdateAfterEntry()
         if (!initialCacheLoaded) return
         val state = _uiState.value
         if (state.connectionState is VpnConnectionState.Connected ||
@@ -1371,6 +1412,7 @@ class MainViewModel(
 
     override fun onCleared() {
         exitCountryJob?.cancel()
+        appUpdateCheckJob?.cancel()
         appUpdateDownloadJob?.cancel()
         refreshJob?.cancel()
         stopSpeedTest()
@@ -1379,9 +1421,18 @@ class MainViewModel(
         super.onCleared()
     }
 
+    fun cancelRefresh() {
+        val state = _uiState.value
+        if (!state.isLoading && !state.isResolvingCountries) return
+        refreshCancelledByUser = true
+        AppLogStore.info("SUB", "Subscription loading cancelled by user")
+        refreshJob?.cancel()
+    }
+
     fun refreshServers(autoCheckPriority: Boolean = false) {
         if (_uiState.value.isLoading || _uiState.value.isResolvingCountries) return
         refreshGeneration++
+        refreshCancelledByUser = false
         cancelAllTests()
         lastRefreshStartedMs = System.currentTimeMillis()
         AppLogStore.info("SUB", "Refreshing subscription...")
@@ -1396,88 +1447,342 @@ class MainViewModel(
                     fetchError = null
                 )
             }
-            val maxRetries = SubscriptionRepository.MAX_EMPTY_SUB_RETRIES
-            var lastParsed: com.example.model.SubscriptionParseResult? = null
-            var failedError: Throwable? = null
-            for (attempt in 0..maxRetries) {
-                val result = repository.fetchAndParseSubscription()
-                if (result.isFailure) {
-                    failedError = result.exceptionOrNull()
-                    break
+            var parsedForCancellation: com.example.model.SubscriptionParseResult? = null
+            var latestStreamedServers: List<ServerConfig> = emptyList()
+            var latestStreamedCache: Map<String, String> = hostCountryCache
+            var latestStreamedLatencies: Map<String, LatencyResult>? = null
+
+            try {
+                val maxRetries = SubscriptionRepository.MAX_EMPTY_SUB_RETRIES
+                var lastParsed: com.example.model.SubscriptionParseResult? = null
+                var failedError: Throwable? = null
+                for (attempt in 0..maxRetries) {
+                    val result = repository.fetchAndParseSubscription()
+                    if (result.isFailure) {
+                        failedError = result.exceptionOrNull()
+                        break
+                    }
+                    val parsed = result.getOrThrow()
+                    lastParsed = parsed
+                    AppLogStore.info("SUB", "Loaded ${parsed.servers.size} configs (errors=${parsed.errors.size})")
+                    if (parsed.servers.isNotEmpty()) {
+                        failedError = null
+                        break
+                    }
+                    if (attempt < maxRetries) {
+                        val delayMs = SubscriptionRepository.emptySubBackoffDelayMs(attempt)
+                        val lCtx = localizedContext()
+                        AppLogStore.warn(
+                            "SUB",
+                            "Loaded 0 configs (attempt ${attempt + 1}/$maxRetries), backoff retry in ${delayMs}ms"
+                        )
+                        _uiState.update {
+                            it.copy(
+                                actionMessage = lCtx.getString(
+                                    R.string.sub_empty_retry_message,
+                                    (delayMs / 1000L).coerceAtLeast(1L),
+                                    attempt + 1,
+                                    maxRetries
+                                ),
+                                isActionSuccess = false
+                            )
+                        }
+                        delay(delayMs)
+                    }
                 }
-                val parsed = result.getOrThrow()
-                lastParsed = parsed
-                AppLogStore.info("SUB", "Loaded ${parsed.servers.size} configs (errors=${parsed.errors.size})")
-                if (parsed.servers.isNotEmpty()) {
-                    failedError = null
-                    break
-                }
-                if (attempt < maxRetries) {
-                    val delayMs = SubscriptionRepository.emptySubBackoffDelayMs(attempt)
+
+                if (failedError != null) {
                     val lCtx = localizedContext()
-                    AppLogStore.warn(
-                        "SUB",
-                        "Loaded 0 configs (attempt ${attempt + 1}/$maxRetries), backoff retry in ${delayMs}ms"
-                    )
+                    val errMsg = localizeRepositoryError(failedError, lCtx)
+                    AppLogStore.error("SUB", "Refresh failed: $errMsg")
                     _uiState.update {
                         it.copy(
-                            actionMessage = lCtx.getString(
-                                R.string.sub_empty_retry_message,
-                                (delayMs / 1000L).coerceAtLeast(1L),
-                                attempt + 1,
-                                maxRetries
-                            ),
-                            isActionSuccess = false
+                            isLoading = false,
+                            isResolvingCountries = false,
+                            countryResolutionProgress = 0,
+                            countryResolutionTotal = 0,
+                            fetchError = lCtx.getString(
+                                R.string.error_fetch_failed,
+                                errMsg
+                            )
                         )
                     }
-                    delay(delayMs)
-                }
-            }
-
-            if (failedError != null) {
-                val lCtx = localizedContext()
-                val errMsg = localizeRepositoryError(failedError, lCtx)
-                AppLogStore.error("SUB", "Refresh failed: $errMsg")
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        isResolvingCountries = false,
-                        fetchError = lCtx.getString(
-                            R.string.error_fetch_failed,
-                            errMsg
-                        )
+                    if (autoCheckPriority && _uiState.value.servers.isNotEmpty()) {
+                        checkPriorityServerOnEntry()
+                    }
+                } else if (lastParsed != null) {
+                    parsedForCancellation = lastParsed
+                    applyLoadedSubscriptionResult(
+                        parsed = lastParsed,
+                        autoCheckPriority = autoCheckPriority,
+                        preserveUpdatedAt = false,
+                        successBanner = null,
+                        onStreamUpdate = { streamedServers, streamedCache, streamedLatencies ->
+                            latestStreamedServers = streamedServers
+                            latestStreamedCache = streamedCache
+                            latestStreamedLatencies = streamedLatencies
+                        }
                     )
                 }
-                if (autoCheckPriority && _uiState.value.servers.isNotEmpty()) {
-                    checkPriorityServerOnEntry()
+            } catch (ce: CancellationException) {
+                if (!refreshCancelledByUser) throw ce
+                withContext(NonCancellable) {
+                    handleUserCancelledRefresh(
+                        parsed = parsedForCancellation,
+                        streamedServers = latestStreamedServers,
+                        streamedCache = latestStreamedCache,
+                        streamedLatencies = latestStreamedLatencies
+                    )
                 }
-            } else if (lastParsed != null) {
-                applyLoadedSubscriptionResult(
-                    parsed = lastParsed,
-                    autoCheckPriority = autoCheckPriority,
-                    preserveUpdatedAt = false,
-                    successBanner = null
-                )
             }
         }
+    }
+
+    private suspend fun handleUserCancelledRefresh(
+        parsed: com.example.model.SubscriptionParseResult?,
+        streamedServers: List<ServerConfig>,
+        streamedCache: Map<String, String>,
+        streamedLatencies: Map<String, LatencyResult>?
+    ) {
+        if (parsed == null) {
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    isResolvingCountries = false,
+                    countryResolutionProgress = 0,
+                    countryResolutionTotal = 0
+                )
+            }
+            return
+        }
+        hostCountryCache = streamedCache
+        countryCacheNeedsRevalidation = false
+        repository.saveCountryCache(streamedCache)
+        repository.saveCachedServers(streamedServers, parsed.repoUpdatedAtText)
+        commitResolvedServersState(
+            resolvedServers = streamedServers,
+            resolvedCache = streamedCache,
+            resolvedLatencies = streamedLatencies,
+            parsed = parsed,
+            autoCheckPriority = false,
+            preserveUpdatedAt = false,
+            successBanner = null,
+            isSuccessBannerPositive = true,
+            triggerPostLoadChecks = false
+        )
     }
 
     private suspend fun applyLoadedSubscriptionResult(
         parsed: com.example.model.SubscriptionParseResult,
         autoCheckPriority: Boolean,
         preserveUpdatedAt: Boolean,
-        successBanner: String?
+        successBanner: String?,
+        onStreamUpdate: (List<ServerConfig>, Map<String, String>, Map<String, LatencyResult>?) -> Unit = { _, _, _ -> }
     ) {
+        val totalConfigs = parsed.servers.size
         _uiState.update {
             it.copy(
                 isLoading = false,
                 isResolvingCountries = true,
                 countryResolutionProgress = 0,
-                countryResolutionTotal = parsed.servers.size.coerceAtLeast(1)
+                countryResolutionTotal = totalConfigs
             )
         }
 
         val currentLang = _uiState.value.appLanguage
+        val activeConn = _uiState.value.connectionState
+        val shouldHealthCheckFirst = !preserveUpdatedAt &&
+            activeConn !is VpnConnectionState.Connected &&
+            activeConn !is VpnConnectionState.Connecting &&
+            latencyTester.isLiveHealthCheckAvailable() &&
+            parsed.servers.isNotEmpty()
+
+        if (shouldHealthCheckFirst) {
+            val serverById = parsed.servers.associateBy { it.id }
+            val workingChannel = Channel<Pair<ServerConfig, LatencyResult.Success>>(Channel.UNLIMITED)
+            val processedCounter = AtomicInteger(0)
+            val deadCounter = AtomicInteger(0)
+            val streamLock = Any()
+            val streamedWorking = ArrayList<ServerConfig>(totalConfigs)
+            val streamedLatencies = LinkedHashMap<String, LatencyResult>()
+            var streamedCache: Map<String, String> = hostCountryCache
+            val revalidatedHosts = java.util.Collections.synchronizedSet(HashSet<String>())
+            var lastPartialUiEmitMs = 0L
+            var lastEmittedSignature: Pair<Int, Int>? = null
+            val countryForceRevalidation = countryCacheNeedsRevalidation
+
+            fun emitLiveHealthProgress(force: Boolean = false) {
+                val nowMs = System.nanoTime() / 1_000_000L
+                val snapshotServers: List<ServerConfig>
+                val snapshotCache: Map<String, String>
+                val snapshotLatencies: Map<String, LatencyResult>
+                val progressNow = processedCounter.get().coerceAtMost(totalConfigs)
+                val shouldEmit: Boolean
+                synchronized(streamLock) {
+                    snapshotServers = arrangeServers(
+                        servers = streamedWorking.toList(),
+                        pinnedServerId = null,
+                        latencies = streamedLatencies,
+                        sortByLatency = streamedLatencies.isNotEmpty()
+                    )
+                    snapshotCache = streamedCache
+                    snapshotLatencies = streamedLatencies.toMap()
+                    val sig = progressNow to snapshotServers.size
+                    val prev = lastEmittedSignature
+                    shouldEmit = force ||
+                        prev == null ||
+                        (prev.second == 0 && snapshotServers.isNotEmpty()) ||
+                        progressNow >= totalConfigs ||
+                        (sig != prev && nowMs - lastPartialUiEmitMs >= 100L)
+                    if (shouldEmit) {
+                        lastPartialUiEmitMs = nowMs
+                        lastEmittedSignature = sig
+                    }
+                }
+                onStreamUpdate(snapshotServers, snapshotCache, snapshotLatencies)
+                if (shouldEmit) {
+                    applyStreamingPartialState(
+                        partialServers = snapshotServers,
+                        partialCache = snapshotCache,
+                        partialLatencies = snapshotLatencies,
+                        progressCount = progressNow,
+                        parsed = parsed,
+                        totalConfigs = totalConfigs
+                    )
+                }
+            }
+
+            coroutineScope {
+                val countryConsumerJob = launch {
+                    val countrySem = kotlinx.coroutines.sync.Semaphore(8)
+                    val hostMutexes = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.sync.Mutex>()
+                    coroutineScope {
+                        while (true) {
+                            val (origServer, latency) = workingChannel.receiveCatching().getOrNull() ?: break
+                            launch {
+                                countrySem.withPermit {
+                                    currentCoroutineContext().ensureActive()
+                                    val hostKey = origServer.host.trim().lowercase(Locale.ROOT)
+                                    val hostMutex = hostMutexes.computeIfAbsent(hostKey) {
+                                        kotlinx.coroutines.sync.Mutex()
+                                    }
+                                    val resolvedPair = hostMutex.withLock {
+                                        currentCoroutineContext().ensureActive()
+                                        val needsForce = countryForceRevalidation &&
+                                            hostKey.isNotBlank() &&
+                                            hostKey !in revalidatedHosts
+                                        val cacheBefore = synchronized(streamLock) { streamedCache }
+                                        val singleRes = countryResolver.resolveCountries(
+                                            servers = listOf(origServer),
+                                            existingCache = cacheBefore,
+                                            language = currentLang,
+                                            forceRefresh = needsForce
+                                        )
+                                        if (needsForce) {
+                                            revalidatedHosts.add(hostKey)
+                                        }
+                                        val resolvedSrv = singleRes.servers.firstOrNull() ?: origServer
+                                        resolvedSrv to singleRes.hostCountryCache
+                                    }
+                                    val (resolvedSrv, resolvedCacheDelta) = resolvedPair
+                                    val hadPreviousWorking: Boolean
+                                    synchronized(streamLock) {
+                                        hadPreviousWorking = streamedWorking.isNotEmpty()
+                                        streamedCache = streamedCache + resolvedCacheDelta
+                                        streamedWorking.add(resolvedSrv)
+                                        streamedLatencies[resolvedSrv.id] = latency
+                                    }
+                                    processedCounter.incrementAndGet()
+                                    emitLiveHealthProgress(force = !hadPreviousWorking)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                try {
+                    latencyTester.testServers(
+                        servers = parsed.servers,
+                        concurrentTests = _uiState.value.concurrentTestsCount,
+                        testUrl = _uiState.value.pingCheckUrl,
+                        onServerStarted = {},
+                        onServerFinished = { serverId, result ->
+                            val srv = serverById[serverId] ?: return@testServers
+                            if (result is LatencyResult.Success) {
+                                workingChannel.trySend(srv to result)
+                            } else {
+                                deadCounter.incrementAndGet()
+                                val prog = processedCounter.incrementAndGet().coerceAtMost(totalConfigs)
+                                val nowMs = System.nanoTime() / 1_000_000L
+                                val shouldUpdateDeadProgress = synchronized(streamLock) {
+                                    val prev = lastEmittedSignature
+                                    val ok = prev == null || prog >= totalConfigs || nowMs - lastPartialUiEmitMs >= 100L
+                                    if (ok) {
+                                        lastPartialUiEmitMs = nowMs
+                                        lastEmittedSignature = prog to streamedWorking.size
+                                    }
+                                    ok
+                                }
+                                if (shouldUpdateDeadProgress) {
+                                    _uiState.update { st ->
+                                        st.copy(
+                                            countryResolutionProgress = maxOf(st.countryResolutionProgress, prog),
+                                            countryResolutionTotal = totalConfigs
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    )
+                } finally {
+                    workingChannel.close()
+                }
+                countryConsumerJob.join()
+            }
+
+            val finalServers = arrangeServers(
+                servers = streamedWorking.toList(),
+                pinnedServerId = null,
+                latencies = streamedLatencies,
+                sortByLatency = streamedLatencies.isNotEmpty()
+            )
+            val finalCache = streamedCache
+            val finalLatencies = streamedLatencies.toMap()
+            hostCountryCache = finalCache
+            countryCacheNeedsRevalidation = false
+            repository.saveCountryCache(finalCache)
+            repository.saveCachedServers(finalServers, parsed.repoUpdatedAtText)
+            val slowUris = finalServers.mapNotNull { srv ->
+                val res = finalLatencies[srv.id]
+                if (res is LatencyResult.Success && ServerLatencyTester.isSlowLatency(res.latencyMs)) {
+                    srv.rawUri
+                } else {
+                    null
+                }
+            }
+            ServerLatencyTester.saveSlowWorkingFile(getApplication(), slowUris)
+
+            val deadCount = deadCounter.get()
+            val workingCount = finalServers.size
+            AppLogStore.info("SUB", "Health-check refresh done: working=$workingCount, deadRemoved=$deadCount")
+            val lCtx = localizedContext()
+            val summaryBanner = successBanner ?: lCtx.getString(R.string.msg_test_all_summary, workingCount, deadCount)
+            commitResolvedServersState(
+                resolvedServers = finalServers,
+                resolvedCache = finalCache,
+                resolvedLatencies = finalLatencies,
+                parsed = parsed,
+                autoCheckPriority = false,
+                preserveUpdatedAt = preserveUpdatedAt,
+                successBanner = summaryBanner,
+                isSuccessBannerPositive = successBanner != null || workingCount > 0,
+                triggerPostLoadChecks = false
+            )
+            return
+        }
+
+        var lastPartialUiEmitMs = 0L
+        var lastPartialEmittedCount = -1
         val resolution = countryResolver.resolveCountries(
             servers = parsed.servers,
             existingCache = hostCountryCache,
@@ -1490,38 +1795,163 @@ class MainViewModel(
                         countryResolutionTotal = total
                     )
                 }
+            },
+            onPartialResult = { partial ->
+                onStreamUpdate(partial.servers, partial.hostCountryCache, null)
+                val nowMs = System.nanoTime() / 1_000_000L
+                val shouldEmitUi = lastPartialEmittedCount < 0 ||
+                    (lastPartialEmittedCount == 0 && partial.servers.isNotEmpty()) ||
+                    partial.servers.size >= totalConfigs ||
+                    (partial.servers.size != lastPartialEmittedCount && nowMs - lastPartialUiEmitMs >= 100L)
+                if (shouldEmitUi) {
+                    lastPartialUiEmitMs = nowMs
+                    lastPartialEmittedCount = partial.servers.size
+                    applyStreamingPartialState(
+                        partialServers = partial.servers,
+                        partialCache = partial.hostCountryCache,
+                        partialLatencies = null,
+                        progressCount = partial.servers.size,
+                        parsed = parsed,
+                        totalConfigs = totalConfigs
+                    )
+                }
             }
         )
         hostCountryCache = resolution.hostCountryCache
         countryCacheNeedsRevalidation = false
         repository.saveCountryCache(hostCountryCache)
 
+        commitResolvedServersState(
+            resolvedServers = resolution.servers,
+            resolvedCache = resolution.hostCountryCache,
+            resolvedLatencies = null,
+            parsed = parsed,
+            autoCheckPriority = autoCheckPriority,
+            preserveUpdatedAt = preserveUpdatedAt,
+            successBanner = successBanner,
+            isSuccessBannerPositive = true,
+            triggerPostLoadChecks = true
+        )
+    }
+
+    private fun applyStreamingPartialState(
+        partialServers: List<ServerConfig>,
+        partialCache: Map<String, String>,
+        partialLatencies: Map<String, LatencyResult>?,
+        progressCount: Int,
+        parsed: com.example.model.SubscriptionParseResult,
+        totalConfigs: Int
+    ) {
         val stateBefore = _uiState.value
+        val currentLang = stateBefore.appLanguage
+        val activeRaw = activeConnectionServer()
+        val activeNamed = activeRaw?.let { active ->
+            CountryResolver.applyCachedCountries(
+                listOf(active),
+                partialCache,
+                currentLang
+            ).firstOrNull() ?: active
+        }
+        val mergedStreamed = if (activeNamed != null && partialServers.none { it.id == activeNamed.id }) {
+            listOf(activeNamed) + partialServers
+        } else {
+            partialServers
+        }
+        allLoadedServers = mergedStreamed
+        _uiState.update { state ->
+            val visibleStreamed = CountryResolver.filterOutExcludedCountries(
+                servers = mergedStreamed,
+                hostCountryCache = partialCache,
+                excludedCountryCodes = state.excludedCountryCodes
+            )
+            val nextLatencies = if (partialLatencies != null) {
+                val activeLat = activeNamed?.let { state.latencies[it.id] }
+                if (activeNamed != null && activeLat != null && activeNamed.id !in partialLatencies) {
+                    partialLatencies + (activeNamed.id to activeLat)
+                } else {
+                    partialLatencies
+                }
+            } else {
+                state.latencies
+            }
+            val nextSel = activeNamed?.id?.takeIf { id -> visibleStreamed.any { it.id == id } }
+                ?: state.selectedServerId?.takeIf { id -> visibleStreamed.any { it.id == id } }
+                ?: visibleStreamed.firstOrNull()?.id
+            sanitizeFilters(
+                state.copy(
+                    isLoading = false,
+                    isResolvingCountries = true,
+                    countryResolutionProgress = maxOf(
+                        state.countryResolutionProgress,
+                        progressCount.coerceAtMost(totalConfigs)
+                    ),
+                    countryResolutionTotal = totalConfigs,
+                    servers = visibleStreamed,
+                    latencies = nextLatencies,
+                    isSortedByLatency = nextLatencies.values.any { it is LatencyResult.Success },
+                    parseErrors = parsed.errors,
+                    ignoredCommentCount = parsed.ignoredCommentCount,
+                    repoUpdatedAtText = parsed.repoUpdatedAtText ?: state.repoUpdatedAtText,
+                    headerComments = parsed.headerComments,
+                    selectedServerId = nextSel,
+                    availableExclusionCountries = buildAvailableExclusionCountries(
+                        servers = mergedStreamed,
+                        hostCountryCache = partialCache,
+                        excludedCountryCodes = state.excludedCountryCodes,
+                        language = state.appLanguage
+                    )
+                )
+            )
+        }
+    }
+
+    private suspend fun commitResolvedServersState(
+        resolvedServers: List<ServerConfig>,
+        resolvedCache: Map<String, String>,
+        resolvedLatencies: Map<String, LatencyResult>?,
+        parsed: com.example.model.SubscriptionParseResult,
+        autoCheckPriority: Boolean,
+        preserveUpdatedAt: Boolean,
+        successBanner: String?,
+        isSuccessBannerPositive: Boolean,
+        triggerPostLoadChecks: Boolean
+    ) {
+        val stateBefore = _uiState.value
+        val currentLang = stateBefore.appLanguage
         val (allArranged, visibleArranged, activeServer, resolvedLastId, nextSelected) =
             withContext(Dispatchers.Default) {
-                val countryNamedServers = resolution.servers
                 val activeServerRaw = activeConnectionServer()
                 val activeNamed = activeServerRaw?.let { active ->
                     CountryResolver.applyCachedCountries(
                         listOf(active),
-                        hostCountryCache,
+                        resolvedCache,
                         currentLang
                     ).firstOrNull() ?: active
                 }
                 val matchedLast = resolveMatchingServerId(
-                    servers = countryNamedServers,
+                    servers = resolvedServers,
                     preferredId = stateBefore.lastConnectedServerId,
                     preferredUri = lastConnectedRawUri
                 )
 
-                val mergedServers = if (activeNamed != null && countryNamedServers.none { it.id == activeNamed.id }) {
-                    listOf(activeNamed) + countryNamedServers
+                val mergedServers = if (activeNamed != null && resolvedServers.none { it.id == activeNamed.id }) {
+                    listOf(activeNamed) + resolvedServers
                 } else {
-                    countryNamedServers
+                    resolvedServers
                 }
 
                 val validIds = mergedServers.map { it.id }.toSet()
-                val keptLatencies = stateBefore.latencies.filterKeys { it in validIds }
+                val keptLatencies = if (resolvedLatencies != null) {
+                    val base = resolvedLatencies.filterKeys { it in validIds }
+                    val activeLat = activeNamed?.let { stateBefore.latencies[it.id] }
+                    if (activeNamed != null && activeLat != null && activeNamed.id !in base) {
+                        base + (activeNamed.id to activeLat)
+                    } else {
+                        base
+                    }
+                } else {
+                    stateBefore.latencies.filterKeys { it in validIds }
+                }
                 val hasKeptPings = keptLatencies.values.any { it is LatencyResult.Success }
                 val allPinnedId = activeNamed?.id ?: matchedLast
                 val sortedAll = arrangeServers(
@@ -1533,7 +1963,7 @@ class MainViewModel(
 
                 val visibleFiltered = CountryResolver.filterOutExcludedCountries(
                     servers = sortedAll,
-                    hostCountryCache = hostCountryCache,
+                    hostCountryCache = resolvedCache,
                     excludedCountryCodes = stateBefore.excludedCountryCodes
                 )
                 val visiblePinnedId = (activeNamed?.id ?: matchedLast)
@@ -1555,7 +1985,17 @@ class MainViewModel(
 
         allLoadedServers = allArranged
         val validIdsAfterRefresh = allArranged.map { it.id }.toSet()
-        val keptLatenciesAfterRefresh = stateBefore.latencies.filterKeys { it in validIdsAfterRefresh }
+        val keptLatenciesAfterRefresh = if (resolvedLatencies != null) {
+            val base = resolvedLatencies.filterKeys { it in validIdsAfterRefresh }
+            val activeLat = activeServer?.let { stateBefore.latencies[it.id] }
+            if (activeServer != null && activeLat != null && activeServer.id !in base) {
+                base + (activeServer.id to activeLat)
+            } else {
+                base
+            }
+        } else {
+            stateBefore.latencies.filterKeys { it in validIdsAfterRefresh }
+        }
         if (nextSelected != null) {
             repository.saveSelectedServerId(nextSelected)
         }
@@ -1567,17 +2007,23 @@ class MainViewModel(
             } else {
                 CountryResolver.filterOutExcludedCountries(
                     servers = allArranged,
-                    hostCountryCache = hostCountryCache,
+                    hostCountryCache = resolvedCache,
                     excludedCountryCodes = it.excludedCountryCodes
                 )
             }
             val selForState = nextSelected?.takeIf { id -> visibleForState.any { s -> s.id == id } }
                 ?: visibleForState.firstOrNull()?.id
-            val mergedRefreshLatencies = keptLatenciesAfterRefresh + it.latencies.filterKeys { k -> k in validIdsAfterRefresh }
+            val mergedRefreshLatencies = if (resolvedLatencies != null) {
+                keptLatenciesAfterRefresh
+            } else {
+                keptLatenciesAfterRefresh + it.latencies.filterKeys { k -> k in validIdsAfterRefresh }
+            }
             sanitizeFilters(
                 it.copy(
                     isLoading = false,
                     isResolvingCountries = false,
+                    countryResolutionProgress = 0,
+                    countryResolutionTotal = 0,
                     servers = visibleForState,
                     latencies = mergedRefreshLatencies,
                     parseErrors = parsed.errors,
@@ -1592,12 +2038,12 @@ class MainViewModel(
                     lastConnectedServerId = resolvedLastId ?: it.lastConnectedServerId,
                     fetchError = null,
                     actionMessage = successBanner ?: it.actionMessage,
-                    isActionSuccess = if (successBanner != null) true else it.isActionSuccess,
+                    isActionSuccess = if (successBanner != null) isSuccessBannerPositive else it.isActionSuccess,
                     lastUpdatedMs = System.currentTimeMillis(),
                     isSortedByLatency = mergedRefreshLatencies.values.any { r -> r is LatencyResult.Success },
                     availableExclusionCountries = buildAvailableExclusionCountries(
                         servers = allArranged,
-                        hostCountryCache = hostCountryCache,
+                        hostCountryCache = resolvedCache,
                         excludedCountryCodes = it.excludedCountryCodes,
                         language = it.appLanguage
                     )
@@ -1605,6 +2051,7 @@ class MainViewModel(
             )
         }
 
+        if (!triggerPostLoadChecks) return
         val cs = _uiState.value.connectionState
         if (_uiState.value.autoTestAfterUpdate &&
             cs !is VpnConnectionState.Connected &&
@@ -2128,18 +2575,28 @@ class MainViewModel(
         }
     }
 
+    private fun maybeCheckAppUpdateAfterEntry() {
+        val state = _uiState.value
+        if (!state.isPinStateResolved || !state.isUserAgreementResolved || !state.isUserAgreementAccepted) return
+        if (state.isPinEnabled && !state.isAppUnlocked) return
+        checkForAppUpdate(silent = true)
+    }
+
     fun checkForAppUpdate(silent: Boolean = false) {
-        if (_uiState.value.isCheckingAppUpdate) return
+        if (appUpdateCheckJob?.isActive == true) {
+            if (silent) return
+            appUpdateCheckJob?.cancel()
+        }
         if (!silent) {
             _uiState.update {
                 it.copy(
+                    isCheckingAppUpdate = true,
                     manualUpdateStatusMessage = null,
                     manualUpdateStatusSeq = 0L
                 )
             }
         }
-        viewModelScope.launch {
-            _uiState.update { it.copy(isCheckingAppUpdate = true) }
+        appUpdateCheckJob = viewModelScope.launch {
             val result = appUpdateRepository.checkLatestRelease(forceRefresh = !silent)
             val lCtx = localizedContext()
             result.onSuccess { release ->
@@ -2150,17 +2607,16 @@ class MainViewModel(
                 }
                 _uiState.update { state ->
                     state.copy(
-                        isCheckingAppUpdate = false,
+                        isCheckingAppUpdate = if (!silent) false else state.isCheckingAppUpdate,
                         availableAppUpdate = release,
                         showAppUpdateDialog = if (!silent && release != null) true else state.showAppUpdateDialog,
-                        actionMessage = noUpdateMsg ?: state.actionMessage,
-                        isActionSuccess = if (noUpdateMsg != null) true else state.isActionSuccess,
                         manualUpdateStatusMessage = if (!silent) noUpdateMsg else state.manualUpdateStatusMessage,
                         manualUpdateStatusSeq = if (noUpdateMsg != null) state.manualUpdateStatusSeq + 1L else state.manualUpdateStatusSeq
                     )
                 }
             }.onFailure { err ->
-                val reason = err.message ?: err.javaClass.simpleName
+                val lCtx = localizedContext()
+                val reason = localizeRepositoryError(err, lCtx)
                 val failMsg = if (!silent) {
                     lCtx.getString(R.string.app_update_check_failed, reason)
                 } else {
@@ -2168,9 +2624,7 @@ class MainViewModel(
                 }
                 _uiState.update { state ->
                     state.copy(
-                        isCheckingAppUpdate = false,
-                        actionMessage = failMsg ?: state.actionMessage,
-                        isActionSuccess = if (failMsg != null) false else state.isActionSuccess,
+                        isCheckingAppUpdate = if (!silent) false else state.isCheckingAppUpdate,
                         manualUpdateStatusMessage = if (!silent) failMsg else state.manualUpdateStatusMessage,
                         manualUpdateStatusSeq = if (failMsg != null) state.manualUpdateStatusSeq + 1L else state.manualUpdateStatusSeq
                     )
@@ -2219,8 +2673,9 @@ class MainViewModel(
                     it.copy(appUpdateDownloadState = AppUpdateDownloadState.ReadyToInstall(file, release))
                 }
             }.onFailure { err ->
+                val localizedReason = localizeRepositoryError(err, localizedContext())
                 _uiState.update {
-                    it.copy(appUpdateDownloadState = AppUpdateDownloadState.Error(err.message ?: "download error"))
+                    it.copy(appUpdateDownloadState = AppUpdateDownloadState.Error(localizedReason))
                 }
             }
         }
@@ -2531,6 +2986,7 @@ class MainViewModel(
         val ok = PinSecurityManager.verifyPin(pin, currentPinHash)
         if (ok) {
             _uiState.update { it.copy(isAppUnlocked = true) }
+            maybeCheckAppUpdateAfterEntry()
         }
         return ok
     }

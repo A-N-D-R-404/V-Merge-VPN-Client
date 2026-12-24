@@ -22,11 +22,17 @@ import com.example.model.VpnAppRoutingMode
 import com.example.parser.ShareLinkParser
 import com.example.xray.ServerLatencyTester
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.CacheControl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -61,14 +67,72 @@ class SubscriptionRepository(
 ) {
     companion object {
         const val SUBSCRIPTION_URL =
-            "https://raw.githubusercontent.com/A-N-D-R-404/V-Merge.github.io/refs/heads/main/output/all_working.txt"
+            "https://raw.githubusercontent.com/A-N-D-R-404/V-Merge.github.io/refs/heads/main/scripts/sources.txt"
         const val COUNTRY_CACHE_VERSION = 2
         const val MAX_EMPTY_SUB_RETRIES = 5
+        private const val MAX_CONCURRENT_SOURCE_FETCHES = 6
         val EMPTY_SUB_BACKOFF_DELAYS_MS = longArrayOf(1_000L, 2_000L, 4_000L, 8_000L, 16_000L, 30_000L)
 
         internal fun emptySubBackoffDelayMs(attemptIndex: Int): Long {
             val safeIdx = attemptIndex.coerceAtLeast(0)
             return EMPTY_SUB_BACKOFF_DELAYS_MS.getOrElse(safeIdx) { EMPTY_SUB_BACKOFF_DELAYS_MS.last() }
+        }
+
+        internal fun parseSourceUrls(
+            rawText: String,
+            excludeUrl: String? = null
+        ): List<String> = extractSourceUrlsAndRemaining(rawText, excludeUrl).first
+
+        internal fun extractSourceUrlsAndRemaining(
+            rawText: String,
+            excludeUrl: String? = null
+        ): Pair<List<String>, String> {
+            val normalizedExclude = excludeUrl?.trim()?.toHttpUrlOrNull()
+                ?.newBuilder()?.fragment(null)?.build()?.toString()
+                ?: excludeUrl?.trim()
+            val urls = linkedSetOf<String>()
+            val remaining = mutableListOf<String>()
+
+            rawText.trimStart('\uFEFF').lines().forEach { rawLine ->
+                val trimmed = rawLine.trim()
+                if (trimmed.isEmpty() ||
+                    trimmed.startsWith("//") ||
+                    trimmed.startsWith(";")
+                ) {
+                    return@forEach
+                }
+                if (trimmed.startsWith("#")) {
+                    remaining.add(rawLine)
+                    return@forEach
+                }
+
+                val candidate = trimmed
+                    .replace(Regex("""\s+(#|//|;).*$"""), "")
+                    .trim()
+                val isHttpScheme = candidate.startsWith("https://", ignoreCase = true) ||
+                    candidate.startsWith("http://", ignoreCase = true)
+                val authority = if (isHttpScheme) {
+                    candidate.substringAfter("://").substringBefore('/').substringBefore('?')
+                } else {
+                    ""
+                }
+                val parsedUrl = if (isHttpScheme && !authority.contains('@')) {
+                    candidate.toHttpUrlOrNull()
+                } else {
+                    null
+                }
+
+                if (parsedUrl != null) {
+                    val normalizedUrl = parsedUrl.newBuilder().fragment(null).build().toString()
+                    if (normalizedExclude == null || normalizedUrl != normalizedExclude) {
+                        urls.add(normalizedUrl)
+                    }
+                } else {
+                    remaining.add(rawLine)
+                }
+            }
+
+            return urls.toList() to remaining.joinToString("\n")
         }
 
         private val KEY_CACHED_RAW_TEXT = stringPreferencesKey("cached_raw_text")
@@ -279,6 +343,13 @@ class SubscriptionRepository(
         }
     }
 
+    private data class SourceFetchOutcome(
+        val url: String,
+        val parsed: SubscriptionParseResult?,
+        val lastModifiedHeader: String?,
+        val error: Throwable?
+    )
+
     suspend fun fetchAndParseSubscription(
         subscriptionUrl: String = SUBSCRIPTION_URL
     ): Result<SubscriptionParseResult> = withContext(Dispatchers.IO) {
@@ -295,26 +366,127 @@ class SubscriptionRepository(
             }
 
             val visitedUrls = java.util.Collections.synchronizedSet(linkedSetOf(subscriptionUrl))
-            val parsed = parseBodyResolvingHappUrls(response.body, sourceClient, visitedUrls)
-            val finalServers = deduplicateServers(parsed.servers)
-            val resolvedRepoUpdate = parsed.repoUpdatedAtText
+            val preparedTop = ShareLinkParser.prepareTextPayload(response.body)
+            val isJsonPayload = preparedTop.trim().let { it.startsWith("{") || it.startsWith("[") }
+            val (sourceUrls, remainingBody) = if (isJsonPayload) {
+                emptyList<String>() to preparedTop
+            } else {
+                extractSourceUrlsAndRemaining(preparedTop, excludeUrl = subscriptionUrl)
+            }
+
+            val baseParsed = if (remainingBody.lines().any { line ->
+                    val t = line.trim()
+                    t.isNotEmpty() && !t.startsWith("#") && !t.startsWith("//") && !t.startsWith(";")
+                } || sourceUrls.isEmpty()
+            ) {
+                parseBodyResolvingHappUrls(remainingBody, sourceClient, visitedUrls)
+            } else {
+                val commentRes = ShareLinkParser.parseSubscriptionText(remainingBody)
+                SubscriptionParseResult(
+                    servers = emptyList(),
+                    errors = emptyList(),
+                    ignoredCommentCount = commentRes.ignoredCommentCount,
+                    repoUpdatedAtText = commentRes.repoUpdatedAtText,
+                    headerComments = commentRes.headerComments
+                )
+            }
+
+            val allServers = baseParsed.servers.toMutableList()
+            val allErrors = baseParsed.errors.toMutableList()
+            val allHeaders = baseParsed.headerComments.toMutableList()
+            var totalComments = baseParsed.ignoredCommentCount
+            var resolvedRepoUpdate = baseParsed.repoUpdatedAtText
+            var latestSourceLastModified: String? = null
+
+            if (sourceUrls.isNotEmpty()) {
+                AppLogStore.info("SUB", "Loaded ${sourceUrls.size} source URLs from index")
+                val semaphore = Semaphore(MAX_CONCURRENT_SOURCE_FETCHES)
+                val outcomes = coroutineScope {
+                    sourceUrls.map { srcUrl ->
+                        async {
+                            if (!visitedUrls.add(srcUrl)) {
+                                return@async null
+                            }
+                            semaphore.withPermit {
+                                runCatching {
+                                    val srcResponse = fetchUrlBody(srcUrl, sourceClient)
+                                    val parsedSource = if (srcResponse.body.isBlank()) {
+                                        AppLogStore.warn("SUB", "Empty body from source ($srcUrl)")
+                                        SubscriptionParseResult(
+                                            servers = emptyList(),
+                                            errors = emptyList(),
+                                            ignoredCommentCount = 0,
+                                            repoUpdatedAtText = null,
+                                            headerComments = emptyList()
+                                        )
+                                    } else {
+                                        parseBodyResolvingHappUrls(srcResponse.body, sourceClient, visitedUrls)
+                                    }
+                                    SourceFetchOutcome(
+                                        url = srcUrl,
+                                        parsed = parsedSource,
+                                        lastModifiedHeader = srcResponse.lastModifiedHeader,
+                                        error = null
+                                    )
+                                }.getOrElse { err ->
+                                    AppLogStore.warn("SUB", "Source failed ($srcUrl): ${err.message}")
+                                    SourceFetchOutcome(
+                                        url = srcUrl,
+                                        parsed = null,
+                                        lastModifiedHeader = null,
+                                        error = err
+                                    )
+                                }
+                            }
+                        }
+                    }.awaitAll().filterNotNull()
+                }
+
+                val succeededCount = outcomes.count { it.error == null }
+                val firstFailure = outcomes.firstOrNull { it.error != null }?.error
+                if (succeededCount == 0 && allServers.isEmpty() && firstFailure != null) {
+                    throw firstFailure
+                }
+
+                for (outcome in outcomes) {
+                    val parsedSrc = outcome.parsed ?: continue
+                    allServers.addAll(parsedSrc.servers)
+                    totalComments += parsedSrc.ignoredCommentCount
+                    if (resolvedRepoUpdate.isNullOrBlank()) {
+                        resolvedRepoUpdate = parsedSrc.repoUpdatedAtText
+                    }
+                    if (latestSourceLastModified.isNullOrBlank()) {
+                        latestSourceLastModified = outcome.lastModifiedHeader
+                    }
+                    if (allHeaders.size < 12) {
+                        allHeaders.addAll(parsedSrc.headerComments.take(12 - allHeaders.size))
+                    }
+                    if (allErrors.size < 25) {
+                        allErrors.addAll(parsedSrc.errors.take(25 - allErrors.size))
+                    }
+                }
+            }
+
+            val finalServers = deduplicateServers(allServers)
+            val finalRepoUpdate = resolvedRepoUpdate
                 ?: formatHttpTimestamp(response.lastModifiedHeader)
+                ?: formatHttpTimestamp(latestSourceLastModified)
             val now = System.currentTimeMillis()
 
             context.vpnPrefsDataStore.edit { prefs ->
                 prefs[KEY_CACHED_RAW_TEXT] = finalServers.joinToString("\n") { it.rawUri }
                 prefs[KEY_LAST_UPDATED_MS] = now
-                if (!resolvedRepoUpdate.isNullOrBlank()) {
-                    prefs[KEY_REPO_UPDATED_AT] = resolvedRepoUpdate
+                if (!finalRepoUpdate.isNullOrBlank()) {
+                    prefs[KEY_REPO_UPDATED_AT] = finalRepoUpdate
                 }
             }
 
             SubscriptionParseResult(
                 servers = finalServers,
-                errors = parsed.errors.take(25),
-                ignoredCommentCount = parsed.ignoredCommentCount,
-                repoUpdatedAtText = resolvedRepoUpdate,
-                headerComments = parsed.headerComments.take(12)
+                errors = allErrors.take(25),
+                ignoredCommentCount = totalComments,
+                repoUpdatedAtText = finalRepoUpdate,
+                headerComments = allHeaders.take(12)
             )
         }
     }
@@ -396,6 +568,19 @@ class SubscriptionRepository(
             repoUpdatedAtText = repoUpdated,
             headerComments = allHeaders
         )
+    }
+
+    suspend fun saveCachedServers(
+        servers: List<ServerConfig>,
+        repoUpdatedAtText: String? = null
+    ) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[KEY_CACHED_RAW_TEXT] = servers.joinToString("\n") { it.rawUri }
+            prefs[KEY_LAST_UPDATED_MS] = System.currentTimeMillis()
+            if (!repoUpdatedAtText.isNullOrBlank()) {
+                prefs[KEY_REPO_UPDATED_AT] = repoUpdatedAtText
+            }
+        }
     }
 
     suspend fun saveSelectedServerId(serverId: String) {

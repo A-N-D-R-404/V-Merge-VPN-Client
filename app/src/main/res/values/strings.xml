@@ -72,8 +72,8 @@
     <string name="label_sorted_by_ping">Fastest to slowest</string>
     <string name="label_servers_list_header">Server list</string>
     <string name="label_loading_configs">Loading configs…</string>
-    <string name="label_resolving_countries">Detecting server countries…</string>
-    <string name="label_resolving_countries_progress">Detecting countries: %1$d of %2$d</string>
+    <string name="label_resolving_countries">Loading configs…</string>
+    <string name="label_resolving_countries_progress">Loaded %1$d of %2$d</string>
     <string name="msg_test_all_summary">Test finished: %1$d working, %2$d broken removed.</string>
     <string name="msg_test_all_none_working_kept">None of the %1$d servers responded (Timeout). List kept — check your internet or try again later.</string>
     <string name="msg_removed_broken">Removed broken profiles: %1$d.</string>
@@ -350,4 +350,13 @@
     <string name="app_update_check_failed">Update check failed: %1$s</string>
     <string name="app_update_download_failed">APK download failed: %1$s</string>
     <string name="app_update_unknown_sources_hint">Allow installing unknown apps for V-Merge, then tap Update again.</string>
+    <string name="error_empty_ru_adlist_response">Empty response from RU AdList sources</string>
+    <string name="error_empty_ru_adlist_rules">No valid domain rules parsed from RU AdList</string>
+    <string name="error_empty_apk_response_body">Empty APK response body</string>
+    <string name="error_invalid_downloaded_apk">Downloaded file is not a valid APK</string>
+    <string name="error_invalid_apk_file_details">Invalid APK file: %1$s</string>
+    <string name="error_blocked_untrusted_apk_url">Blocked untrusted APK URL: %1$s</string>
+    <string name="error_redirected_untrusted_host">Redirected to untrusted host: %1$s</string>
+    <string name="error_downloaded_apk_too_small">Downloaded APK is too small (%1$s)</string>
+    <string name="error_apk_download_generic">Download error</string>
 </resources>

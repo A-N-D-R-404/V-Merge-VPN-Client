@@ -72,8 +72,8 @@
     <string name="label_sorted_by_ping">От лучшего к худшему</string>
     <string name="label_servers_list_header">Список конфигов</string>
     <string name="label_loading_configs">Загрузка конфигов…</string>
-    <string name="label_resolving_countries">Определение стран серверов…</string>
-    <string name="label_resolving_countries_progress">Определение стран: %1$d из %2$d</string>
+    <string name="label_resolving_countries">Загрузка конфигов…</string>
+    <string name="label_resolving_countries_progress">Загружено %1$d из %2$d</string>
     <string name="msg_test_all_summary">Проверка завершена: рабочих — %1$d, удалено нерабочих — %2$d.</string>
     <string name="msg_test_all_none_working_kept">Ни один из %1$d серверов не ответил (таймаут). Список сохранён — проверьте интернет или повторите позже.</string>
     <string name="msg_removed_broken">Удалено нерабочих профилей: %1$d.</string>
@@ -329,8 +329,8 @@
     <string name="settings_logs_cleared">Лог очищен</string>
     <string name="action_copy_logs">Скопировать</string>
     <string name="action_clear_logs">Очистить</string>
-    <string name="label_latency_ms_fast">%1$d мс · fast</string>
-    <string name="label_latency_ms_slow">%1$d мс · slow</string>
+    <string name="label_latency_ms_fast">%1$d мс · быстрый</string>
+    <string name="label_latency_ms_slow">%1$d мс · медленный</string>
     <string name="error_vless_without_encryption_skip">Конфиг пропущен: VLESS без TLS/шифрования на публичном IP (%1$s) запрещён в новой версии Xray-core. Выберите сервер с TLS или Reality.</string>
     <string name="sub_empty_retry_message">Подписка вернула 0 конфигов. Повторная попытка через %1$d с (%2$d/%3$d)…</string>
     <string name="app_update_banner_title">Доступно обновление v%1$s (у вас %2$s)</string>
@@ -350,4 +350,13 @@
     <string name="app_update_check_failed">Не удалось проверить обновления: %1$s</string>
     <string name="app_update_download_failed">Ошибка загрузки APK: %1$s</string>
     <string name="app_update_unknown_sources_hint">Разрешите установку из неизвестных источников для V-Merge и нажмите «Обновить» ещё раз.</string>
+    <string name="error_empty_ru_adlist_response">Пустой ответ от источников RU AdList</string>
+    <string name="error_empty_ru_adlist_rules">Не найдено корректных доменных правил в RU AdList</string>
+    <string name="error_empty_apk_response_body">Пустой ответ при загрузке APK</string>
+    <string name="error_invalid_downloaded_apk">Скачанный файл не является корректным APK</string>
+    <string name="error_invalid_apk_file_details">Некорректный APK-файл: %1$s</string>
+    <string name="error_blocked_untrusted_apk_url">Заблокирован недоверенный адрес APK: %1$s</string>
+    <string name="error_redirected_untrusted_host">Перенаправление на недоверенный хост: %1$s</string>
+    <string name="error_downloaded_apk_too_small">Размер скачанного APK слишком мал (%1$s)</string>
+    <string name="error_apk_download_generic">Ошибка загрузки</string>
 </resources>

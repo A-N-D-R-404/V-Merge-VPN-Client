@@ -1440,7 +1440,7 @@ object ShareLinkParser {
             val ch = cleaned[i]
             val value = if (ch.code in 0..127) BASE64_DECODE_TABLE[ch.code] else -1
             if (value < 0) {
-                throw IllegalArgumentException("Invalid Base64 character: $ch")
+                throw IllegalArgumentException("Некорректный символ Base64: $ch")
             }
             buffer = (buffer shl 6) or value
             bits += 6
