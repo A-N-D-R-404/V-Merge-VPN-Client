@@ -4045,4 +4045,68 @@ class ExampleRobolectricTest {
     assertEquals("example.com", com.example.parser.ShareLinkParser.decodeVmessJson(urlEncoded).getString("add"))
     assertEquals("test~node?", com.example.parser.ShareLinkParser.decodeVmessJson(urlSafeNoPad).getString("ps"))
   }
+
+  @Test
+  fun `SpeedTestRunner uses smooth 500ms window, 0_10 alpha, 0_15 max step, and 10x60ms cooldown`() {
+    assertEquals(500L, com.example.xray.SpeedTestRunner.SPEED_WINDOW_MS)
+    assertEquals(0.10, com.example.xray.SpeedTestRunner.SMOOTHING_ALPHA, 1e-6)
+    assertEquals(0.15, com.example.xray.SpeedTestRunner.MAX_RELATIVE_STEP, 1e-6)
+    assertEquals(10, com.example.xray.SpeedTestRunner.COOLDOWN_STEPS)
+    assertEquals(60L, com.example.xray.SpeedTestRunner.COOLDOWN_STEP_MS)
+    assertEquals(0.7, com.example.xray.SpeedTestRunner.COOLDOWN_DECAY, 1e-6)
+
+    val step1 = com.example.xray.SpeedTestRunner.smoothStep(0.0, 15.0)
+    assertEquals(7.5, step1, 1e-6)
+
+    // Converges smoothly toward 15 Mbps without stalling at ~5 Mbps
+    var s = step1
+    repeat(15) { s = com.example.xray.SpeedTestRunner.smoothStep(s, 15.0) }
+    assertTrue("Expected smooth convergence near 15 Mbps, got $s", s in 12.5..15.0)
+
+    val stepCapped = com.example.xray.SpeedTestRunner.smoothStep(100.0, 500.0)
+    assertEquals(118.75, stepCapped, 1e-6)
+  }
+
+  @Test
+  fun `SpeedTestDialog renders live animated speed and preserves download upload result tiles`() {
+    val server = ServerConfig("s1", "Нидерланды", VpnProtocol.VLESS, "1.1.1.1", 443, "vless://1", "1")
+    val stateHolder = androidx.compose.runtime.mutableStateOf(
+      com.example.model.SpeedTestState(
+        phase = com.example.model.SpeedTestPhase.DOWNLOAD,
+        pingMs = 42L,
+        downloadMbps = 85.4,
+        uploadMbps = 31.2,
+        currentSpeedMbps = 64.5,
+        progress = 0.5f
+      )
+    )
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        com.example.ui.SpeedTestDialog(
+          server = server,
+          state = stateHolder.value,
+          onStart = {},
+          onStop = {},
+          onDismiss = {}
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("speed_test_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("speed_test_gauge_value").assertIsDisplayed()
+
+    stateHolder.value = stateHolder.value.copy(
+      phase = com.example.model.SpeedTestPhase.COMPLETED,
+      currentSpeedMbps = 0.0,
+      progress = 1f
+    )
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("speed_test_ping_tile").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("speed_test_download_tile").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("speed_test_upload_tile").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText("85.4").assertExists()
+    composeTestRule.onNodeWithText("31.2").assertExists()
+    composeTestRule.onNodeWithText("42").assertExists()
+  }
 }

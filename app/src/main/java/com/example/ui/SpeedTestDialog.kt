@@ -109,21 +109,15 @@ fun SpeedTestDialog(
     onDismiss: () -> Unit
 ) {
     val colors = GhTheme.colors
-    val targetGaugeFraction = when (state.phase) {
+    val targetSpeedMbps = when (state.phase) {
         SpeedTestPhase.DOWNLOAD,
-        SpeedTestPhase.UPLOAD -> speedToGaugeFraction(state.currentSpeedMbps)
+        SpeedTestPhase.UPLOAD -> state.currentSpeedMbps.toFloat().coerceAtLeast(0f)
         else -> 0f
     }
-    val gaugeAnimDuration = when (state.phase) {
-        SpeedTestPhase.COMPLETED,
-        SpeedTestPhase.ERROR,
-        SpeedTestPhase.IDLE -> 600
-        else -> 280
-    }
-    val animatedFractionState = animateFloatAsState(
-        targetValue = targetGaugeFraction,
-        animationSpec = tween(durationMillis = gaugeAnimDuration, easing = FastOutSlowInEasing),
-        label = "speedGaugeSweep"
+    val animatedSpeed by animateFloatAsState(
+        targetValue = targetSpeedMbps,
+        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+        label = "animatedSpeed"
     )
     val animatedProgressState = animateFloatAsState(
         targetValue = state.progress.coerceIn(0.03f, 1f),
@@ -225,7 +219,7 @@ fun SpeedTestDialog(
                         contentAlignment = Alignment.Center
                     ) {
                         SpeedGaugeCanvas(
-                            fractionProvider = { animatedFractionState.value },
+                            fractionProvider = { speedToGaugeFraction(animatedSpeed.toDouble()) },
                             activeColor = activeArcColor,
                             trackColor = colors.surfaceElevated,
                             tickColor = colors.textSecondary.copy(alpha = 0.45f),
@@ -245,7 +239,9 @@ fun SpeedTestDialog(
                                 SpeedTestPhase.PING -> state.pingMs?.toString() ?: "…"
                                 SpeedTestPhase.ERROR -> "—"
                                 SpeedTestPhase.IDLE -> "0"
-                                else -> formatSpeedMbps(state.currentSpeedMbps)
+                                SpeedTestPhase.DOWNLOAD,
+                                SpeedTestPhase.UPLOAD -> formatSpeedMbps(animatedSpeed.toDouble())
+                                SpeedTestPhase.COMPLETED -> formatSpeedMbps(animatedSpeed.toDouble())
                             }
                             val displayUnit = when (state.phase) {
                                 SpeedTestPhase.PING -> unitMs
