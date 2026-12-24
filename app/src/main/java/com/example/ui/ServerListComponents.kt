@@ -80,10 +80,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.model.AppLanguage
 import com.example.model.GeoPack
 import com.example.model.LatencyResult
-import com.example.model.ParseError
 import com.example.model.ServerConfig
 import com.example.model.VpnConnectionState
 import com.example.model.VpnProtocol
@@ -371,10 +369,59 @@ internal fun ServerFilterBar(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HealthCountChipsRow(
+    workingCount: Int,
+    brokenCount: Int,
+    workingTag: String,
+    brokenTag: String
+) {
+    val colors = GhTheme.colors
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = colors.blueAccent.copy(alpha = 0.14f),
+            border = BorderStroke(1.dp, colors.blueAccent.copy(alpha = 0.35f)),
+            modifier = Modifier.testTag(workingTag)
+        ) {
+            Text(
+                text = stringResource(R.string.label_working_count, workingCount),
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.blueAccent,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+            )
+        }
+        Surface(
+            shape = CircleShape,
+            color = colors.redSubtle,
+            border = BorderStroke(1.dp, colors.red.copy(alpha = 0.35f)),
+            modifier = Modifier.testTag(brokenTag)
+        ) {
+            Text(
+                text = stringResource(R.string.label_broken_count, brokenCount),
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.red,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+            )
+        }
+    }
+}
+
 @Composable
 internal fun TestAllProgressBanner(
     completed: Int,
-    total: Int
+    total: Int,
+    workingCount: Int = 0,
+    brokenCount: Int = 0
 ) {
     val colors = GhTheme.colors
     val progress = if (total > 0) (completed.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
@@ -382,7 +429,9 @@ internal fun TestAllProgressBanner(
         shape = RoundedCornerShape(18.dp),
         color = colors.surface,
         border = BorderStroke(1.dp, colors.border),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("test_all_progress_banner")
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -409,6 +458,12 @@ internal fun TestAllProgressBanner(
                     softWrap = false
                 )
             }
+            HealthCountChipsRow(
+                workingCount = workingCount,
+                brokenCount = brokenCount,
+                workingTag = "testing_working_count",
+                brokenTag = "testing_broken_count"
+            )
             LinearProgressIndicator(
                 progress = { progress },
                 modifier = Modifier
@@ -562,6 +617,14 @@ internal fun CountryResolutionBanner(
                         softWrap = false
                     )
                 }
+            }
+            if (hasProgress) {
+                HealthCountChipsRow(
+                    workingCount = uiState.refreshWorkingCount,
+                    brokenCount = uiState.refreshBrokenCount,
+                    workingTag = "country_working_count",
+                    brokenTag = "country_broken_count"
+                )
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1138,8 +1201,6 @@ internal fun SelectionActionBar(
 @Composable
 internal fun StatusBanners(
     uiState: MainUiState,
-    showInvalidDetails: Boolean,
-    onToggleInvalidDetails: () -> Unit,
     onRefresh: () -> Unit,
     onDismissFetchError: () -> Unit,
     onClearActionMessage: () -> Unit,
@@ -1441,157 +1502,6 @@ internal fun StatusBanners(
                 }
             }
         }
-
-        if (uiState.parseErrors.isNotEmpty()) {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = colors.yellowSubtle,
-                border = BorderStroke(1.dp, colors.yellow.copy(alpha = 0.4f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("invalid_configs_banner")
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                        val fontScale = LocalDensity.current.fontScale
-                        val stackToggle = maxWidth < 290.dp || fontScale >= 1.25f
-
-                        val detailsButton: @Composable () -> Unit = {
-                            TextButton(
-                                onClick = onToggleInvalidDetails,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("toggle_invalid_details_button")
-                            ) {
-                                Text(
-                                    text = stringResource(
-                                        if (showInvalidDetails) R.string.label_hide_details
-                                        else R.string.label_show_details
-                                    ),
-                                    color = colors.textEmphasis,
-                                    maxLines = 2
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Icon(
-                                    imageVector = if (showInvalidDetails) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                    contentDescription = null,
-                                    tint = colors.textEmphasis,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-
-                        if (stackToggle) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.WarningAmber,
-                                        contentDescription = null,
-                                        tint = colors.yellow,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = stringResource(
-                                            R.string.label_invalid_configs_warning,
-                                            uiState.parseErrors.size
-                                        ),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = colors.yellow,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    contentAlignment = Alignment.CenterEnd
-                                ) {
-                                    detailsButton()
-                                }
-                            }
-                        } else {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.WarningAmber,
-                                    contentDescription = null,
-                                    tint = colors.yellow,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = stringResource(
-                                        R.string.label_invalid_configs_warning,
-                                        uiState.parseErrors.size
-                                    ),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = colors.yellow,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                detailsButton()
-                            }
-                        }
-                    }
-
-                    AnimatedVisibility(
-                        visible = showInvalidDetails,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(top = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            uiState.parseErrors.take(15).forEach { error ->
-                                ParseErrorRow(error = error, language = uiState.appLanguage)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ParseErrorRow(
-    error: ParseError,
-    language: AppLanguage
-) {
-    val colors = GhTheme.colors
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(colors.surface)
-            .border(1.dp, colors.border, RoundedCornerShape(14.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        Text(
-            text = stringResource(R.string.label_line_number, error.lineNumber),
-            style = MaterialTheme.typography.labelMedium,
-            color = colors.yellow
-        )
-        Text(
-            text = error.localizedReason(language),
-            style = MaterialTheme.typography.bodyMedium,
-            color = colors.textPrimary
-        )
-        Text(
-            text = error.rawPreview,
-            style = MaterialTheme.typography.labelSmall,
-            color = colors.textSecondary,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }
 

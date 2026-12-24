@@ -228,6 +228,7 @@ class ServerLatencyTester(
         concurrentTests: Int = DEFAULT_CONCURRENT_TESTS,
         testUrl: String = DEFAULT_TEST_URL,
         maxConcurrentEngines: Int = DEFAULT_CONCURRENT_ENGINES,
+        suppressRawNameInLogs: Boolean = false,
         onServerStarted: (String) -> Unit,
         onServerFinished: (String, LatencyResult) -> Unit
     ) = withContext(Dispatchers.IO) {
@@ -277,10 +278,19 @@ class ServerLatencyTester(
                     semaphore = Semaphore(batchSize),
                     budget = budget,
                     testUrl = testUrl,
+                    suppressRawNameInLogs = suppressRawNameInLogs,
                     onServerStarted = onServerStarted,
                     onServerFinished = onServerFinished
                 )
             }
+        }
+    }
+
+    private fun safeServerLogLabel(server: ServerConfig, suppressRawNameInLogs: Boolean): String {
+        return if (suppressRawNameInLogs) {
+            "${server.protocol.displayName} (${server.host}:${server.port})"
+        } else {
+            server.name
         }
     }
 
@@ -290,6 +300,7 @@ class ServerLatencyTester(
         semaphore: Semaphore,
         budget: AdaptiveEngineBudget,
         testUrl: String,
+        suppressRawNameInLogs: Boolean,
         onServerStarted: (String) -> Unit,
         onServerFinished: (String, LatencyResult) -> Unit
     ) {
@@ -297,13 +308,14 @@ class ServerLatencyTester(
 
         val validServers = mutableListOf<ServerConfig>()
         for (server in batch) {
+            val safeLabel = safeServerLogLabel(server, suppressRawNameInLogs)
             if (XrayConfigBuilder.isInsecureVlessDisallowed(server)) {
                 AppLogStore.info(
                     "PING",
-                    "SKIP (vless without encryption): ${server.name} (${server.host}:${server.port})"
+                    "SKIP (vless without encryption): $safeLabel"
                 )
                 runCatching {
-                    Log.i(TAG, "SKIP (vless without encryption): ${server.name} (${server.host}:${server.port})")
+                    Log.i(TAG, "SKIP (vless without encryption): $safeLabel")
                 }
                 onServerStarted(server.id)
                 onServerFinished(server.id, LatencyResult.Timeout)
@@ -315,7 +327,7 @@ class ServerLatencyTester(
             } else {
                 AppLogStore.warn(
                     "PING",
-                    "SKIP (invalid outbound): ${server.name} (${buildResult.exceptionOrNull()?.message ?: "build error"})"
+                    "SKIP (invalid outbound): $safeLabel (${buildResult.exceptionOrNull()?.message ?: "build error"})"
                 )
                 onServerStarted(server.id)
                 onServerFinished(server.id, LatencyResult.Timeout)
@@ -326,7 +338,12 @@ class ServerLatencyTester(
         if (validServers.size == 1) {
             val server = validServers.first()
             onServerStarted(server.id)
-            val res = testSingleServerLocked(server, testUrl, budget)
+            val res = testSingleServerLocked(
+                server = server,
+                testUrl = testUrl,
+                budget = budget,
+                suppressRawNameInLogs = suppressRawNameInLogs
+            )
             onServerFinished(server.id, res)
             return
         }
@@ -337,7 +354,12 @@ class ServerLatencyTester(
             budget.recordInfraFailure("unable to allocate ${validServers.size} free ports")
             for (server in validServers) {
                 onServerStarted(server.id)
-                val res = testSingleServerLocked(server, testUrl, budget)
+                val res = testSingleServerLocked(
+                    server = server,
+                    testUrl = testUrl,
+                    budget = budget,
+                    suppressRawNameInLogs = suppressRawNameInLogs
+                )
                 onServerFinished(server.id, res)
             }
             return
@@ -351,8 +373,8 @@ class ServerLatencyTester(
         if (batchJson == null) {
             LibXrayBridge.releasePorts(ports)
             val mid = validServers.size / 2
-            runBatchWithBisect(validServers.take(mid), datDir, semaphore, budget, testUrl, onServerStarted, onServerFinished)
-            runBatchWithBisect(validServers.drop(mid), datDir, semaphore, budget, testUrl, onServerStarted, onServerFinished)
+            runBatchWithBisect(validServers.take(mid), datDir, semaphore, budget, testUrl, suppressRawNameInLogs, onServerStarted, onServerFinished)
+            runBatchWithBisect(validServers.drop(mid), datDir, semaphore, budget, testUrl, suppressRawNameInLogs, onServerStarted, onServerFinished)
             return
         }
 
@@ -381,9 +403,10 @@ class ServerLatencyTester(
                                 val result = if (ready) {
                                     measureHttpThroughSocks5(
                                         socksPort = port,
-                                        serverName = server.name,
+                                        serverName = safeServerLogLabel(server, suppressRawNameInLogs),
                                         testUrl = testUrl,
-                                        budget = budget
+                                        budget = budget,
+                                        suppressPingSuccessLog = suppressRawNameInLogs
                                     )
                                 } else {
                                     LatencyResult.Timeout
@@ -404,8 +427,8 @@ class ServerLatencyTester(
 
         if (shouldBisect) {
             val mid = validServers.size / 2
-            runBatchWithBisect(validServers.take(mid), datDir, semaphore, budget, testUrl, onServerStarted, onServerFinished)
-            runBatchWithBisect(validServers.drop(mid), datDir, semaphore, budget, testUrl, onServerStarted, onServerFinished)
+            runBatchWithBisect(validServers.take(mid), datDir, semaphore, budget, testUrl, suppressRawNameInLogs, onServerStarted, onServerFinished)
+            runBatchWithBisect(validServers.drop(mid), datDir, semaphore, budget, testUrl, suppressRawNameInLogs, onServerStarted, onServerFinished)
         }
     }
 
@@ -436,15 +459,17 @@ class ServerLatencyTester(
     private suspend fun testSingleServerLocked(
         server: ServerConfig,
         testUrl: String = DEFAULT_TEST_URL,
-        budget: AdaptiveEngineBudget? = null
+        budget: AdaptiveEngineBudget? = null,
+        suppressRawNameInLogs: Boolean = false
     ): LatencyResult {
+        val safeLabel = safeServerLogLabel(server, suppressRawNameInLogs)
         if (XrayConfigBuilder.isInsecureVlessDisallowed(server)) {
             AppLogStore.info(
                 "PING",
-                "SKIP (vless without encryption): ${server.name} (${server.host}:${server.port})"
+                "SKIP (vless without encryption): $safeLabel"
             )
             runCatching {
-                Log.i(TAG, "SKIP (vless without encryption): ${server.name} (${server.host}:${server.port})")
+                Log.i(TAG, "SKIP (vless without encryption): $safeLabel")
             }
             return LatencyResult.Timeout
         }
@@ -462,7 +487,7 @@ class ServerLatencyTester(
             val startResult = LibXrayBridge.startXrayFromJson(datDir, xrayJson)
             if (!startResult.success) {
                 runCatching {
-                    Log.w(TAG, "Single test Xray start failed for ${server.name}: ${startResult.error}")
+                    Log.w(TAG, "Single test Xray start failed for $safeLabel: ${startResult.error}")
                 }
                 if (isInfraFailureMessage(startResult.error)) {
                     budget?.recordInfraFailure(startResult.error)
@@ -472,15 +497,21 @@ class ServerLatencyTester(
 
             if (!waitForLocalPort(socksPort)) {
                 runCatching {
-                    Log.w(TAG, "Local SOCKS5 port $socksPort did not open in time for ${server.name}")
+                    Log.w(TAG, "Local SOCKS5 port $socksPort did not open in time for $safeLabel")
                 }
                 return LatencyResult.Timeout
             }
-            measureHttpThroughSocks5(socksPort, server.name, testUrl, budget)
+            measureHttpThroughSocks5(
+                socksPort = socksPort,
+                serverName = safeLabel,
+                testUrl = testUrl,
+                budget = budget,
+                suppressPingSuccessLog = suppressRawNameInLogs
+            )
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            runCatching { Log.w(TAG, "Latency test error for ${server.name}: ${e.message}") }
+            runCatching { Log.w(TAG, "Latency test error for $safeLabel: ${e.message}") }
             if (isInfraFailureMessage(e.message)) {
                 budget?.recordInfraFailure(e.message)
             }
@@ -547,7 +578,8 @@ class ServerLatencyTester(
         serverName: String,
         testUrl: String = DEFAULT_TEST_URL,
         budget: AdaptiveEngineBudget? = null,
-        recheckFast: Boolean = true
+        recheckFast: Boolean = true,
+        suppressPingSuccessLog: Boolean = false
     ): LatencyResult {
         // Real-delay check: full TLS/Reality handshake + HTTP GET through the SOCKS5 outbound.
         val client = buildSocks5Client(socksPort)
@@ -556,7 +588,8 @@ class ServerLatencyTester(
             url = testUrl,
             label = serverName,
             budget = budget,
-            recheckFast = recheckFast
+            recheckFast = recheckFast,
+            suppressPingSuccessLog = suppressPingSuccessLog
         )
     }
 
@@ -565,7 +598,8 @@ class ServerLatencyTester(
         url: String,
         label: String,
         budget: AdaptiveEngineBudget? = null,
-        recheckFast: Boolean = true
+        recheckFast: Boolean = true,
+        suppressPingSuccessLog: Boolean = false
     ): LatencyResult {
         val trimmed = url.trim()
         val targetUrl = if (trimmed.isEmpty()) DEFAULT_TEST_URL else normalizeTestUrl(trimmed)
@@ -595,7 +629,7 @@ class ServerLatencyTester(
                 }
                 budget?.recordSuccess()
                 val labelClass = classifyLatency(finalLatency)
-                if (recheckFast && labelClass != "OK") {
+                if (recheckFast && labelClass != "OK" && !suppressPingSuccessLog) {
                     AppLogStore.info("PING", "$labelClass ${finalLatency}ms: $label")
                 }
                 LatencyResult.Success(finalLatency)

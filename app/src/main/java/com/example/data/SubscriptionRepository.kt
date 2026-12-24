@@ -159,6 +159,7 @@ class SubscriptionRepository(
         private val KEY_REMOVE_DEAD_CONNECTED = booleanPreferencesKey("remove_dead_connected_config")
         private val KEY_USER_AGREEMENT_ACCEPTED = booleanPreferencesKey("user_agreement_accepted")
         private val KEY_LATENCY_CACHE_JSON = stringPreferencesKey("server_latency_cache_json")
+        private val KEY_RU_RESTRICTION_MONITOR_ENABLED = booleanPreferencesKey("ru_restriction_monitor_enabled")
 
         private fun defaultOkHttpClient(): OkHttpClient =
             OkHttpClient.Builder()
@@ -319,6 +320,11 @@ class SubscriptionRepository(
             prefs[KEY_USER_AGREEMENT_ACCEPTED] ?: false
         }.distinctUntilChanged()
 
+    val ruRestrictionMonitorEnabledFlow: Flow<Boolean> =
+        context.vpnPrefsDataStore.data.map { prefs ->
+            prefs[KEY_RU_RESTRICTION_MONITOR_ENABLED] ?: false
+        }.distinctUntilChanged()
+
     private data class HttpBodyResult(
         val body: String,
         val lastModifiedHeader: String?
@@ -332,8 +338,9 @@ class SubscriptionRepository(
             .header("User-Agent", "VMergeVPN-Android/1.0")
             .build()
 
+        val logTarget = if (url == SUBSCRIPTION_URL) "ссылка на источник" else url
         return client.newCall(request).execute().use { response ->
-            AppLogStore.info("SUB", "HTTP ${response.code} ${response.message.orEmpty().trim()} ($url)".trim())
+            AppLogStore.info("SUB", "HTTP ${response.code} ${response.message.orEmpty().trim()} ($logTarget)".trim())
             if (!response.isSuccessful) {
                 throw IOException("HTTP ${response.code}: ${response.message}")
             }
@@ -729,6 +736,12 @@ class SubscriptionRepository(
     suspend fun saveUserAgreementAccepted(accepted: Boolean) {
         context.vpnPrefsDataStore.edit { prefs ->
             prefs[KEY_USER_AGREEMENT_ACCEPTED] = accepted
+        }
+    }
+
+    suspend fun saveRuRestrictionMonitorEnabled(enabled: Boolean) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[KEY_RU_RESTRICTION_MONITOR_ENABLED] = enabled
         }
     }
 

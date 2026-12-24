@@ -19,6 +19,7 @@ import com.example.data.InstalledAppsRepository
 import com.example.data.NetworkStatusHelper
 import com.example.data.OnlinePresenceRepository
 import com.example.data.PinSecurityManager
+import com.example.data.RuRestrictionChecker
 import com.example.data.SubscriptionRepository
 import com.example.model.AppLanguage
 import com.example.model.AppThemeMode
@@ -27,6 +28,8 @@ import com.example.model.ConnectivityIssue
 import com.example.model.GeoRoutingRule
 import com.example.model.LatencyResult
 import com.example.model.ParseError
+import com.example.model.RuRestrictionState
+import com.example.model.RuRestrictionStatus
 import com.example.model.ServerConfig
 import com.example.model.SubscriptionUpdatePreferences
 import com.example.model.VpnAppRoutingMode
@@ -88,6 +91,8 @@ data class MainUiState(
     val isTestingAll: Boolean = false,
     val testingProgressCount: Int = 0,
     val testingTotalCount: Int = 0,
+    val testingWorkingCount: Int = 0,
+    val testingBrokenCount: Int = 0,
     val isSortedByLatency: Boolean = false,
     val routingMode: VpnAppRoutingMode = VpnAppRoutingMode.ALL_APPS,
     val allowedPackages: Set<String> = emptySet(),
@@ -116,6 +121,8 @@ data class MainUiState(
     val isResolvingCountries: Boolean = false,
     val countryResolutionProgress: Int = 0,
     val countryResolutionTotal: Int = 0,
+    val refreshWorkingCount: Int = 0,
+    val refreshBrokenCount: Int = 0,
     val pendingConnectionServerUri: String? = null,
     val awaitingSystemConsent: Boolean = false,
     val geoPrefs: GeoPreferencesState = GeoPreferencesState(),
@@ -130,7 +137,8 @@ data class MainUiState(
     val showAppUpdateDialog: Boolean = false,
     val unknownSourcesHintVisible: Boolean = false,
     val manualUpdateStatusMessage: String? = null,
-    val manualUpdateStatusSeq: Long = 0L
+    val manualUpdateStatusSeq: Long = 0L,
+    val ruRestrictionState: RuRestrictionState = RuRestrictionState()
 ) {
     val visibleServers: List<ServerConfig>
         get() = if (excludedCountryCodes.isEmpty()) {
@@ -256,7 +264,9 @@ class MainViewModel(
     private val onlinePresenceRepository: OnlinePresenceRepository =
         OnlinePresenceRepository(),
     private val appUpdateRepository: AppUpdateRepository =
-        AppUpdateRepository(application.applicationContext)
+        AppUpdateRepository(application.applicationContext),
+    private val ruRestrictionChecker: RuRestrictionChecker =
+        RuRestrictionChecker()
 ) : AndroidViewModel(application) {
 
     constructor(application: Application) : this(
@@ -267,7 +277,8 @@ class MainViewModel(
         countryResolver = CountryResolver(),
         geoFilesRepository = GeoFilesRepository(application.applicationContext),
         onlinePresenceRepository = OnlinePresenceRepository(),
-        appUpdateRepository = AppUpdateRepository(application.applicationContext)
+        appUpdateRepository = AppUpdateRepository(application.applicationContext),
+        ruRestrictionChecker = RuRestrictionChecker()
     )
 
     private val _uiState = MutableStateFlow(
@@ -290,6 +301,10 @@ class MainViewModel(
     private var priorityCheckJob: Job? = null
     private val singleTestJobs = mutableMapOf<String, Job>()
     private var presenceJob: Job? = null
+    private var ruRestrictionJob: Job? = null
+    private var ruRestrictionSingleCheckJob: Job? = null
+    @Volatile
+    private var isForegroundForRuMonitor: Boolean = false
     private var autoRefreshJob: Job? = null
     private var appUpdateCheckJob: Job? = null
     private var appUpdateDownloadJob: Job? = null
@@ -566,6 +581,7 @@ class MainViewModel(
         observeAppLanguage()
         observePingCheckUrl()
         observeGeoPrefs()
+        observeRuRestrictionMonitor()
         loadCachedAndRefreshIfScheduled()
         checkGeoFilesUpdate()
         maybeCheckAppUpdateAfterEntry()
@@ -777,6 +793,260 @@ class MainViewModel(
                 }
                 maybeCheckAppUpdateAfterEntry()
             }
+        }
+    }
+
+    private fun observeRuRestrictionMonitor() {
+        viewModelScope.launch {
+            repository.ruRestrictionMonitorEnabledFlow.collect { enabled ->
+                _uiState.update { state ->
+                    if (!enabled) {
+                        state.copy(
+                            ruRestrictionState = RuRestrictionState(enabled = false)
+                        )
+                    } else {
+                        val current = state.ruRestrictionState
+                        state.copy(
+                            ruRestrictionState = current.copy(
+                                enabled = true,
+                                status = if (current.status == RuRestrictionStatus.IDLE) {
+                                    RuRestrictionStatus.CHECKING
+                                } else {
+                                    current.status
+                                }
+                            )
+                        )
+                    }
+                }
+                if (enabled && isForegroundForRuMonitor) {
+                    ensureRuRestrictionLoopRunning()
+                } else if (!enabled) {
+                    ruRestrictionJob?.cancel()
+                    ruRestrictionJob = null
+                    ruRestrictionSingleCheckJob?.cancel()
+                    ruRestrictionSingleCheckJob = null
+                }
+            }
+        }
+    }
+
+    fun setRuRestrictionMonitorEnabled(enabled: Boolean) {
+        if (!enabled) {
+            ruRestrictionJob?.cancel()
+            ruRestrictionJob = null
+            ruRestrictionSingleCheckJob?.cancel()
+            ruRestrictionSingleCheckJob = null
+            _uiState.update {
+                it.copy(ruRestrictionState = RuRestrictionState(enabled = false))
+            }
+        } else {
+            _uiState.update { state ->
+                state.copy(
+                    ruRestrictionState = state.ruRestrictionState.copy(
+                        enabled = true,
+                        isChecking = true,
+                        status = if (state.ruRestrictionState.sites.isEmpty()) {
+                            RuRestrictionStatus.CHECKING
+                        } else {
+                            state.ruRestrictionState.status
+                        }
+                    )
+                )
+            }
+            if (isForegroundForRuMonitor) {
+                ensureRuRestrictionLoopRunning()
+            } else {
+                checkRuRestrictionsNow()
+            }
+        }
+        viewModelScope.launch {
+            repository.saveRuRestrictionMonitorEnabled(enabled)
+        }
+    }
+
+    fun startRuRestrictionMonitoring() {
+        isForegroundForRuMonitor = true
+        if (_uiState.value.ruRestrictionState.enabled) {
+            ensureRuRestrictionLoopRunning()
+        }
+    }
+
+    fun stopRuRestrictionMonitoring() {
+        isForegroundForRuMonitor = false
+        ruRestrictionJob?.cancel()
+        ruRestrictionJob = null
+        ruRestrictionSingleCheckJob?.cancel()
+        ruRestrictionSingleCheckJob = null
+    }
+
+    fun checkRuRestrictionsNow() {
+        if (!_uiState.value.ruRestrictionState.enabled) return
+        ruRestrictionSingleCheckJob?.cancel()
+        ruRestrictionSingleCheckJob = viewModelScope.launch {
+            executeSingleRuRestrictionCheck()
+        }
+    }
+
+    private fun ensureRuRestrictionLoopRunning() {
+        if (ruRestrictionJob?.isActive == true) return
+        ruRestrictionJob = viewModelScope.launch {
+            while (isActive && _uiState.value.ruRestrictionState.enabled) {
+                executeSingleRuRestrictionCheck()
+                delay(RuRestrictionChecker.CHECK_INTERVAL_MS)
+            }
+        }
+    }
+
+    private suspend fun executeSingleRuRestrictionCheck() {
+        if (!_uiState.value.ruRestrictionState.enabled) return
+        _uiState.update { state ->
+            val current = state.ruRestrictionState
+            state.copy(
+                ruRestrictionState = current.copy(
+                    isChecking = true,
+                    status = if (current.sites.isEmpty()) RuRestrictionStatus.CHECKING else current.status
+                )
+            )
+        }
+        val (status, sites) = ruRestrictionChecker.checkNow()
+        if (!_uiState.value.ruRestrictionState.enabled) return
+        _uiState.update { state ->
+            state.copy(
+                ruRestrictionState = RuRestrictionState(
+                    enabled = true,
+                    isChecking = false,
+                    status = status,
+                    sites = sites,
+                    lastCheckedMs = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    private fun observeRuRestrictionMonitor() {
+        viewModelScope.launch {
+            repository.ruRestrictionMonitorEnabledFlow.collect { enabled ->
+                _uiState.update { state ->
+                    if (!enabled) {
+                        state.copy(
+                            ruRestrictionState = RuRestrictionState(enabled = false)
+                        )
+                    } else {
+                        val current = state.ruRestrictionState
+                        state.copy(
+                            ruRestrictionState = current.copy(
+                                enabled = true,
+                                status = if (current.status == RuRestrictionStatus.IDLE) {
+                                    RuRestrictionStatus.CHECKING
+                                } else {
+                                    current.status
+                                }
+                            )
+                        )
+                    }
+                }
+                if (enabled && isForegroundForRuMonitor) {
+                    ensureRuRestrictionLoopRunning()
+                } else if (!enabled) {
+                    ruRestrictionJob?.cancel()
+                    ruRestrictionJob = null
+                    ruRestrictionSingleCheckJob?.cancel()
+                    ruRestrictionSingleCheckJob = null
+                }
+            }
+        }
+    }
+
+    fun setRuRestrictionMonitorEnabled(enabled: Boolean) {
+        if (!enabled) {
+            ruRestrictionJob?.cancel()
+            ruRestrictionJob = null
+            ruRestrictionSingleCheckJob?.cancel()
+            ruRestrictionSingleCheckJob = null
+            _uiState.update {
+                it.copy(ruRestrictionState = RuRestrictionState(enabled = false))
+            }
+        } else {
+            _uiState.update { state ->
+                state.copy(
+                    ruRestrictionState = state.ruRestrictionState.copy(
+                        enabled = true,
+                        isChecking = true,
+                        status = if (state.ruRestrictionState.sites.isEmpty()) {
+                            RuRestrictionStatus.CHECKING
+                        } else {
+                            state.ruRestrictionState.status
+                        }
+                    )
+                )
+            }
+            if (isForegroundForRuMonitor) {
+                ensureRuRestrictionLoopRunning()
+            } else {
+                checkRuRestrictionsNow()
+            }
+        }
+        viewModelScope.launch {
+            repository.saveRuRestrictionMonitorEnabled(enabled)
+        }
+    }
+
+    fun startRuRestrictionMonitoring() {
+        isForegroundForRuMonitor = true
+        if (_uiState.value.ruRestrictionState.enabled) {
+            ensureRuRestrictionLoopRunning()
+        }
+    }
+
+    fun stopRuRestrictionMonitoring() {
+        isForegroundForRuMonitor = false
+        ruRestrictionJob?.cancel()
+        ruRestrictionJob = null
+        ruRestrictionSingleCheckJob?.cancel()
+        ruRestrictionSingleCheckJob = null
+    }
+
+    fun checkRuRestrictionsNow() {
+        if (!_uiState.value.ruRestrictionState.enabled) return
+        ruRestrictionSingleCheckJob?.cancel()
+        ruRestrictionSingleCheckJob = viewModelScope.launch {
+            executeSingleRuRestrictionCheck()
+        }
+    }
+
+    private fun ensureRuRestrictionLoopRunning() {
+        if (ruRestrictionJob?.isActive == true) return
+        ruRestrictionJob = viewModelScope.launch {
+            while (isActive && _uiState.value.ruRestrictionState.enabled) {
+                executeSingleRuRestrictionCheck()
+                delay(RuRestrictionChecker.CHECK_INTERVAL_MS)
+            }
+        }
+    }
+
+    private suspend fun executeSingleRuRestrictionCheck() {
+        if (!_uiState.value.ruRestrictionState.enabled) return
+        _uiState.update { state ->
+            val current = state.ruRestrictionState
+            state.copy(
+                ruRestrictionState = current.copy(
+                    isChecking = true,
+                    status = if (current.sites.isEmpty()) RuRestrictionStatus.CHECKING else current.status
+                )
+            )
+        }
+        val (status, sites) = ruRestrictionChecker.checkNow()
+        if (!_uiState.value.ruRestrictionState.enabled) return
+        _uiState.update { state ->
+            state.copy(
+                ruRestrictionState = RuRestrictionState(
+                    enabled = true,
+                    isChecking = false,
+                    status = status,
+                    sites = sites,
+                    lastCheckedMs = System.currentTimeMillis()
+                )
+            )
         }
     }
 
@@ -1418,6 +1688,7 @@ class MainViewModel(
         stopSpeedTest()
         stopAutoRefreshLoop()
         stopPresenceTracking(sendLeave = true)
+        stopRuRestrictionMonitoring()
         super.onCleared()
     }
 
@@ -1444,6 +1715,8 @@ class MainViewModel(
                     isResolvingCountries = false,
                     countryResolutionProgress = 0,
                     countryResolutionTotal = 0,
+                    refreshWorkingCount = 0,
+                    refreshBrokenCount = 0,
                     fetchError = null
                 )
             }
@@ -1501,6 +1774,8 @@ class MainViewModel(
                             isResolvingCountries = false,
                             countryResolutionProgress = 0,
                             countryResolutionTotal = 0,
+                            refreshWorkingCount = 0,
+                            refreshBrokenCount = 0,
                             fetchError = lCtx.getString(
                                 R.string.error_fetch_failed,
                                 errMsg
@@ -1511,6 +1786,12 @@ class MainViewModel(
                         checkPriorityServerOnEntry()
                     }
                 } else if (lastParsed != null) {
+                    if (lastParsed.errors.isNotEmpty()) {
+                        AppLogStore.warn("SUB", "Пропущено некорректных конфигов: ${lastParsed.errors.size}")
+                        lastParsed.errors.take(10).forEach { err ->
+                            AppLogStore.warn("SUB", "Строка ${err.lineNumber}: ${err.reason}")
+                        }
+                    }
                     parsedForCancellation = lastParsed
                     applyLoadedSubscriptionResult(
                         parsed = lastParsed,
@@ -1550,7 +1831,9 @@ class MainViewModel(
                     isLoading = false,
                     isResolvingCountries = false,
                     countryResolutionProgress = 0,
-                    countryResolutionTotal = 0
+                    countryResolutionTotal = 0,
+                    refreshWorkingCount = 0,
+                    refreshBrokenCount = 0
                 )
             }
             return
@@ -1585,7 +1868,9 @@ class MainViewModel(
                 isLoading = false,
                 isResolvingCountries = true,
                 countryResolutionProgress = 0,
-                countryResolutionTotal = totalConfigs
+                countryResolutionTotal = totalConfigs,
+                refreshWorkingCount = 0,
+                refreshBrokenCount = 0
             )
         }
 
@@ -1617,8 +1902,11 @@ class MainViewModel(
                 val snapshotCache: Map<String, String>
                 val snapshotLatencies: Map<String, LatencyResult>
                 val progressNow = processedCounter.get().coerceAtMost(totalConfigs)
+                val workingNow: Int
+                val deadNow = deadCounter.get()
                 val shouldEmit: Boolean
                 synchronized(streamLock) {
+                    workingNow = streamedWorking.size
                     snapshotServers = arrangeServers(
                         servers = streamedWorking.toList(),
                         pinnedServerId = null,
@@ -1647,7 +1935,9 @@ class MainViewModel(
                         partialLatencies = snapshotLatencies,
                         progressCount = progressNow,
                         parsed = parsed,
-                        totalConfigs = totalConfigs
+                        totalConfigs = totalConfigs,
+                        workingCount = workingNow,
+                        brokenCount = deadNow
                     )
                 }
             }
@@ -1685,6 +1975,10 @@ class MainViewModel(
                                         resolvedSrv to singleRes.hostCountryCache
                                     }
                                     val (resolvedSrv, resolvedCacheDelta) = resolvedPair
+                                    val latencyClass = ServerLatencyTester.classifyLatency(latency.latencyMs)
+                                    if (latencyClass != "OK") {
+                                        AppLogStore.info("PING", "$latencyClass ${latency.latencyMs}ms: ${resolvedSrv.name}")
+                                    }
                                     val hadPreviousWorking: Boolean
                                     synchronized(streamLock) {
                                         hadPreviousWorking = streamedWorking.isNotEmpty()
@@ -1705,21 +1999,24 @@ class MainViewModel(
                         servers = parsed.servers,
                         concurrentTests = _uiState.value.concurrentTestsCount,
                         testUrl = _uiState.value.pingCheckUrl,
+                        suppressRawNameInLogs = true,
                         onServerStarted = {},
                         onServerFinished = { serverId, result ->
                             val srv = serverById[serverId] ?: return@testServers
                             if (result is LatencyResult.Success) {
                                 workingChannel.trySend(srv to result)
                             } else {
-                                deadCounter.incrementAndGet()
+                                val deadNow = deadCounter.incrementAndGet()
                                 val prog = processedCounter.incrementAndGet().coerceAtMost(totalConfigs)
                                 val nowMs = System.nanoTime() / 1_000_000L
+                                val workingNow: Int
                                 val shouldUpdateDeadProgress = synchronized(streamLock) {
+                                    workingNow = streamedWorking.size
                                     val prev = lastEmittedSignature
                                     val ok = prev == null || prog >= totalConfigs || nowMs - lastPartialUiEmitMs >= 100L
                                     if (ok) {
                                         lastPartialUiEmitMs = nowMs
-                                        lastEmittedSignature = prog to streamedWorking.size
+                                        lastEmittedSignature = prog to workingNow
                                     }
                                     ok
                                 }
@@ -1727,7 +2024,9 @@ class MainViewModel(
                                     _uiState.update { st ->
                                         st.copy(
                                             countryResolutionProgress = maxOf(st.countryResolutionProgress, prog),
-                                            countryResolutionTotal = totalConfigs
+                                            countryResolutionTotal = totalConfigs,
+                                            refreshWorkingCount = workingNow,
+                                            refreshBrokenCount = deadNow
                                         )
                                     }
                                 }
@@ -1840,7 +2139,9 @@ class MainViewModel(
         partialLatencies: Map<String, LatencyResult>?,
         progressCount: Int,
         parsed: com.example.model.SubscriptionParseResult,
-        totalConfigs: Int
+        totalConfigs: Int,
+        workingCount: Int = 0,
+        brokenCount: Int = 0
     ) {
         val stateBefore = _uiState.value
         val currentLang = stateBefore.appLanguage
@@ -1886,6 +2187,8 @@ class MainViewModel(
                         progressCount.coerceAtMost(totalConfigs)
                     ),
                     countryResolutionTotal = totalConfigs,
+                    refreshWorkingCount = maxOf(state.refreshWorkingCount, workingCount),
+                    refreshBrokenCount = maxOf(state.refreshBrokenCount, brokenCount),
                     servers = visibleStreamed,
                     latencies = nextLatencies,
                     isSortedByLatency = nextLatencies.values.any { it is LatencyResult.Success },
@@ -2024,6 +2327,8 @@ class MainViewModel(
                     isResolvingCountries = false,
                     countryResolutionProgress = 0,
                     countryResolutionTotal = 0,
+                    refreshWorkingCount = 0,
+                    refreshBrokenCount = 0,
                     servers = visibleForState,
                     latencies = mergedRefreshLatencies,
                     parseErrors = parsed.errors,
@@ -2052,14 +2357,7 @@ class MainViewModel(
         }
 
         if (!triggerPostLoadChecks) return
-        val cs = _uiState.value.connectionState
-        if (_uiState.value.autoTestAfterUpdate &&
-            cs !is VpnConnectionState.Connected &&
-            cs !is VpnConnectionState.Connecting &&
-            _uiState.value.servers.isNotEmpty()
-        ) {
-            testAllServers()
-        } else if (autoCheckPriority && activeServer == null) {
+        if (autoCheckPriority && activeServer == null) {
             checkPriorityServerOnEntry()
         }
     }
@@ -2246,6 +2544,8 @@ class MainViewModel(
                     isSortedByLatency = true,
                     testingProgressCount = 0,
                     testingTotalCount = targets.size,
+                    testingWorkingCount = 0,
+                    testingBrokenCount = 0,
                     actionMessage = null
                 )
             }
@@ -2274,11 +2574,16 @@ class MainViewModel(
                         }
                     },
                     onServerFinished = { serverId, result ->
-                        if (result is LatencyResult.Success) {
+                        val workingNow = if (result is LatencyResult.Success) {
                             workingCount.incrementAndGet()
-                        } else if (result is LatencyResult.Timeout) {
-                            brokenRemovedCount.incrementAndGet()
+                        } else {
+                            workingCount.get()
+                        }
+                        val brokenNow = if (result is LatencyResult.Timeout) {
                             failedIds.add(serverId)
+                            brokenRemovedCount.incrementAndGet()
+                        } else {
+                            brokenRemovedCount.get()
                         }
 
                         val activeId = activeConnectionServer()?.id
@@ -2319,7 +2624,9 @@ class MainViewModel(
                                         selectedServerId = live.selectedServerId,
                                         lastConnectedServerId = live.lastConnectedServerId,
                                         isSortedByLatency = true,
-                                        testingProgressCount = progress
+                                        testingProgressCount = progress,
+                                        testingWorkingCount = workingNow,
+                                        testingBrokenCount = brokenNow
                                     )
                                 )
                             }
@@ -2346,6 +2653,8 @@ class MainViewModel(
                                 isTestingAll = false,
                                 testingProgressCount = 0,
                                 testingTotalCount = 0,
+                                testingWorkingCount = 0,
+                                testingBrokenCount = 0,
                                 servers = latestServers,
                                 latencies = cleanedLatencies
                             )
@@ -2388,6 +2697,8 @@ class MainViewModel(
                                 isTestingAll = false,
                                 testingProgressCount = 0,
                                 testingTotalCount = 0,
+                                testingWorkingCount = 0,
+                                testingBrokenCount = 0,
                                 servers = finalized.servers,
                                 latencies = finalized.latencies,
                                 selectedServerId = finalized.selectedServerId,
@@ -2781,6 +3092,8 @@ class MainViewModel(
                 isTestingAll = false,
                 testingProgressCount = 0,
                 testingTotalCount = 0,
+                testingWorkingCount = 0,
+                testingBrokenCount = 0,
                 latencies = cleaned
             )
         }

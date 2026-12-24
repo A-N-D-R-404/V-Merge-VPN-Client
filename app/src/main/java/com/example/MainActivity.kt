@@ -125,6 +125,7 @@ class MainActivity : ComponentActivity() {
                     LifecycleEventEffect(Lifecycle.Event.ON_START) {
                         viewModel.startPresenceTracking()
                         viewModel.startAutoRefreshLoop()
+                        viewModel.startRuRestrictionMonitoring()
                         if (!uiState.awaitingSystemConsent) {
                             viewModel.onAppForegrounded()
                         }
@@ -134,6 +135,7 @@ class MainActivity : ComponentActivity() {
                         if (!isChangingConfigurations) {
                             viewModel.stopPresenceTracking()
                             viewModel.stopAutoRefreshLoop()
+                            viewModel.stopRuRestrictionMonitoring()
                             if (!uiState.awaitingSystemConsent) {
                                 viewModel.lockAppIfPinEnabled()
                                 viewModel.applyPendingLauncherIcon()
@@ -283,7 +285,7 @@ class MainActivity : ComponentActivity() {
                             },
                             onSelectUpdateFrequency = viewModel::setAutoUpdateFrequency,
                             onToggleUpdateWifiOnly = viewModel::setUpdateWifiOnly,
-                            onToggleAutoTestAfterUpdate = viewModel::setAutoTestAfterUpdate,
+                            onToggleRuRestrictionMonitor = viewModel::setRuRestrictionMonitorEnabled,
                             onSelectConcurrentTestsCount = viewModel::setConcurrentTestsCount,
                             onToggleRemoveDeadConnected = viewModel::setRemoveDeadConnectedConfig,
                             onSelectThemeMode = viewModel::setThemeMode,
@@ -346,7 +348,8 @@ class MainActivity : ComponentActivity() {
                                 viewModel.deleteServers(deletedIds)
                             },
                             onUpdateGeoFiles = viewModel::updateGeoFiles,
-                            onOpenAppUpdate = viewModel::openAppUpdateDialog
+                            onOpenAppUpdate = viewModel::openAppUpdateDialog,
+                            onCheckRuRestrictionsNow = viewModel::checkRuRestrictionsNow
                         )
                     }
 

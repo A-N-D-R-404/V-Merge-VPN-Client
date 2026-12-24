@@ -120,7 +120,7 @@ fun SettingsScreen(
     onReconnectVpn: () -> Unit,
     onSelectUpdateFrequency: (AutoUpdateFrequency) -> Unit = {},
     onToggleUpdateWifiOnly: (Boolean) -> Unit = {},
-    onToggleAutoTestAfterUpdate: (Boolean) -> Unit = {},
+    onToggleRuRestrictionMonitor: (Boolean) -> Unit = {},
     onSelectConcurrentTestsCount: (Int) -> Unit = {},
     onToggleRemoveDeadConnected: (Boolean) -> Unit = {},
     onSelectThemeMode: (AppThemeMode) -> Unit = {},
@@ -842,14 +842,6 @@ fun SettingsScreen(
                             modifier = Modifier.testTag("update_wifi_only_card"),
                             switchTag = "update_wifi_only_switch"
                         )
-                        SwitchOptionCard(
-                            title = stringResource(R.string.settings_update_auto_test_title),
-                            description = stringResource(R.string.settings_update_auto_test_desc),
-                            checked = uiState.autoTestAfterUpdate,
-                            onCheckedChange = onToggleAutoTestAfterUpdate,
-                            modifier = Modifier.testTag("update_auto_test_card"),
-                            switchTag = "update_auto_test_switch"
-                        )
 
                         HyperOsSubSectionLabel(text = stringResource(R.string.settings_section_testing))
 
@@ -865,6 +857,15 @@ fun SettingsScreen(
                             onCheckedChange = onToggleRemoveDeadConnected,
                             modifier = Modifier.testTag("remove_dead_connected_card"),
                             switchTag = "remove_dead_connected_switch"
+                        )
+
+                        SwitchOptionCard(
+                            title = stringResource(R.string.settings_ru_restriction_title),
+                            description = stringResource(R.string.settings_ru_restriction_desc),
+                            checked = uiState.ruRestrictionState.enabled,
+                            onCheckedChange = onToggleRuRestrictionMonitor,
+                            modifier = Modifier.testTag("ru_restriction_card"),
+                            switchTag = "ru_restriction_switch"
                         )
 
                         Surface(

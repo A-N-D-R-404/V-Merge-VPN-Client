@@ -487,8 +487,7 @@ class ExampleRobolectricTest {
   fun `SettingsScreen renders collapsible update schedule and behavior options`() {
     val state = MainUiState(
       updateFrequency = com.example.model.AutoUpdateFrequency.MANUAL,
-      updateWifiOnly = true,
-      autoTestAfterUpdate = true
+      updateWifiOnly = true
     )
     composeTestRule.setContent {
       VMergeVpnTheme {
@@ -522,9 +521,10 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("settings_list")
       .performScrollToNode(androidx.compose.ui.test.hasTestTag("update_wifi_only_switch"))
     composeTestRule.onNodeWithTag("update_wifi_only_switch").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("update_auto_test_switch").assertDoesNotExist()
     composeTestRule.onNodeWithTag("settings_list")
-      .performScrollToNode(androidx.compose.ui.test.hasTestTag("update_auto_test_switch"))
-    composeTestRule.onNodeWithTag("update_auto_test_switch").assertIsDisplayed()
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("ru_restriction_switch"))
+    composeTestRule.onNodeWithTag("ru_restriction_switch").assertIsDisplayed()
   }
 
   @Test
@@ -3528,7 +3528,7 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `ServerList ParseErrorRow shows localized error reason`() {
+  fun `StatusBanners hides invalid configs banner on home screen and localizes geo banner`() {
     val baseContext = ApplicationProvider.getApplicationContext<Context>()
     val ruContext = baseContext.createConfigurationContext(
       android.content.res.Configuration(baseContext.resources.configuration).apply {
@@ -3547,7 +3547,6 @@ class ExampleRobolectricTest {
       reasonEn = "Unsupported protocol: bad"
     )
     val currentLanguage = androidx.compose.runtime.mutableStateOf(com.example.model.AppLanguage.ENGLISH)
-    val showDetails = androidx.compose.runtime.mutableStateOf(false)
 
     composeTestRule.setContent {
       val ctx = if (currentLanguage.value == com.example.model.AppLanguage.RUSSIAN) ruContext else enContext
@@ -3584,8 +3583,6 @@ class ExampleRobolectricTest {
                 )
               )
             ),
-            showInvalidDetails = showDetails.value,
-            onToggleInvalidDetails = { showDetails.value = !showDetails.value },
             onRefresh = {},
             onDismissFetchError = {},
             onClearActionMessage = {}
@@ -3596,14 +3593,13 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
 
     composeTestRule.onNodeWithText("Ads / CN, RU, IR", substring = true).assertIsDisplayed()
-    composeTestRule.onNodeWithTag("toggle_invalid_details_button").performClick()
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithText(error.reasonEn, substring = true).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("invalid_configs_banner").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("toggle_invalid_details_button").assertDoesNotExist()
 
     currentLanguage.value = com.example.model.AppLanguage.RUSSIAN
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithText("Реклама / Китай, РФ, Иран", substring = true).assertIsDisplayed()
-    composeTestRule.onNodeWithText(error.reason, substring = true).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("invalid_configs_banner").assertDoesNotExist()
   }
 
   @Test
@@ -4504,5 +4500,214 @@ class ExampleRobolectricTest {
     assertFalse(slowLabel.contains("slow"))
     assertTrue(ruContext.getString(R.string.error_empty_ru_adlist_response).contains("RU AdList"))
     assertTrue(ruContext.getString(R.string.error_empty_apk_response_body).contains("APK"))
+  }
+
+  @Test
+  fun `AppLogStore sanitizes sources URL and refresh logs resolved country and skipped invalid configs`() {
+    val context = ApplicationProvider.getApplicationContext<Application>()
+    com.example.data.AppLogStore.init(context)
+    com.example.data.AppLogStore.clear()
+    com.example.data.AppLogStore.info("SUB", "Загрузка ${com.example.data.SubscriptionRepository.SUBSCRIPTION_URL}")
+
+    val sanitizedLogs = com.example.data.AppLogStore.logs.value
+    assertTrue(sanitizedLogs.any { it.contains("ссылка на источник") })
+    assertFalse(sanitizedLogs.any { it.contains("sources.txt") })
+
+    val sourceUrl = "https://example.com/sanitized_sub.txt"
+    val subBody = """
+      vless://11111111-1111-1111-1111-111111111111@1.1.1.1:443#PromoChannelTag
+      bad://broken-config
+    """.trimIndent()
+
+    val mockClient = okhttp3.OkHttpClient.Builder()
+      .addInterceptor { chain ->
+        val url = chain.request().url.toString()
+        val body = when {
+          url == com.example.data.SubscriptionRepository.SUBSCRIPTION_URL -> sourceUrl
+          url == sourceUrl -> subBody
+          url.contains("get.geojs.io") -> """[{"ip":"1.1.1.1","country":"DE"}]"""
+          url.contains("api.country.is/1.1.1.1") -> """{"ip":"1.1.1.1","country":"DE"}"""
+          else -> "{}"
+        }
+        okhttp3.Response.Builder()
+          .request(chain.request())
+          .protocol(okhttp3.Protocol.HTTP_1_1)
+          .code(200)
+          .message("OK")
+          .body(body.toResponseBody(null))
+          .build()
+      }
+      .build()
+
+    val repo = com.example.data.SubscriptionRepository(context, mockClient)
+    val countryResolver = com.example.data.CountryResolver(
+      httpClient = mockClient,
+      dnsLookup = { host -> host }
+    )
+    val latencyTester = com.example.xray.ServerLatencyTester(context) { _, _ ->
+      com.example.model.LatencyResult.Success(1566L)
+    }
+    val vm = MainViewModel(
+      application = context,
+      repository = repo,
+      latencyTester = latencyTester,
+      countryResolver = countryResolver
+    )
+
+    com.example.data.AppLogStore.clear()
+    vm.refreshServers()
+    val deadline = System.currentTimeMillis() + 6_000L
+    while (System.currentTimeMillis() < deadline) {
+      val st = vm.uiState.value
+      if (!st.isLoading && !st.isResolvingCountries && st.servers.isNotEmpty()) break
+      Thread.sleep(30)
+      org.robolectric.shadows.ShadowLooper.idleMainLooper()
+    }
+
+    val logs = com.example.data.AppLogStore.logs.value
+    assertTrue("Expected skipped invalid configs count in logs: $logs", logs.any { it.contains("Пропущено некорректных конфигов: 1") })
+    val expectedCountry = com.example.data.CountryResolver.countryCodeToNameOrNull("DE", vm.uiState.value.appLanguage)!!
+    assertTrue("Expected [PING] log with resolved country '$expectedCountry': $logs", logs.any { it.contains("[PING] OK (slow) 1566ms: $expectedCountry") })
+    assertFalse("Raw promo tag must not appear in logs: $logs", logs.any { it.contains("PromoChannelTag") })
+    assertFalse("Raw sources URL must never appear in logs: $logs", logs.any { it.contains("sources.txt") })
+  }
+
+  @Test
+  fun `Progress banners display live blue working and red broken counts in Russian`() {
+    val baseContext = ApplicationProvider.getApplicationContext<Context>()
+    val ruContext = com.example.data.SubscriptionRepository.createLocalizedContext(
+      baseContext,
+      com.example.model.AppLanguage.RUSSIAN
+    )
+
+    composeTestRule.setContent {
+      androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalContext provides ruContext,
+        androidx.compose.ui.platform.LocalConfiguration provides ruContext.resources.configuration
+      ) {
+        VMergeVpnTheme {
+          androidx.compose.foundation.layout.Column {
+            com.example.ui.CountryResolutionBanner(
+              uiState = MainUiState(
+                isResolvingCountries = true,
+                countryResolutionProgress = 3,
+                countryResolutionTotal = 10,
+                refreshWorkingCount = 2,
+                refreshBrokenCount = 1
+              ),
+              onCancelClick = {}
+            )
+            com.example.ui.TestAllProgressBanner(
+              completed = 7,
+              total = 8,
+              workingCount = 4,
+              brokenCount = 3
+            )
+          }
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("country_working_count").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("country_broken_count").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("testing_working_count").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("testing_broken_count").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Рабочих: 2").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Нерабочих: 1").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Рабочих: 4").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Нерабочих: 3").assertIsDisplayed()
+  }
+
+  @Test
+  fun `RuRestrictionChecker classifies unrestricted, restricted, partial, and offline states`() {
+    val ruOk = com.example.model.SiteProbeResult("ya.ru", "https://ya.ru/generate_204", com.example.model.SiteProbeCategory.RUSSIAN, true, 25L)
+    val vkOk = com.example.model.SiteProbeResult("vk.com", "https://vk.com", com.example.model.SiteProbeCategory.RUSSIAN, true, 30L)
+    val cfOk = com.example.model.SiteProbeResult("Cloudflare", "https://cp.cloudflare.com/generate_204", com.example.model.SiteProbeCategory.FOREIGN, true, 65L)
+    val ghOk = com.example.model.SiteProbeResult("GitHub", "https://github.com", com.example.model.SiteProbeCategory.FOREIGN, true, 80L)
+    val cfFail = com.example.model.SiteProbeResult("Cloudflare", "https://cp.cloudflare.com/generate_204", com.example.model.SiteProbeCategory.FOREIGN, false)
+    val ghFail = com.example.model.SiteProbeResult("GitHub", "https://github.com", com.example.model.SiteProbeCategory.FOREIGN, false)
+    val ruFail = com.example.model.SiteProbeResult("ya.ru", "https://ya.ru/generate_204", com.example.model.SiteProbeCategory.RUSSIAN, false)
+    val vkFail = com.example.model.SiteProbeResult("vk.com", "https://vk.com", com.example.model.SiteProbeCategory.RUSSIAN, false)
+
+    assertEquals(
+      com.example.model.RuRestrictionStatus.UNRESTRICTED,
+      com.example.data.RuRestrictionChecker.classifyResults(listOf(ruOk, vkOk, cfOk, ghOk))
+    )
+    assertEquals(
+      com.example.model.RuRestrictionStatus.RESTRICTED,
+      com.example.data.RuRestrictionChecker.classifyResults(listOf(ruOk, vkOk, cfFail, ghFail))
+    )
+    assertEquals(
+      com.example.model.RuRestrictionStatus.PARTIAL,
+      com.example.data.RuRestrictionChecker.classifyResults(listOf(ruOk, vkOk, cfOk, ghFail))
+    )
+    assertEquals(
+      com.example.model.RuRestrictionStatus.OFFLINE,
+      com.example.data.RuRestrictionChecker.classifyResults(listOf(ruFail, vkFail, cfFail, ghFail))
+    )
+  }
+
+  @Test
+  fun `VpnScreen renders ru_restriction_badge and opens RuRestrictionInfoDialog with site statuses`() {
+    val baseContext = ApplicationProvider.getApplicationContext<Context>()
+    val ruContext = com.example.data.SubscriptionRepository.createLocalizedContext(
+      baseContext,
+      com.example.model.AppLanguage.RUSSIAN
+    )
+    val restrictionState = com.example.model.RuRestrictionState(
+      enabled = true,
+      isChecking = false,
+      status = com.example.model.RuRestrictionStatus.RESTRICTED,
+      sites = listOf(
+        com.example.model.SiteProbeResult("ya.ru", "https://ya.ru/generate_204", com.example.model.SiteProbeCategory.RUSSIAN, true, 24L),
+        com.example.model.SiteProbeResult("vk.com", "https://vk.com", com.example.model.SiteProbeCategory.RUSSIAN, true, 31L),
+        com.example.model.SiteProbeResult("Cloudflare", "https://cp.cloudflare.com/generate_204", com.example.model.SiteProbeCategory.FOREIGN, false, null),
+        com.example.model.SiteProbeResult("GitHub", "https://github.com", com.example.model.SiteProbeCategory.FOREIGN, false, null)
+      ),
+      lastCheckedMs = System.currentTimeMillis()
+    )
+    var checkNowCount = 0
+
+    composeTestRule.setContent {
+      androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalContext provides ruContext,
+        androidx.compose.ui.platform.LocalConfiguration provides ruContext.resources.configuration
+      ) {
+        VMergeVpnTheme {
+          com.example.ui.VpnScreen(
+            uiState = MainUiState(
+              appLanguage = com.example.model.AppLanguage.RUSSIAN,
+              ruRestrictionState = restrictionState
+            ),
+            onRefresh = {},
+            onSelectServer = {},
+            onConnectClick = {},
+            onDisconnectClick = {},
+            onTestServerClick = {},
+            onTestAllClick = {},
+            onOpenSettingsClick = {},
+            onSearchQueryChange = {},
+            onProtocolFilterClick = {},
+            onDismissFetchError = {},
+            onClearActionMessage = {},
+            onCheckRuRestrictionsNow = { checkNowCount++ }
+          )
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("ru_restriction_badge").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("ru_restriction_badge").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("ru_restriction_info_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithText(ruContext.getString(R.string.ru_restriction_status_restricted)).performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText("ya.ru").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText("Cloudflare").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("ru_restriction_check_now_button").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(1, checkNowCount)
   }
 }

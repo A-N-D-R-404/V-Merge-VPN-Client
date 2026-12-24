@@ -98,8 +98,16 @@ object AppLogStore {
         append(level = level, tag = "XRAY", message = cleaned)
     }
 
+    private fun sanitizeMessage(raw: String): String {
+        return raw
+            .replace(SubscriptionRepository.SUBSCRIPTION_URL, "ссылка на источник")
+            .replace('\r', ' ')
+            .replace('\n', ' ')
+            .trim()
+    }
+
     private fun append(level: String, tag: String, message: String) {
-        val cleaned = message.replace('\r', ' ').replace('\n', ' ').trim()
+        val cleaned = sanitizeMessage(message)
         if (cleaned.isEmpty()) return
         val stamp = synchronized(timeFormat) { timeFormat.format(Date()) }
         val formatted = "[$stamp] [$level] [$tag] $cleaned"

@@ -359,4 +359,25 @@
     <string name="error_redirected_untrusted_host">Перенаправление на недоверенный хост: %1$s</string>
     <string name="error_downloaded_apk_too_small">Размер скачанного APK слишком мал (%1$s)</string>
     <string name="error_apk_download_generic">Ошибка загрузки</string>
+    <string name="label_working_count">Рабочих: %1$d</string>
+    <string name="label_broken_count">Нерабочих: %1$d</string>
+    <string name="settings_ru_restriction_title">Проверка ограничений интернета в РФ</string>
+    <string name="settings_ru_restriction_desc">Каждые 15 сек проверяет пару российских и зарубежных сайтов напрямую (мимо VPN), чтобы определить наличие белых/чёрных списков и блокировок. На главном экране появится индикатор.</string>
+    <string name="cd_ru_restriction_badge">Статус ограничений интернета: %1$s</string>
+    <string name="ru_restriction_chip_open">Доступен</string>
+    <string name="ru_restriction_chip_restricted">Огр.</string>
+    <string name="ru_restriction_chip_offline">Нет сети</string>
+    <string name="ru_restriction_chip_checking">…</string>
+    <string name="ru_restriction_dialog_title">Ограничения интернета в РФ</string>
+    <string name="ru_restriction_status_unrestricted">Ограничений нет — зарубежные сайты доступны</string>
+    <string name="ru_restriction_status_restricted">Действуют ограничения (белые списки / DPI) — российские сайты открываются, зарубежные заблокированы</string>
+    <string name="ru_restriction_status_partial">Частичные ограничения — часть сайтов недоступна</string>
+    <string name="ru_restriction_status_offline">Нет прямого подключения к интернету</string>
+    <string name="ru_restriction_status_checking">Выполняется проверка доступности…</string>
+    <string name="ru_restriction_section_ru">Российские сайты</string>
+    <string name="ru_restriction_section_foreign">Зарубежные сайты</string>
+    <string name="ru_restriction_site_ok">Доступен · %1$d мс</string>
+    <string name="ru_restriction_site_fail">Недоступен</string>
+    <string name="ru_restriction_dialog_body">Каждые 15 секунд, пока приложение открыто, V-Merge напрямую (минуя VPN-туннель) проверяет несколько российских и зарубежных сайтов.\n\n• Синий индикатор — доступ к зарубежным сайтам открыт, строгих ограничений нет.\n• Красный индикатор — открываются только российские сайты (действуют белые списки / блокировки) либо отсутствует интернет.</string>
+    <string name="action_check_now">Проверить</string>
 </resources>

@@ -39,6 +39,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.rounded.People
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -70,6 +71,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.LatencyResult
+import com.example.model.RuRestrictionState
+import com.example.model.RuRestrictionStatus
 import com.example.model.ServerConfig
 import com.example.model.SpeedTestState
 import com.example.model.VpnConnectionState
@@ -105,11 +108,12 @@ fun VpnScreen(
     onStopSpeedTest: () -> Unit = {},
     onOpenAppUpdate: () -> Unit = {},
     onCancelRefresh: () -> Unit = {},
+    onCheckRuRestrictionsNow: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var showInvalidDetails by rememberSaveable { mutableStateOf(false) }
     var isServerListExpanded by rememberSaveable { mutableStateOf(true) }
     var showOnlineInfoDialog by rememberSaveable { mutableStateOf(false) }
+    var showRuRestrictionDialog by rememberSaveable { mutableStateOf(false) }
     var showSpeedTestDialog by rememberSaveable { mutableStateOf(false) }
     var selectedIdsForDelete by remember { mutableStateOf(emptySet<String>()) }
     val isSelectionMode = selectedIdsForDelete.isNotEmpty()
@@ -167,12 +171,8 @@ fun VpnScreen(
         }
     }
 
-    BackHandler(enabled = isSelectionMode || showInvalidDetails) {
-        if (isSelectionMode) {
-            selectedIdsForDelete = emptySet()
-        } else {
-            showInvalidDetails = false
-        }
+    BackHandler(enabled = isSelectionMode) {
+        selectedIdsForDelete = emptySet()
     }
 
     Scaffold(
@@ -286,27 +286,42 @@ fun VpnScreen(
                         )
                     },
                     actions = {
-                        IconButton(
-                            onClick = onOpenSettingsClick,
-                            modifier = Modifier
-                                .padding(end = 6.dp)
-                                .minimumInteractiveComponentSize()
-                                .testTag("settings_button")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.surface)
-                                    .border(1.dp, colors.border, CircleShape),
-                                contentAlignment = Alignment.Center
+                            AnimatedVisibility(
+                                visible = uiState.ruRestrictionState.enabled,
+                                enter = fadeIn(animationSpec = tween(220)),
+                                exit = fadeOut(animationSpec = tween(180))
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Settings,
-                                    contentDescription = stringResource(R.string.cd_settings),
-                                    tint = colors.textEmphasis,
-                                    modifier = Modifier.size(20.dp)
+                                RuRestrictionChip(
+                                    state = uiState.ruRestrictionState,
+                                    onClick = { showRuRestrictionDialog = true }
                                 )
+                            }
+                            IconButton(
+                                onClick = onOpenSettingsClick,
+                                modifier = Modifier
+                                    .padding(end = 6.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("settings_button")
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.surface)
+                                        .border(1.dp, colors.border, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Settings,
+                                        contentDescription = stringResource(R.string.cd_settings),
+                                        tint = colors.textEmphasis,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                         }
                     },
@@ -369,8 +384,6 @@ fun VpnScreen(
                         }
                         StatusBanners(
                             uiState = uiState,
-                            showInvalidDetails = showInvalidDetails,
-                            onToggleInvalidDetails = { showInvalidDetails = !showInvalidDetails },
                             onRefresh = onRefresh,
                             onDismissFetchError = onDismissFetchError,
                             onClearActionMessage = onClearActionMessage,
@@ -407,7 +420,9 @@ fun VpnScreen(
                                 item(key = "wide_test_progress") {
                                     TestAllProgressBanner(
                                         completed = uiState.testingProgressCount,
-                                        total = uiState.testingTotalCount
+                                        total = uiState.testingTotalCount,
+                                        workingCount = uiState.testingWorkingCount,
+                                        brokenCount = uiState.testingBrokenCount
                                     )
                                 }
                             }
@@ -492,7 +507,9 @@ fun VpnScreen(
                             if (uiState.isTestingAll && uiState.testingTotalCount > 0) {
                                 TestAllProgressBanner(
                                     completed = uiState.testingProgressCount,
-                                    total = uiState.testingTotalCount
+                                    total = uiState.testingTotalCount,
+                                    workingCount = uiState.testingWorkingCount,
+                                    brokenCount = uiState.testingBrokenCount
                                 )
                             }
                             WideServerListContainer(
@@ -587,8 +604,6 @@ fun VpnScreen(
                     item(key = "banners") {
                         StatusBanners(
                             uiState = uiState,
-                            showInvalidDetails = showInvalidDetails,
-                            onToggleInvalidDetails = { showInvalidDetails = !showInvalidDetails },
                             onRefresh = onRefresh,
                             onDismissFetchError = onDismissFetchError,
                             onClearActionMessage = onClearActionMessage,
@@ -620,7 +635,9 @@ fun VpnScreen(
                         item(key = "test_progress_banner") {
                             TestAllProgressBanner(
                                 completed = uiState.testingProgressCount,
-                                total = uiState.testingTotalCount
+                                total = uiState.testingTotalCount,
+                                workingCount = uiState.testingWorkingCount,
+                                brokenCount = uiState.testingBrokenCount
                             )
                         }
                     }
@@ -709,6 +726,22 @@ fun VpnScreen(
         OnlineUsersInfoDialog(
             onlineUsersCount = uiState.onlineUsersCount,
             onDismiss = { showOnlineInfoDialog = false }
+        )
+    }
+
+    if (showRuRestrictionDialog) {
+        RuRestrictionInfoDialog(
+            state = uiState.ruRestrictionState,
+            onCheckNow = onCheckRuRestrictionsNow,
+            onDismiss = { showRuRestrictionDialog = false }
+        )
+    }
+
+    if (showRuRestrictionDialog) {
+        RuRestrictionInfoDialog(
+            state = uiState.ruRestrictionState,
+            onCheckNow = onCheckRuRestrictionsNow,
+            onDismiss = { showRuRestrictionDialog = false }
         )
     }
 
@@ -853,5 +886,161 @@ private fun formatCompactCount(count: Int): String {
             count / 1_000f
         )
         else -> count.toString()
+    }
+}
+
+@Composable
+private fun RuRestrictionChip(
+    state: RuRestrictionState,
+    onClick: () -> Unit
+) {
+    val colors = GhTheme.colors
+    val isRestricted = state.status == RuRestrictionStatus.RESTRICTED ||
+        state.status == RuRestrictionStatus.PARTIAL ||
+        state.status == RuRestrictionStatus.OFFLINE
+    val isOpen = state.status == RuRestrictionStatus.UNRESTRICTED
+
+    val accentColor = when {
+        isOpen -> colors.blueAccent
+        isRestricted -> colors.red
+        else -> colors.textSecondary
+    }
+    val containerColor = when {
+        isOpen -> colors.blueAccent.copy(alpha = 0.14f)
+        isRestricted -> colors.redSubtle
+        else -> colors.surface
+    }
+    val borderColor = when {
+        isOpen -> colors.blueAccent.copy(alpha = 0.55f)
+        isRestricted -> colors.red.copy(alpha = 0.55f)
+        else -> colors.border
+    }
+    val label = when (state.status) {
+        RuRestrictionStatus.UNRESTRICTED -> stringResource(R.string.ru_restriction_chip_open)
+        RuRestrictionStatus.RESTRICTED, RuRestrictionStatus.PARTIAL -> stringResource(R.string.ru_restriction_chip_restricted)
+        RuRestrictionStatus.OFFLINE -> stringResource(R.string.ru_restriction_chip_offline)
+        RuRestrictionStatus.CHECKING, RuRestrictionStatus.IDLE -> stringResource(R.string.ru_restriction_chip_checking)
+    }
+    val cdText = stringResource(R.string.cd_ru_restriction_badge, label)
+
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(50))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics(mergeDescendants = true) {
+                contentDescription = cdText
+            }
+            .testTag("ru_restriction_badge"),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            modifier = Modifier
+                .heightIn(min = 36.dp)
+                .clip(RoundedCornerShape(50))
+                .background(containerColor)
+                .border(1.dp, borderColor, RoundedCornerShape(50))
+                .padding(horizontal = 9.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(accentColor)
+            )
+            Icon(
+                imageVector = Icons.Rounded.Public,
+                contentDescription = null,
+                tint = accentColor,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = accentColor,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
+private fun RuRestrictionChip(
+    state: RuRestrictionState,
+    onClick: () -> Unit
+) {
+    val colors = GhTheme.colors
+    val isRestricted = state.status == RuRestrictionStatus.RESTRICTED ||
+        state.status == RuRestrictionStatus.PARTIAL ||
+        state.status == RuRestrictionStatus.OFFLINE
+    val isOpen = state.status == RuRestrictionStatus.UNRESTRICTED
+
+    val accentColor = when {
+        isOpen -> colors.blueAccent
+        isRestricted -> colors.red
+        else -> colors.textSecondary
+    }
+    val containerColor = when {
+        isOpen -> colors.blueAccent.copy(alpha = 0.14f)
+        isRestricted -> colors.redSubtle
+        else -> colors.surface
+    }
+    val borderColor = when {
+        isOpen -> colors.blueAccent.copy(alpha = 0.55f)
+        isRestricted -> colors.red.copy(alpha = 0.55f)
+        else -> colors.border
+    }
+    val label = when (state.status) {
+        RuRestrictionStatus.UNRESTRICTED -> stringResource(R.string.ru_restriction_chip_open)
+        RuRestrictionStatus.RESTRICTED, RuRestrictionStatus.PARTIAL -> stringResource(R.string.ru_restriction_chip_restricted)
+        RuRestrictionStatus.OFFLINE -> stringResource(R.string.ru_restriction_chip_offline)
+        RuRestrictionStatus.CHECKING, RuRestrictionStatus.IDLE -> stringResource(R.string.ru_restriction_chip_checking)
+    }
+    val cdText = stringResource(R.string.cd_ru_restriction_badge, label)
+
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(50))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics(mergeDescendants = true) {
+                contentDescription = cdText
+            }
+            .testTag("ru_restriction_badge"),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            modifier = Modifier
+                .heightIn(min = 36.dp)
+                .clip(RoundedCornerShape(50))
+                .background(containerColor)
+                .border(1.dp, borderColor, RoundedCornerShape(50))
+                .padding(horizontal = 9.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(accentColor)
+            )
+            Icon(
+                imageVector = Icons.Rounded.Public,
+                contentDescription = null,
+                tint = accentColor,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = accentColor,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
     }
 }

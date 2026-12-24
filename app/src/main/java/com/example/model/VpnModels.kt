@@ -285,6 +285,37 @@ sealed interface VpnConnectionState {
     data class Error(val message: String, val server: ServerConfig? = null) : VpnConnectionState
 }
 
+enum class RuRestrictionStatus {
+    IDLE,
+    CHECKING,
+    UNRESTRICTED,
+    RESTRICTED,
+    PARTIAL,
+    OFFLINE
+}
+
+enum class SiteProbeCategory {
+    RUSSIAN,
+    FOREIGN
+}
+
+data class SiteProbeResult(
+    val label: String,
+    val url: String,
+    val category: SiteProbeCategory,
+    val reachable: Boolean,
+    val latencyMs: Long? = null,
+    val httpCode: Int? = null
+)
+
+data class RuRestrictionState(
+    val enabled: Boolean = false,
+    val isChecking: Boolean = false,
+    val status: RuRestrictionStatus = RuRestrictionStatus.IDLE,
+    val sites: List<SiteProbeResult> = emptyList(),
+    val lastCheckedMs: Long = 0L
+)
+
 object TrafficFormatter {
     private val RUSSIAN_LOCALE = Locale("ru")
     private val ENGLISH_LOCALE = Locale.US

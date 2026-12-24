@@ -359,4 +359,25 @@
     <string name="error_redirected_untrusted_host">Redirected to untrusted host: %1$s</string>
     <string name="error_downloaded_apk_too_small">Downloaded APK is too small (%1$s)</string>
     <string name="error_apk_download_generic">Download error</string>
+    <string name="label_working_count">Working: %1$d</string>
+    <string name="label_broken_count">Broken: %1$d</string>
+    <string name="settings_ru_restriction_title">Check internet restrictions in Russia</string>
+    <string name="settings_ru_restriction_desc">Checks Russian and foreign sites every 15s directly (bypassing VPN) to detect whitelists, blacklists, or DPI blocks. Adds a blue/red indicator on the main screen.</string>
+    <string name="cd_ru_restriction_badge">Internet restriction status: %1$s</string>
+    <string name="ru_restriction_chip_open">Open</string>
+    <string name="ru_restriction_chip_restricted">Limited</string>
+    <string name="ru_restriction_chip_offline">Offline</string>
+    <string name="ru_restriction_chip_checking">…</string>
+    <string name="ru_restriction_dialog_title">Russian Internet Status</string>
+    <string name="ru_restriction_status_unrestricted">No restrictions — foreign sites are reachable</string>
+    <string name="ru_restriction_status_restricted">Restrictions detected (whitelist / DPI) — Russian sites work, foreign sites are blocked</string>
+    <string name="ru_restriction_status_partial">Partial restrictions — some sites are unreachable</string>
+    <string name="ru_restriction_status_offline">No direct internet connection</string>
+    <string name="ru_restriction_status_checking">Checking site reachability…</string>
+    <string name="ru_restriction_section_ru">Russian websites</string>
+    <string name="ru_restriction_section_foreign">Foreign websites</string>
+    <string name="ru_restriction_site_ok">Reachable · %1$d ms</string>
+    <string name="ru_restriction_site_fail">Unreachable</string>
+    <string name="ru_restriction_dialog_body">Every 15 seconds while the app is open, V-Merge directly checks a few Russian and foreign websites outside the VPN tunnel.\n\n• Blue indicator: foreign sites are open (no whitelist blocking).\n• Red indicator: Russian sites respond while foreign ones fail (mobile whitelist or TSPU restrictions are active) or no internet.</string>
+    <string name="action_check_now">Check now</string>
 </resources>
