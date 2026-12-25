@@ -343,18 +343,32 @@ object XrayConfigBuilder {
     ): String {
         require(entries.isNotEmpty()) { "At least one server entry is required for URL test config" }
 
+        return buildBatchUrlTestFromOutboundsJson(
+            outboundJsons = entries.map { (server, _) -> buildOutbound(server).toString() },
+            ports = entries.map { (_, port) -> port }
+        )
+    }
+
+    fun buildBatchUrlTestFromOutboundsJson(
+        outboundJsons: List<String>,
+        ports: List<Int>
+    ): String {
+        require(outboundJsons.isNotEmpty() && outboundJsons.size == ports.size) {
+            "At least one matching outbound/port pair is required for URL test config"
+        }
+
         val inbounds = JSONArray()
         val outbounds = JSONArray()
         val rules = JSONArray()
 
-        entries.forEachIndexed { index, (server, socksPort) ->
+        outboundJsons.forEachIndexed { index, outboundJson ->
             val inboundTag = "socks-in-$index"
-            val outboundTag = if (entries.size == 1) TAG_PROXY else "proxy-$index"
+            val outboundTag = if (outboundJsons.size == 1) TAG_PROXY else "proxy-$index"
 
             inbounds.put(JSONObject().apply {
                 put("tag", inboundTag)
                 put("listen", "127.0.0.1")
-                put("port", socksPort)
+                put("port", ports[index])
                 put("protocol", "socks")
                 put("settings", JSONObject().apply {
                     put("auth", "noauth")
@@ -362,7 +376,7 @@ object XrayConfigBuilder {
                 })
             })
 
-            outbounds.put(buildOutbound(server).apply {
+            outbounds.put(JSONObject(outboundJson).apply {
                 put("tag", outboundTag)
             })
 

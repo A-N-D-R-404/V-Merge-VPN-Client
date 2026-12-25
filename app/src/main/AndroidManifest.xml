@@ -100,6 +100,11 @@
         </service>
 
         <service
+            android:name=".xray.PingHelperService"
+            android:exported="false"
+            android:process=":ping" />
+
+        <service
             android:name=".vpn.VpnQuickTileService"
             android:exported="true"
             android:icon="@drawable/ic_vpn_notification"

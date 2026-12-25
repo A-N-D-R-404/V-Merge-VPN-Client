@@ -1750,10 +1750,8 @@ class MainViewModel(
         }
 
         val currentLang = _uiState.value.appLanguage
-        val activeConn = _uiState.value.connectionState
+        val activeServer = activeConnectionServer()
         val shouldHealthCheckFirst = !preserveUpdatedAt &&
-            activeConn !is VpnConnectionState.Connected &&
-            activeConn !is VpnConnectionState.Connecting &&
             latencyTester.isLiveHealthCheckAvailable() &&
             parsed.servers.isNotEmpty()
 
@@ -1763,8 +1761,23 @@ class MainViewModel(
             val processedCounter = AtomicInteger(0)
             val deadCounter = AtomicInteger(0)
             val streamLock = Any()
+            val activeServerInList = activeServer?.let { act ->
+                parsed.servers.firstOrNull { it.id == act.id }
+            }
+            val serversToProbe = if (activeServerInList != null) {
+                parsed.servers.filterNot { it.id == activeServerInList.id }
+            } else {
+                parsed.servers
+            }
             val streamedWorking = ArrayList<ServerConfig>(totalConfigs)
             val streamedLatencies = LinkedHashMap<String, LatencyResult>()
+            if (activeServerInList != null) {
+                val existingActiveLat = _uiState.value.latencies[activeServerInList.id]
+                    ?: LatencyResult.Success(1L)
+                streamedWorking.add(activeServerInList)
+                streamedLatencies[activeServerInList.id] = existingActiveLat
+                processedCounter.incrementAndGet()
+            }
             var streamedCache: Map<String, String> = hostCountryCache
             val revalidatedHosts = java.util.Collections.synchronizedSet(HashSet<String>())
             var lastPartialUiEmitMs = 0L
@@ -1885,7 +1898,7 @@ class MainViewModel(
 
                 try {
                     latencyTester.testServers(
-                        servers = parsed.servers,
+                        servers = serversToProbe,
                         concurrentTests = _uiState.value.concurrentTestsCount,
                         testUrl = _uiState.value.pingCheckUrl,
                         maxConcurrentEngines = _uiState.value.concurrentTestsCount,
@@ -1920,6 +1933,12 @@ class MainViewModel(
                                         streamedCache = streamedCache + (exitKey to exitCode)
                                     }
                                 }
+                            }
+                        },
+                        onExitCountryResolved = { srv, exitCode ->
+                            val exitKey = CountryResolver.exitCountryCacheKey(srv.id)
+                            synchronized(streamLock) {
+                                streamedCache = streamedCache + (exitKey to exitCode)
                             }
                         },
                         onServerStarted = {},
@@ -1961,13 +1980,18 @@ class MainViewModel(
                 countryConsumerJob.join()
             }
 
+            val finalCache = synchronized(streamLock) { streamedCache }
+            val workingWithVerifiedExit = CountryResolver.applyCachedCountries(
+                servers = synchronized(streamLock) { streamedWorking.toList() },
+                hostCountryCache = finalCache,
+                language = currentLang
+            )
             val finalServers = arrangeServers(
-                servers = streamedWorking.toList(),
-                pinnedServerId = null,
+                servers = workingWithVerifiedExit,
+                pinnedServerId = activeServerInList?.id,
                 latencies = streamedLatencies,
                 sortByLatency = streamedLatencies.isNotEmpty()
             )
-            val finalCache = streamedCache
             val finalLatencies = streamedLatencies.toMap()
             hostCountryCache = finalCache
             countryCacheNeedsRevalidation = false
@@ -2330,6 +2354,9 @@ class MainViewModel(
                             if (exitCode != null) {
                                 applyVerifiedExitCountry(srv, exitCode)
                             }
+                        },
+                        onExitCountryResolved = { srv, exitCode ->
+                            applyVerifiedExitCountry(srv, exitCode)
                         }
                     )
                     _uiState.update {
@@ -2365,17 +2392,6 @@ class MainViewModel(
             return
         }
 
-        if (cs is VpnConnectionState.Connected || cs is VpnConnectionState.Connecting) {
-            val lCtx = localizedContext()
-            _uiState.update {
-                it.copy(
-                    actionMessage = lCtx.getString(R.string.error_disconnect_before_test),
-                    isActionSuccess = false
-                )
-            }
-            return
-        }
-
         singleTestJobs[server.id]?.cancel()
         singleTestJobs[server.id] = viewModelScope.launch {
             _uiState.update {
@@ -2397,6 +2413,9 @@ class MainViewModel(
                     if (exitCode != null) {
                         applyVerifiedExitCountry(srv, exitCode)
                     }
+                },
+                onExitCountryResolved = { srv, exitCode ->
+                    applyVerifiedExitCountry(srv, exitCode)
                 }
             )
             val lCtx = localizedContext()
@@ -2451,21 +2470,16 @@ class MainViewModel(
             return
         }
 
-        val cs = _uiState.value.connectionState
-        if (cs is VpnConnectionState.Connected || cs is VpnConnectionState.Connecting) {
-            val lCtx = localizedContext()
-            _uiState.update {
-                it.copy(
-                    actionMessage = lCtx.getString(R.string.error_disconnect_before_test),
-                    isActionSuccess = false
-                )
-            }
-            return
-        }
-
         val snapshot = _uiState.value
         val targets = snapshot.filteredServers
         if (targets.isEmpty()) return
+        val connectedServerId = (snapshot.connectionState as? VpnConnectionState.Connected)?.server?.id
+        val connectedTarget = connectedServerId?.let { id -> targets.firstOrNull { it.id == id } }
+        val bypassTargets = if (connectedTarget != null) {
+            targets.filterNot { it.id == connectedTarget.id }
+        } else {
+            targets
+        }
 
         val serversBeforeTest = snapshot.servers
         val selectedBeforeTest = snapshot.selectedServerId
@@ -2501,55 +2515,7 @@ class MainViewModel(
             }
             var completedNormally = false
             try {
-                latencyTester.testServers(
-                    servers = targets,
-                    concurrentTests = snapshot.concurrentTestsCount,
-                    testUrl = _uiState.value.pingCheckUrl,
-                    maxConcurrentEngines = snapshot.concurrentTestsCount,
-                    needsExitCheck = { srv ->
-                        val exitKey = CountryResolver.exitCountryCacheKey(srv.id)
-                        val cachedExit = hostCountryCache[exitKey]
-                        cachedExit.isNullOrBlank() ||
-                            CountryResolver.isUnknownCountryName(cachedExit) ||
-                            cachedExit == CountryResolver.UNKNOWN_COUNTRY_CODE
-                    },
-                    onExitTunnelReady = { srv, socksPort ->
-                        val exitKey = CountryResolver.exitCountryCacheKey(srv.id)
-                        val cachedExit = hostCountryCache[exitKey]
-                        val hasCachedExit = !cachedExit.isNullOrBlank() &&
-                            !CountryResolver.isUnknownCountryName(cachedExit) &&
-                            cachedExit != CountryResolver.UNKNOWN_COUNTRY_CODE
-                        if (!hasCachedExit) {
-                            val exitCode = countryResolver.resolveExitCountryThroughSocks5(
-                                socksPort = socksPort,
-                                latencyTester = latencyTester,
-                                timeoutMs = 2_500L,
-                                fastOnly = true
-                            )
-                            if (exitCode != null) {
-                                applyVerifiedExitCountry(srv, exitCode)
-                            }
-                        }
-                    },
-                    onServerStarted = { serverId ->
-                        val shouldEmitNow: Boolean
-                        val latenciesCopy: Map<String, LatencyResult>
-                        synchronized(stateLock) {
-                            mutableLatencies[serverId] = LatencyResult.Testing
-                            val now = SystemClock.elapsedRealtime()
-                            shouldEmitNow = !useThrottle || (now - lastUiPushMs >= LARGE_LIST_UI_THROTTLE_MS)
-                            latenciesCopy = if (shouldEmitNow) {
-                                lastUiPushMs = now
-                                mutableLatencies.toMap()
-                            } else {
-                                emptyMap()
-                            }
-                        }
-                        if (shouldEmitNow) {
-                            _uiState.update { it.copy(latencies = latenciesCopy) }
-                        }
-                    },
-                    onServerFinished = { serverId, result ->
+                val finishHandler: (String, LatencyResult) -> Unit = { serverId, result ->
                         val workingNow = if (result is LatencyResult.Success) {
                             workingCount.incrementAndGet()
                         } else {
@@ -2607,7 +2573,69 @@ class MainViewModel(
                                 )
                             }
                         }
-                    }
+                }
+
+                if (connectedTarget != null) {
+                    val activeResult = latencyTester.testConnectedTunnel(
+                        VpnStateHolder.activeSocksPort.value,
+                        _uiState.value.pingCheckUrl
+                    )
+                    VpnStateHolder.updateConnectedPing(connectedTarget.id, activeResult)
+                    finishHandler(connectedTarget.id, activeResult)
+                }
+
+                latencyTester.testServers(
+                    servers = bypassTargets,
+                    concurrentTests = snapshot.concurrentTestsCount,
+                    testUrl = _uiState.value.pingCheckUrl,
+                    maxConcurrentEngines = snapshot.concurrentTestsCount,
+                    needsExitCheck = { srv ->
+                        val exitKey = CountryResolver.exitCountryCacheKey(srv.id)
+                        val cachedExit = hostCountryCache[exitKey]
+                        cachedExit.isNullOrBlank() ||
+                            CountryResolver.isUnknownCountryName(cachedExit) ||
+                            cachedExit == CountryResolver.UNKNOWN_COUNTRY_CODE
+                    },
+                    onExitTunnelReady = { srv, socksPort ->
+                        val exitKey = CountryResolver.exitCountryCacheKey(srv.id)
+                        val cachedExit = hostCountryCache[exitKey]
+                        val hasCachedExit = !cachedExit.isNullOrBlank() &&
+                            !CountryResolver.isUnknownCountryName(cachedExit) &&
+                            cachedExit != CountryResolver.UNKNOWN_COUNTRY_CODE
+                        if (!hasCachedExit) {
+                            val exitCode = countryResolver.resolveExitCountryThroughSocks5(
+                                socksPort = socksPort,
+                                latencyTester = latencyTester,
+                                timeoutMs = 2_500L,
+                                fastOnly = true
+                            )
+                            if (exitCode != null) {
+                                applyVerifiedExitCountry(srv, exitCode)
+                            }
+                        }
+                    },
+                    onExitCountryResolved = { srv, exitCode ->
+                        applyVerifiedExitCountry(srv, exitCode)
+                    },
+                    onServerStarted = { serverId ->
+                        val shouldEmitNow: Boolean
+                        val latenciesCopy: Map<String, LatencyResult>
+                        synchronized(stateLock) {
+                            mutableLatencies[serverId] = LatencyResult.Testing
+                            val now = SystemClock.elapsedRealtime()
+                            shouldEmitNow = !useThrottle || (now - lastUiPushMs >= LARGE_LIST_UI_THROTTLE_MS)
+                            latenciesCopy = if (shouldEmitNow) {
+                                lastUiPushMs = now
+                                mutableLatencies.toMap()
+                            } else {
+                                emptyMap()
+                            }
+                        }
+                        if (shouldEmitNow) {
+                            _uiState.update { it.copy(latencies = latenciesCopy) }
+                        }
+                    },
+                    onServerFinished = finishHandler
                 )
                 completedNormally = true
             } finally {

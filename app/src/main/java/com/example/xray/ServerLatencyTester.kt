@@ -5,21 +5,25 @@ import android.util.Log
 import com.example.data.AppLogStore
 import com.example.model.LatencyResult
 import com.example.model.ServerConfig
+import com.example.model.VpnProtocol
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Dispatcher
@@ -65,8 +69,21 @@ class ServerLatencyTester(
         const val SLOW_PING_THRESHOLD_MS = 1_500L
         const val SLOW_WORKING_RELATIVE_PATH = "output/slow_working.txt"
         private const val BACKOFF_FAILURE_THRESHOLD = 3
-        private const val PORT_READY_TIMEOUT_MS = 3_500L
-        private const val LOCAL_CONNECT_TIMEOUT_MS = 3_000
+        const val PORT_READY_TIMEOUT_MS = 3_500L
+        const val LOCAL_CONNECT_TIMEOUT_MS = 3_000
+        const val PING_BATCH_TIMEOUT_SEC = 6
+        private const val TCP_PRECHECK_TIMEOUT_MS = 2_200L
+        private const val TCP_PRECHECK_CONCURRENCY = 32
+        private const val STREAM_FLUSH_WAIT_MS = 180L
+        private const val EXIT_CHECK_CHUNK_SIZE = 12
+        private val UDP_TRANSPORTS = setOf("kcp", "mkcp", "quic")
+
+        internal fun isTcpPrecheckEligible(server: ServerConfig): Boolean {
+            if (server.host.isBlank() || server.port !in 1..65535) return false
+            if (server.protocol == VpnProtocol.HYSTERIA2 || server.protocol == VpnProtocol.WIREGUARD) return false
+            if (server.network.lowercase(java.util.Locale.ROOT) in UDP_TRANSPORTS) return false
+            return true
+        }
 
         internal fun classifyLatency(latencyMs: Long): String = when {
             latencyMs < FAST_PING_THRESHOLD_MS -> "OK (fast)"
@@ -158,6 +175,8 @@ class ServerLatencyTester(
     }
 
     private val coreMutex = Mutex()
+    private val isolatedPingMutex = Mutex()
+    private val pingHelperClient by lazy { PingHelperClient(context) }
     private val baseHttpClient: OkHttpClient by lazy {
         val dispatcher = Dispatcher().apply {
             maxRequests = 128
@@ -180,11 +199,21 @@ class ServerLatencyTester(
     suspend fun testServer(
         server: ServerConfig,
         testUrl: String = DEFAULT_TEST_URL,
-        onExitTunnelReady: (suspend (ServerConfig, Int) -> Unit)? = null
+        onExitTunnelReady: (suspend (ServerConfig, Int) -> Unit)? = null,
+        onExitCountryResolved: (suspend (ServerConfig, String) -> Unit)? = null
     ): LatencyResult = withContext(Dispatchers.IO) {
         if (probeOverride != null) {
             currentCoroutineContext().ensureActive()
             return@withContext probeOverride.invoke(server, testUrl)
+        }
+        if (UnderlyingNetworkHelper.isAnyVpnActive(context)) {
+            return@withContext isolatedPingMutex.withLock {
+                testSingleServerIsolatedLocked(
+                    server = server,
+                    testUrl = testUrl,
+                    onExitCountryResolved = onExitCountryResolved
+                )
+            }
         }
         coreMutex.withLock {
             testSingleServerLocked(
@@ -192,6 +221,58 @@ class ServerLatencyTester(
                 testUrl = testUrl,
                 onExitTunnelReady = onExitTunnelReady
             )
+        }
+    }
+
+    private suspend fun testSingleServerIsolatedLocked(
+        server: ServerConfig,
+        testUrl: String,
+        onExitCountryResolved: (suspend (ServerConfig, String) -> Unit)?
+    ): LatencyResult {
+        if (XrayConfigBuilder.isInsecureVlessDisallowed(server)) {
+            return LatencyResult.Timeout
+        }
+        val outboundRaw = runCatching {
+            XrayConfigBuilder.buildOutbound(server).apply { put("tag", XrayConfigBuilder.TAG_PROXY) }
+        }.getOrNull() ?: return LatencyResult.Timeout
+        val singleConfigJson = org.json.JSONObject().apply {
+            put("outbounds", org.json.JSONArray().apply { put(outboundRaw) })
+        }.toString()
+        val datDir = File(context.filesDir, "xray_dat").apply { mkdirs() }.absolutePath
+        val normalizedUrl = normalizeTestUrl(testUrl)
+        val timeoutSec = (TIMEOUT_MS / 1_000L).toInt().coerceAtLeast(1)
+        pingHelperClient.beginSession()
+        return try {
+            val (callRes, items) = pingHelperClient.pingBatch(
+                datDir = datDir,
+                outboundConfigsJson = listOf(singleConfigJson),
+                timeoutSec = timeoutSec,
+                url = normalizedUrl,
+                outboundTag = XrayConfigBuilder.TAG_PROXY
+            )
+            val item = items.firstOrNull()
+            if (callRes.success && item?.success == true) {
+                if (onExitCountryResolved != null) {
+                    val codes = runCatching {
+                        pingHelperClient.resolveExitCountries(
+                            datDir = datDir,
+                            serverIds = listOf(server.id),
+                            outboundJsons = listOf(outboundRaw.toString()),
+                            timeoutMs = 2_500L
+                        )
+                    }.getOrDefault(emptyMap())
+                    codes[server.id]?.let { code ->
+                        runCatching { onExitCountryResolved(server, code) }
+                    }
+                }
+                LatencyResult.Success(item.delayMs.coerceAtLeast(1L))
+            } else {
+                LatencyResult.Timeout
+            }
+        } finally {
+            withContext(NonCancellable) {
+                pingHelperClient.endSession()
+            }
         }
     }
 
@@ -240,6 +321,7 @@ class ServerLatencyTester(
         suppressRawNameInLogs: Boolean = false,
         needsExitCheck: ((ServerConfig) -> Boolean)? = null,
         onExitTunnelReady: (suspend (ServerConfig, Int) -> Unit)? = null,
+        onExitCountryResolved: (suspend (ServerConfig, String) -> Unit)? = null,
         onServerStarted: (String) -> Unit,
         onServerFinished: (String, LatencyResult) -> Unit
     ) = withContext(Dispatchers.IO) {
@@ -249,9 +331,10 @@ class ServerLatencyTester(
         val engineCap = maxConcurrentEngines.coerceIn(MIN_CONCURRENT_TESTS, MAX_CONCURRENT_ENGINES)
         val initialEngines = maxConcurrentChecks.coerceAtMost(engineCap)
         val budget = AdaptiveEngineBudget(initialEngines)
+        val useIsolatedHelper = UnderlyingNetworkHelper.isAnyVpnActive(context)
         AppLogStore.info(
             "PING",
-            "Effective limits: maxConcurrentChecks=$maxConcurrentChecks, maxConcurrentEngines=$initialEngines (cap=$engineCap, timeout=${TIMEOUT_MS}ms)"
+            "Effective limits: maxConcurrentChecks=$maxConcurrentChecks, maxConcurrentEngines=$initialEngines (cap=$engineCap, vpnBypass=$useIsolatedHelper, timeout=${PING_BATCH_TIMEOUT_SEC}s)"
         )
 
         if (probeOverride != null) {
@@ -272,157 +355,287 @@ class ServerLatencyTester(
             return@withContext
         }
 
-        coreMutex.withLock {
+        val activeMutex = if (useIsolatedHelper) isolatedPingMutex else coreMutex
+        activeMutex.withLock {
             LibXrayBridge.initContext(context)
             val datDir = File(context.filesDir, "xray_dat").apply { mkdirs() }.absolutePath
             val normalizedUrl = normalizeTestUrl(testUrl)
-            val timeoutSec = (TIMEOUT_MS / 1_000L).toInt().coerceAtLeast(1)
+            val timeoutSec = PING_BATCH_TIMEOUT_SEC
 
-            // Primary path: native libXray API v3 pingBatch (same Go-core MeasureDelay engine as v2rayNG).
             val pingBatchSize = maxConcurrentChecks.coerceIn(1, LibXrayBridge.PING_BATCH_MAX_SIZE)
-            AppLogStore.info("PING", "Engine: libXray pingBatch (chunk=$pingBatchSize, timeout=${timeoutSec}s)")
+            val useTcpPrecheck = servers.size > pingBatchSize
+            AppLogStore.info(
+                "PING",
+                "Engine: libXray pingBatch (isolated=$useIsolatedHelper, tcpPrecheck=$useTcpPrecheck, chunk=$pingBatchSize, timeout=${timeoutSec}s)"
+            )
             val failReasons = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
+            val deferredExitChecks = java.util.Collections.synchronizedList(
+                mutableListOf<Triple<ServerConfig, String, LatencyResult.Success>>()
+            )
             var totalOk = 0
             var totalFailed = 0
-            var fallbackStartOffset: Int? = null
-            var offset = 0
+            val tcpRejectedCount = java.util.concurrent.atomic.AtomicInteger(0)
+            val fallbackServers = mutableListOf<ServerConfig>()
+            var pingBatchFailed = false
 
-            while (offset < servers.size) {
-                currentCoroutineContext().ensureActive()
-                val end = (offset + pingBatchSize).coerceAtMost(servers.size)
-                val chunk = servers.subList(offset, end)
+            if (useIsolatedHelper) {
+                pingHelperClient.beginSession()
+            }
 
-                val validEntries = mutableListOf<Pair<ServerConfig, String>>()
-                for (server in chunk) {
-                    val safeLabel = safeServerLogLabel(server, suppressRawNameInLogs)
-                    if (XrayConfigBuilder.isInsecureVlessDisallowed(server)) {
-                        AppLogStore.info("PING", "SKIP (vless without encryption): $safeLabel")
-                        onServerStarted(server.id)
-                        onServerFinished(server.id, LatencyResult.Timeout)
-                        totalFailed++
-                        continue
-                    }
-                    val outboundJson = runCatching {
-                        val outbound = XrayConfigBuilder.buildOutbound(server).apply {
-                            put("tag", XrayConfigBuilder.TAG_PROXY)
+            try {
+                val candidateChannel = Channel<Triple<ServerConfig, String, String>>(Channel.UNLIMITED)
+
+                coroutineScope {
+                    val producerJob = launch {
+                        try {
+                            val sem = Semaphore(TCP_PRECHECK_CONCURRENCY)
+                            coroutineScope {
+                                servers.forEach { server ->
+                                    launch {
+                                        val safeLabel = safeServerLogLabel(server, suppressRawNameInLogs)
+                                        if (XrayConfigBuilder.isInsecureVlessDisallowed(server)) {
+                                            AppLogStore.info("PING", "SKIP (vless without encryption): $safeLabel")
+                                            onServerStarted(server.id)
+                                            onServerFinished(server.id, LatencyResult.Timeout)
+                                            return@launch
+                                        }
+                                        val outboundBuild = runCatching {
+                                            val outbound = XrayConfigBuilder.buildOutbound(server).apply {
+                                                put("tag", XrayConfigBuilder.TAG_PROXY)
+                                            }
+                                            val rawOutbound = outbound.toString()
+                                            val wrapped = org.json.JSONObject().apply {
+                                                put("outbounds", org.json.JSONArray().apply { put(outbound) })
+                                            }.toString()
+                                            rawOutbound to wrapped
+                                        }
+                                        if (outboundBuild.isFailure) {
+                                            AppLogStore.warn(
+                                                "PING",
+                                                "SKIP (invalid outbound): $safeLabel (${outboundBuild.exceptionOrNull()?.message ?: "build error"})"
+                                            )
+                                            onServerStarted(server.id)
+                                            onServerFinished(server.id, LatencyResult.Timeout)
+                                            return@launch
+                                        }
+                                        val (rawOutbound, wrappedJson) = outboundBuild.getOrThrow()
+                                        if (useTcpPrecheck && isTcpPrecheckEligible(server)) {
+                                            val reachable = sem.withPermit {
+                                                currentCoroutineContext().ensureActive()
+                                                checkTcpReachable(server, bypassVpn = useIsolatedHelper)
+                                            }
+                                            if (!reachable) {
+                                                tcpRejectedCount.incrementAndGet()
+                                                onServerStarted(server.id)
+                                                onServerFinished(server.id, LatencyResult.Timeout)
+                                                return@launch
+                                            }
+                                        }
+                                        candidateChannel.send(Triple(server, rawOutbound, wrappedJson))
+                                    }
+                                }
+                            }
+                        } finally {
+                            candidateChannel.close()
                         }
-                        org.json.JSONObject().apply {
-                            put("outbounds", org.json.JSONArray().apply { put(outbound) })
-                        }.toString()
                     }
-                    if (outboundJson.isSuccess) {
-                        validEntries.add(server to outboundJson.getOrThrow())
-                    } else {
-                        AppLogStore.warn(
-                            "PING",
-                            "SKIP (invalid outbound): $safeLabel (${outboundJson.exceptionOrNull()?.message ?: "build error"})"
-                        )
-                        onServerStarted(server.id)
-                        onServerFinished(server.id, LatencyResult.Timeout)
-                        totalFailed++
-                    }
-                }
 
-                if (validEntries.isEmpty()) {
-                    offset = end
-                    continue
-                }
-
-                if (LibXrayBridge.isRunning()) LibXrayBridge.stopXrayAndWait()
-                LibXrayBridge.clearSocketProtector()
-                validEntries.forEach { (srv, _) -> onServerStarted(srv.id) }
-
-                val (callRes, itemResults) = LibXrayBridge.pingBatch(
-                    datDir = datDir,
-                    outboundConfigsJson = validEntries.map { it.second },
-                    timeoutSec = timeoutSec,
-                    url = normalizedUrl,
-                    outboundTag = XrayConfigBuilder.TAG_PROXY
-                )
-
-                if (!callRes.success || itemResults.size != validEntries.size) {
-                    val reason = callRes.error.ifBlank {
-                        "result count mismatch ${itemResults.size}/${validEntries.size}"
-                    }.take(120)
-                    AppLogStore.warn(
-                        "PING",
-                        "pingBatch unavailable/failed ($reason); falling back to SOCKS5 batch"
-                    )
-                    fallbackStartOffset = offset
-                    break
-                }
-
-                val workingToCheckExit = mutableListOf<Pair<ServerConfig, LatencyResult.Success>>()
-                validEntries.forEachIndexed { idx, (srv, _) ->
-                    val item = itemResults[idx]
-                    val safeLabel = safeServerLogLabel(srv, suppressRawNameInLogs)
-                    if (item.success) {
-                        totalOk++
-                        val lat = LatencyResult.Success(item.delayMs.coerceAtLeast(1L))
-                        val labelClass = classifyLatency(lat.latencyMs)
-                        if (labelClass != "OK" && !suppressRawNameInLogs) {
-                            AppLogStore.info("PING", "$labelClass ${lat.latencyMs}ms: $safeLabel")
+                    var channelClosed = false
+                    while (!channelClosed) {
+                        currentCoroutineContext().ensureActive()
+                        val validEntries = mutableListOf<Triple<ServerConfig, String, String>>()
+                        val first = candidateChannel.receiveCatching().getOrNull()
+                        if (first == null) {
+                            channelClosed = true
+                            break
                         }
-                        if (onExitTunnelReady != null && (needsExitCheck?.invoke(srv) != false)) {
-                            workingToCheckExit.add(srv to lat)
+                        validEntries.add(first)
+                        while (validEntries.size < pingBatchSize) {
+                            val next = withTimeoutOrNull(STREAM_FLUSH_WAIT_MS) {
+                                candidateChannel.receiveCatching()
+                            }
+                            if (next == null) {
+                                // Flush partial batch immediately so the first working servers show up fast.
+                                break
+                            }
+                            val item = next.getOrNull()
+                            if (item == null) {
+                                channelClosed = true
+                                break
+                            }
+                            validEntries.add(item)
+                        }
+
+                        if (pingBatchFailed) {
+                            validEntries.forEach { fallbackServers.add(it.first) }
+                            continue
+                        }
+
+                        if (!useIsolatedHelper) {
+                            if (LibXrayBridge.isRunning()) LibXrayBridge.stopXrayAndWait()
+                            LibXrayBridge.clearSocketProtector()
+                        }
+                        validEntries.forEach { (srv, _, _) -> onServerStarted(srv.id) }
+
+                        val (callRes, itemResults) = if (useIsolatedHelper) {
+                            pingHelperClient.pingBatch(
+                                datDir = datDir,
+                                outboundConfigsJson = validEntries.map { it.third },
+                                timeoutSec = timeoutSec,
+                                url = normalizedUrl,
+                                outboundTag = XrayConfigBuilder.TAG_PROXY
+                            )
                         } else {
-                            onServerFinished(srv.id, lat)
+                            LibXrayBridge.pingBatch(
+                                datDir = datDir,
+                                outboundConfigsJson = validEntries.map { it.third },
+                                timeoutSec = timeoutSec,
+                                url = normalizedUrl,
+                                outboundTag = XrayConfigBuilder.TAG_PROXY
+                            )
                         }
-                    } else {
-                        totalFailed++
-                        val reason = summarizeFailureReason(item.error.ifBlank { if (item.delayMs >= 11_000L) "timeout" else "error" })
-                        failReasons.computeIfAbsent(reason) {
-                            java.util.concurrent.atomic.AtomicInteger(0)
-                        }.incrementAndGet()
-                        onServerFinished(srv.id, LatencyResult.Timeout)
+
+                        if (!callRes.success || itemResults.size != validEntries.size) {
+                            val reason = callRes.error.ifBlank {
+                                "result count mismatch ${itemResults.size}/${validEntries.size}"
+                            }.take(120)
+                            if (useIsolatedHelper) {
+                                AppLogStore.warn("PING", "Isolated pingBatch failed ($reason)")
+                                validEntries.forEach { (srv, _, _) ->
+                                    totalFailed++
+                                    onServerFinished(srv.id, LatencyResult.Timeout)
+                                }
+                                continue
+                            } else {
+                                AppLogStore.warn(
+                                    "PING",
+                                    "pingBatch unavailable/failed ($reason); falling back to SOCKS5 batch"
+                                )
+                                pingBatchFailed = true
+                                validEntries.forEach { fallbackServers.add(it.first) }
+                                continue
+                            }
+                        }
+
+                        validEntries.forEachIndexed { idx, (srv, rawOutbound, _) ->
+                            val item = itemResults[idx]
+                            val safeLabel = safeServerLogLabel(srv, suppressRawNameInLogs)
+                            if (item.success) {
+                                totalOk++
+                                val lat = LatencyResult.Success(item.delayMs.coerceAtLeast(1L))
+                                val labelClass = classifyLatency(lat.latencyMs)
+                                if (labelClass != "OK" && !suppressRawNameInLogs) {
+                                    AppLogStore.info("PING", "$labelClass ${lat.latencyMs}ms: $safeLabel")
+                                }
+                                val wantsExit = (onExitCountryResolved != null || onExitTunnelReady != null) &&
+                                    (needsExitCheck?.invoke(srv) != false)
+                                if (wantsExit) {
+                                    deferredExitChecks.add(Triple(srv, rawOutbound, lat))
+                                }
+                                onServerFinished(srv.id, lat)
+                            } else {
+                                totalFailed++
+                                val reason = summarizeFailureReason(
+                                    item.error.ifBlank { if (item.delayMs >= 11_000L) "timeout" else "error" }
+                                )
+                                failReasons.computeIfAbsent(reason) {
+                                    java.util.concurrent.atomic.AtomicInteger(0)
+                                }.incrementAndGet()
+                                onServerFinished(srv.id, LatencyResult.Timeout)
+                            }
+                        }
+                    }
+                    producerJob.join()
+                }
+
+                // Deferred exit-country checks in larger batches after all pingBatch probes complete.
+                if (deferredExitChecks.isNotEmpty()) {
+                    val chunks = deferredExitChecks.chunked(EXIT_CHECK_CHUNK_SIZE)
+                    for (chunk in chunks) {
+                        currentCoroutineContext().ensureActive()
+                        if (useIsolatedHelper && onExitCountryResolved != null) {
+                            val codes = runCatching {
+                                pingHelperClient.resolveExitCountries(
+                                    datDir = datDir,
+                                    serverIds = chunk.map { it.first.id },
+                                    outboundJsons = chunk.map { it.second },
+                                    timeoutMs = 2_500L
+                                )
+                            }.getOrDefault(emptyMap())
+                            chunk.forEach { (srv, _, _) ->
+                                val code = codes[srv.id] ?: return@forEach
+                                runCatching { onExitCountryResolved(srv, code) }
+                            }
+                        } else if (!useIsolatedHelper && onExitTunnelReady != null) {
+                            resolveExitCountriesForWorkingChunk(
+                                working = chunk.map { it.first to it.third },
+                                datDir = datDir,
+                                onExitTunnelReady = onExitTunnelReady,
+                                onServerFinished = { _, _ -> }
+                            )
+                        }
                     }
                 }
 
-                if (workingToCheckExit.isNotEmpty() && onExitTunnelReady != null) {
-                    resolveExitCountriesForWorkingChunk(
-                        working = workingToCheckExit,
+                val tcpDropped = tcpRejectedCount.get()
+                if (!pingBatchFailed) {
+                    if (totalOk == 0 && (totalFailed + tcpDropped) > 0 && failReasons.isNotEmpty()) {
+                        val summary = failReasons.entries
+                            .sortedByDescending { it.value.get() }
+                            .take(3)
+                            .joinToString(", ") { "${it.key} x${it.value.get()}" }
+                        AppLogStore.warn("PING", "pingBatch 0/${totalFailed + tcpDropped} OK (tcpSkip=$tcpDropped, $summary)")
+                    } else {
+                        AppLogStore.info("PING", "pingBatch done: $totalOk OK, $totalFailed failed, $tcpDropped tcpSkip")
+                    }
+                    return@withLock
+                }
+
+                // Fallback path: local SOCKS5 batch probing only when not connected to VPN.
+                var fbOffset = 0
+                while (fbOffset < fallbackServers.size) {
+                    currentCoroutineContext().ensureActive()
+                    val batchSize = budget.currentLimit()
+                    val end = (fbOffset + batchSize).coerceAtMost(fallbackServers.size)
+                    val batch = fallbackServers.subList(fbOffset, end)
+                    fbOffset = end
+                    runBatchWithBisect(
+                        batch = batch,
                         datDir = datDir,
+                        semaphore = Semaphore(batchSize),
+                        budget = budget,
+                        testUrl = testUrl,
+                        suppressRawNameInLogs = suppressRawNameInLogs,
                         onExitTunnelReady = onExitTunnelReady,
+                        onServerStarted = onServerStarted,
                         onServerFinished = onServerFinished
                     )
                 }
-
-                offset = end
-            }
-
-            if (fallbackStartOffset == null) {
-                if (totalOk == 0 && totalFailed > 0 && failReasons.isNotEmpty()) {
-                    val summary = failReasons.entries
-                        .sortedByDescending { it.value.get() }
-                        .take(3)
-                        .joinToString(", ") { "${it.key} x${it.value.get()}" }
-                    AppLogStore.warn("PING", "pingBatch 0/$totalFailed OK ($summary)")
-                } else {
-                    AppLogStore.info("PING", "pingBatch done: $totalOk OK, $totalFailed failed")
+            } finally {
+                if (useIsolatedHelper) {
+                    withContext(NonCancellable) {
+                        pingHelperClient.endSession()
+                    }
                 }
-                return@withLock
             }
+        }
+    }
 
-            // Fallback path: local SOCKS5 batch probing if pingBatch is unavailable.
-            var fbOffset = fallbackStartOffset ?: return@withLock
-            while (fbOffset < servers.size) {
-                currentCoroutineContext().ensureActive()
-                val batchSize = budget.currentLimit()
-                val end = (fbOffset + batchSize).coerceAtMost(servers.size)
-                val batch = servers.subList(fbOffset, end)
-                fbOffset = end
-                runBatchWithBisect(
-                    batch = batch,
-                    datDir = datDir,
-                    semaphore = Semaphore(batchSize),
-                    budget = budget,
-                    testUrl = testUrl,
-                    suppressRawNameInLogs = suppressRawNameInLogs,
-                    onExitTunnelReady = onExitTunnelReady,
-                    onServerStarted = onServerStarted,
-                    onServerFinished = onServerFinished
-                )
-            }
+    private suspend fun checkTcpReachable(server: ServerConfig, bypassVpn: Boolean): Boolean {
+        val socketRef = java.util.concurrent.atomic.AtomicReference<java.net.Socket?>(null)
+        return try {
+            withTimeoutOrNull(TCP_PRECHECK_TIMEOUT_MS) {
+                val sock = UnderlyingNetworkHelper.createBypassSocket(context, bypassVpn)
+                socketRef.set(sock)
+                sock.connect(InetSocketAddress(server.host.trim(), server.port), TCP_PRECHECK_TIMEOUT_MS.toInt())
+                true
+            } ?: false
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            false
+        } finally {
+            runCatching { socketRef.get()?.close() }
         }
     }
 

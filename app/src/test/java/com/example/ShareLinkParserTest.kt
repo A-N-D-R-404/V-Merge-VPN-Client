@@ -788,4 +788,44 @@ class ShareLinkParserTest {
 
         assertTrue(com.example.xray.LibXrayBridge.decodePingBatchResults("").isEmpty())
     }
+
+    @Test
+    fun `filters TCP precheck eligibility accurately and builds batch JSON from raw outbounds`() {
+        assertEquals(6, com.example.xray.ServerLatencyTester.PING_BATCH_TIMEOUT_SEC)
+
+        val vlessTcp = com.example.model.ServerConfig(
+            id = "v1", name = "VLESS TCP", protocol = VpnProtocol.VLESS,
+            host = "1.2.3.4", port = 443, network = "tcp",
+            rawUri = "vless://a@1.2.3.4:443", credential = "11111111-1111-1111-1111-111111111111"
+        )
+        val vlessGrpc = vlessTcp.copy(id = "v2", network = "grpc")
+        val vlessKcp = vlessTcp.copy(id = "v3", network = "kcp")
+        val vlessQuic = vlessTcp.copy(id = "v4", network = "quic")
+        val vlessMkcp = vlessTcp.copy(id = "v5", network = "mkcp")
+        val hy2 = vlessTcp.copy(id = "h1", protocol = VpnProtocol.HYSTERIA2, network = "hysteria")
+        val wg = vlessTcp.copy(id = "w1", protocol = VpnProtocol.WIREGUARD, network = "wireguard")
+        val badPort = vlessTcp.copy(id = "b1", port = 0)
+
+        assertTrue(com.example.xray.ServerLatencyTester.isTcpPrecheckEligible(vlessTcp))
+        assertTrue(com.example.xray.ServerLatencyTester.isTcpPrecheckEligible(vlessGrpc))
+        assertFalse(com.example.xray.ServerLatencyTester.isTcpPrecheckEligible(vlessKcp))
+        assertFalse(com.example.xray.ServerLatencyTester.isTcpPrecheckEligible(vlessQuic))
+        assertFalse(com.example.xray.ServerLatencyTester.isTcpPrecheckEligible(vlessMkcp))
+        assertFalse(com.example.xray.ServerLatencyTester.isTcpPrecheckEligible(hy2))
+        assertFalse(com.example.xray.ServerLatencyTester.isTcpPrecheckEligible(wg))
+        assertFalse(com.example.xray.ServerLatencyTester.isTcpPrecheckEligible(badPort))
+
+        val out1 = JSONObject().put("protocol", "vless").put("settings", JSONObject()).toString()
+        val out2 = JSONObject().put("protocol", "trojan").put("settings", JSONObject()).toString()
+        val batchJson = XrayConfigBuilder.buildBatchUrlTestFromOutboundsJson(
+            outboundJsons = listOf(out1, out2),
+            ports = listOf(22001, 22002)
+        )
+        val root = JSONObject(batchJson)
+        assertEquals(2, root.getJSONArray("inbounds").length())
+        assertEquals(3, root.getJSONArray("outbounds").length())
+        assertEquals("proxy-0", root.getJSONArray("outbounds").getJSONObject(0).getString("tag"))
+        assertEquals("proxy-1", root.getJSONArray("outbounds").getJSONObject(1).getString("tag"))
+        assertEquals("block", root.getJSONArray("outbounds").getJSONObject(2).getString("tag"))
+    }
 }
