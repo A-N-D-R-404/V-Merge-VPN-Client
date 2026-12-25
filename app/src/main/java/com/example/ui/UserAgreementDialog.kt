@@ -164,18 +164,21 @@ fun RuRestrictionInfoDialog(
     onDismiss: () -> Unit
 ) {
     val colors = GhTheme.colors
+    val foreignSites = state.sites.filter { it.category == SiteProbeCategory.FOREIGN }
+    val allForeignReachable = foreignSites.isNotEmpty() && foreignSites.all { it.reachable }
+    val isOpen = state.status == RuRestrictionStatus.UNRESTRICTED ||
+        (state.status == RuRestrictionStatus.PARTIAL && allForeignReachable)
     val isRestricted = state.status == RuRestrictionStatus.RESTRICTED ||
-        state.status == RuRestrictionStatus.PARTIAL ||
-        state.status == RuRestrictionStatus.OFFLINE
-    val isOpen = state.status == RuRestrictionStatus.UNRESTRICTED
+        state.status == RuRestrictionStatus.OFFLINE ||
+        (state.status == RuRestrictionStatus.PARTIAL && !allForeignReachable)
 
     val accentColor = when {
-        isOpen -> colors.blueAccent
+        isOpen -> colors.greenPrimary
         isRestricted -> colors.red
         else -> colors.textSecondary
     }
     val accentBg = when {
-        isOpen -> colors.blueAccent.copy(alpha = 0.14f)
+        isOpen -> colors.greenPrimary.copy(alpha = 0.14f)
         isRestricted -> colors.redSubtle
         else -> colors.surfaceElevated
     }
@@ -187,7 +190,6 @@ fun RuRestrictionInfoDialog(
         RuRestrictionStatus.CHECKING, RuRestrictionStatus.IDLE -> stringResource(R.string.ru_restriction_status_checking)
     }
     val ruSites = state.sites.filter { it.category == SiteProbeCategory.RUSSIAN }
-    val foreignSites = state.sites.filter { it.category == SiteProbeCategory.FOREIGN }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -283,7 +285,7 @@ fun RuRestrictionInfoDialog(
                     } else {
                         stringResource(R.string.action_check_now)
                     },
-                    color = colors.blueAccent
+                    color = colors.greenPrimary
                 )
             }
         },
@@ -339,7 +341,7 @@ private fun SiteProbeGroupCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    val badgeColor = if (site.reachable) colors.blueAccent else colors.red
+                    val badgeColor = if (site.reachable) colors.greenPrimary else colors.red
                     val badgeText = if (site.reachable) {
                         stringResource(R.string.ru_restriction_site_ok, site.latencyMs ?: 1L)
                     } else {

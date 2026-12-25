@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -314,12 +315,12 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `ServerLatencyTester defaults to 5 concurrent checks and bounds 1 to 32 with recommended 10`() {
-    assertEquals(5, com.example.xray.ServerLatencyTester.DEFAULT_CONCURRENT_TESTS)
+  fun `ServerLatencyTester defaults to 8 concurrent checks and bounds 1 to 24 with recommended 12`() {
+    assertEquals(8, com.example.xray.ServerLatencyTester.DEFAULT_CONCURRENT_TESTS)
     assertEquals(1, com.example.xray.ServerLatencyTester.MIN_CONCURRENT_TESTS)
-    assertEquals(10, com.example.xray.ServerLatencyTester.RECOMMENDED_MAX_CONCURRENT_TESTS)
-    assertEquals(32, com.example.xray.ServerLatencyTester.MAX_CONCURRENT_TESTS)
-    assertEquals(5, MainUiState().concurrentTestsCount)
+    assertEquals(12, com.example.xray.ServerLatencyTester.RECOMMENDED_MAX_CONCURRENT_TESTS)
+    assertEquals(24, com.example.xray.ServerLatencyTester.MAX_CONCURRENT_TESTS)
+    assertEquals(8, MainUiState().concurrentTestsCount)
   }
 
   @Test
@@ -1631,10 +1632,10 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `SettingsScreen renders Server Testing concurrency selector defaulting to 5 and persists updates`() {
+  fun `SettingsScreen renders Server Testing concurrency selector defaulting to 8 and persists updates`() {
     val selectedCounts = mutableListOf<Int>()
     val state = MainUiState()
-    assertEquals(5, state.concurrentTestsCount)
+    assertEquals(8, state.concurrentTestsCount)
 
     composeTestRule.setContent {
       VMergeVpnTheme {
@@ -1667,16 +1668,16 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("concurrency_input").assertIsDisplayed()
     composeTestRule.onNodeWithTag("concurrency_hint_text").assertIsDisplayed()
 
-    composeTestRule.onNodeWithTag("concurrency_input").performTextReplacement("33")
+    composeTestRule.onNodeWithTag("concurrency_input").performTextReplacement("25")
     composeTestRule.onNodeWithTag("concurrency_save_button").performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("concurrency_error_text").assertIsDisplayed()
     assertEquals(emptyList<Int>(), selectedCounts)
 
-    composeTestRule.onNodeWithTag("concurrency_input").performTextReplacement("32")
+    composeTestRule.onNodeWithTag("concurrency_input").performTextReplacement("24")
     composeTestRule.onNodeWithTag("concurrency_save_button").performClick()
     composeTestRule.waitForIdle()
-    assertEquals(listOf(32), selectedCounts)
+    assertEquals(listOf(24), selectedCounts)
 
     val context = ApplicationProvider.getApplicationContext<Context>()
     val repo = com.example.data.SubscriptionRepository(context)
@@ -1684,8 +1685,8 @@ class ExampleRobolectricTest {
       repo.saveConcurrentTestsCount(4)
       assertEquals(4, repo.concurrentTestsFlow.first())
       repo.saveConcurrentTestsCount(100)
-      assertEquals(32, repo.concurrentTestsFlow.first())
-      repo.saveConcurrentTestsCount(5)
+      assertEquals(24, repo.concurrentTestsFlow.first())
+      repo.saveConcurrentTestsCount(8)
 
       repo.saveLatencyCache(
         mapOf(
@@ -4149,8 +4150,8 @@ class ExampleRobolectricTest {
 
   @Test
   fun `ServerLatencyTester defaults, classification, and slow_working output file`() {
-    assertEquals(10, com.example.xray.ServerLatencyTester.DEFAULT_CONCURRENT_ENGINES)
-    assertEquals(12_000L, com.example.xray.ServerLatencyTester.TIMEOUT_MS)
+    assertEquals(12, com.example.xray.ServerLatencyTester.DEFAULT_CONCURRENT_ENGINES)
+    assertEquals(6_000L, com.example.xray.ServerLatencyTester.TIMEOUT_MS)
     assertEquals("OK (fast)", com.example.xray.ServerLatencyTester.classifyLatency(45L))
     assertEquals("OK", com.example.xray.ServerLatencyTester.classifyLatency(100L))
     assertEquals("OK", com.example.xray.ServerLatencyTester.classifyLatency(1500L))
@@ -4243,6 +4244,7 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("speed_test_dialog").assertIsDisplayed()
     composeTestRule.onNodeWithTag("speed_test_gauge_value").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("speed_test_progress_bar").assertIsDisplayed()
 
     stateHolder.value = stateHolder.value.copy(
       phase = com.example.model.SpeedTestPhase.COMPLETED,
@@ -4253,7 +4255,7 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("speed_test_ping_tile").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("speed_test_download_tile").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("speed_test_upload_tile").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithText("85.4").assertExists()
+    assertTrue(composeTestRule.onAllNodesWithText("85.4").fetchSemanticsNodes().isNotEmpty())
     composeTestRule.onNodeWithText("31.2").assertExists()
     composeTestRule.onNodeWithText("42").assertExists()
   }

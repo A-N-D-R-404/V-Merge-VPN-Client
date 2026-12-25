@@ -122,7 +122,7 @@
     <string name="settings_section_testing">Server Testing</string>
     <string name="settings_testing_concurrency_subtitle">%1$d at a time</string>
     <string name="settings_testing_concurrency_title">Simultaneous config checks</string>
-    <string name="settings_testing_concurrency_desc">Enter how many configs to check at once. Default is 5.</string>
+    <string name="settings_testing_concurrency_desc">Enter how many configs to check at once. Default is 8.</string>
     <string name="settings_testing_concurrency_placeholder">Number (1–%1$d)</string>
     <string name="settings_testing_concurrency_invalid">Enter a number between %1$d and %2$d.</string>
     <string name="settings_testing_concurrency_saved">Active: %1$d at a time</string>

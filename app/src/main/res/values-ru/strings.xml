@@ -122,7 +122,7 @@
     <string name="settings_section_testing">Проверка конфигов</string>
     <string name="settings_testing_concurrency_subtitle">%1$d за раз</string>
     <string name="settings_testing_concurrency_title">Одновременных проверок</string>
-    <string name="settings_testing_concurrency_desc">Введите, сколько конфигов проверять за раз. По умолчанию — 5.</string>
+    <string name="settings_testing_concurrency_desc">Введите, сколько конфигов проверять за раз. По умолчанию — 8.</string>
     <string name="settings_testing_concurrency_placeholder">Число (1–%1$d)</string>
     <string name="settings_testing_concurrency_invalid">Введите число от %1$d до %2$d.</string>
     <string name="settings_testing_concurrency_saved">Сейчас: %1$d за раз</string>

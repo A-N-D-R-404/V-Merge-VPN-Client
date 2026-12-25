@@ -3,7 +3,6 @@ package com.example.ui
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,11 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -68,25 +63,6 @@ import com.example.model.SpeedTestPhase
 import com.example.model.SpeedTestState
 import com.example.ui.theme.GhTheme
 import java.util.Locale
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
-
-private val SPEED_SCALE_STOPS = doubleArrayOf(0.0, 1.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0)
-
-internal fun speedToGaugeFraction(mbps: Double): Float {
-    val clamped = mbps.coerceIn(0.0, SPEED_SCALE_STOPS.last())
-    val lastIdx = SPEED_SCALE_STOPS.lastIndex
-    for (i in 0 until lastIdx) {
-        val low = SPEED_SCALE_STOPS[i]
-        val high = SPEED_SCALE_STOPS[i + 1]
-        if (clamped <= high) {
-            val localFrac = if (high > low) (clamped - low) / (high - low) else 0.0
-            return ((i + localFrac) / lastIdx.toDouble()).toFloat().coerceIn(0f, 1f)
-        }
-    }
-    return 1f
-}
 
 internal fun formatSpeedMbps(mbps: Double?): String {
     if (mbps == null || mbps < 0.0) return "—"
@@ -119,8 +95,14 @@ fun SpeedTestDialog(
         animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
         label = "animatedSpeed"
     )
+    val targetProgress = when (state.phase) {
+        SpeedTestPhase.IDLE -> 0f
+        SpeedTestPhase.COMPLETED -> 1f
+        SpeedTestPhase.ERROR -> state.progress.coerceIn(0f, 1f)
+        else -> state.progress.coerceIn(0.03f, 1f)
+    }
     val animatedProgressState = animateFloatAsState(
-        targetValue = state.progress.coerceIn(0.03f, 1f),
+        targetValue = targetProgress,
         animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
         label = "speedTestProgress"
     )
@@ -211,74 +193,63 @@ fun SpeedTestDialog(
                         }
                     }
 
-                    // Semicircular speedometer gauge (2ip-style)
-                    Box(
+                    // Live numeric readout + progress bar
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(172.dp),
-                        contentAlignment = Alignment.Center
+                            .padding(vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        SpeedGaugeCanvas(
-                            fractionProvider = { speedToGaugeFraction(animatedSpeed.toDouble()) },
-                            activeColor = activeArcColor,
-                            trackColor = colors.surfaceElevated,
-                            tickColor = colors.textSecondary.copy(alpha = 0.45f),
-                            needleColor = colors.textEmphasis,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(168.dp)
-                        )
-
-                        Column(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = 14.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                        val displayValue = when (state.phase) {
+                            SpeedTestPhase.PING -> state.pingMs?.toString() ?: "…"
+                            SpeedTestPhase.ERROR -> "—"
+                            SpeedTestPhase.IDLE -> "0"
+                            SpeedTestPhase.DOWNLOAD,
+                            SpeedTestPhase.UPLOAD -> formatSpeedMbps(animatedSpeed.toDouble())
+                            SpeedTestPhase.COMPLETED -> formatSpeedMbps(state.downloadMbps ?: state.uploadMbps)
+                        }
+                        val displayUnit = when (state.phase) {
+                            SpeedTestPhase.PING -> unitMs
+                            else -> unitMbps
+                        }
+                        Row(
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            val displayValue = when (state.phase) {
-                                SpeedTestPhase.PING -> state.pingMs?.toString() ?: "…"
-                                SpeedTestPhase.ERROR -> "—"
-                                SpeedTestPhase.IDLE -> "0"
-                                SpeedTestPhase.DOWNLOAD,
-                                SpeedTestPhase.UPLOAD -> formatSpeedMbps(animatedSpeed.toDouble())
-                                SpeedTestPhase.COMPLETED -> formatSpeedMbps(animatedSpeed.toDouble())
-                            }
-                            val displayUnit = when (state.phase) {
-                                SpeedTestPhase.PING -> unitMs
-                                else -> unitMbps
-                            }
                             Text(
                                 text = displayValue,
-                                style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
+                                style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.Bold),
                                 color = colors.textEmphasis,
                                 maxLines = 1,
-                                modifier = Modifier.testTag("speed_test_gauge_value")
+                                modifier = Modifier
+                                    .alignByBaseline()
+                                    .testTag("speed_test_gauge_value")
                             )
                             Text(
                                 text = displayUnit,
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
                                 color = activeArcColor,
-                                maxLines = 1
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = phaseText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (state.phase == SpeedTestPhase.ERROR) colors.red else colors.textSecondary,
-                                textAlign = TextAlign.Center,
-                                maxLines = 2,
-                                modifier = Modifier.testTag("speed_test_phase_text")
+                                maxLines = 1,
+                                modifier = Modifier.alignByBaseline()
                             )
                         }
-                    }
-
-                    if (state.isRunning) {
+                        Text(
+                            text = phaseText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (state.phase == SpeedTestPhase.ERROR) colors.red else colors.textSecondary,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            modifier = Modifier.testTag("speed_test_phase_text")
+                        )
                         LinearProgressIndicator(
                             progress = { animatedProgressState.value },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(5.dp)
-                                .clip(CircleShape),
+                                .padding(top = 4.dp)
+                                .height(6.dp)
+                                .clip(CircleShape)
+                                .testTag("speed_test_progress_bar"),
                             color = activeArcColor,
                             trackColor = colors.surfaceElevated
                         )
@@ -496,92 +467,6 @@ private fun SpeedMetricTile(
             style = MaterialTheme.typography.labelSmall,
             color = colors.textSecondary,
             maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun SpeedGaugeCanvas(
-    fractionProvider: () -> Float,
-    activeColor: Color,
-    trackColor: Color,
-    tickColor: Color,
-    needleColor: Color,
-    modifier: Modifier = Modifier
-) {
-    Canvas(modifier = modifier) {
-        val fraction = fractionProvider()
-        val strokeWidth = 14.dp.toPx()
-        val maxRadius = minOf(size.width / 2f - strokeWidth, size.height - strokeWidth * 1.2f)
-            .coerceAtLeast(40f)
-        val center = Offset(size.width / 2f, size.height - strokeWidth * 0.55f)
-        val topLeft = Offset(center.x - maxRadius, center.y - maxRadius)
-        val arcSize = Size(maxRadius * 2f, maxRadius * 2f)
-
-        // Background track arc (180° semicircle)
-        drawArc(
-            color = trackColor,
-            startAngle = 180f,
-            sweepAngle = 180f,
-            useCenter = false,
-            topLeft = topLeft,
-            size = arcSize,
-            style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-        )
-
-        // Active sweep arc
-        val clamped = fraction.coerceIn(0f, 1f)
-        if (clamped > 0.005f) {
-            drawArc(
-                color = activeColor,
-                startAngle = 180f,
-                sweepAngle = 180f * clamped,
-                useCenter = false,
-                topLeft = topLeft,
-                size = arcSize,
-                style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-            )
-        }
-
-        // Major tick marks along the inner edge
-        val tickCount = SPEED_SCALE_STOPS.lastIndex
-        val outerR = maxRadius - strokeWidth * 0.9f
-        val innerR = outerR - 7.dp.toPx()
-        for (i in 0..tickCount) {
-            val angleDeg = 180.0 + (i.toDouble() / tickCount.toDouble()) * 180.0
-            val rad = angleDeg * PI / 180.0
-            val start = Offset(
-                center.x + (innerR * cos(rad)).toFloat(),
-                center.y + (innerR * sin(rad)).toFloat()
-            )
-            val end = Offset(
-                center.x + (outerR * cos(rad)).toFloat(),
-                center.y + (outerR * sin(rad)).toFloat()
-            )
-            drawLine(
-                color = if (i.toFloat() / tickCount.toFloat() <= clamped) activeColor else tickColor,
-                start = start,
-                end = end,
-                strokeWidth = 2.dp.toPx(),
-                cap = StrokeCap.Round
-            )
-        }
-
-        // Indicator dot riding along the arc
-        val indicatorRad = (180.0 + clamped * 180.0) * PI / 180.0
-        val dotCenter = Offset(
-            center.x + (maxRadius * cos(indicatorRad)).toFloat(),
-            center.y + (maxRadius * sin(indicatorRad)).toFloat()
-        )
-        drawCircle(
-            color = needleColor,
-            radius = strokeWidth * 0.42f,
-            center = dotCenter
-        )
-        drawCircle(
-            color = activeColor,
-            radius = strokeWidth * 0.24f,
-            center = dotCenter
         )
     }
 }

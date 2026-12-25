@@ -889,13 +889,16 @@ private fun RuRestrictionChip(
     onClick: () -> Unit
 ) {
     val colors = GhTheme.colors
+    val foreignSites = state.sites.filter { it.category == com.example.model.SiteProbeCategory.FOREIGN }
+    val allForeignReachable = foreignSites.isNotEmpty() && foreignSites.all { it.reachable }
+    val isForeignAccessible = state.status == RuRestrictionStatus.UNRESTRICTED ||
+        (state.status == RuRestrictionStatus.PARTIAL && allForeignReachable)
     val isRestricted = state.status == RuRestrictionStatus.RESTRICTED ||
-        state.status == RuRestrictionStatus.PARTIAL ||
-        state.status == RuRestrictionStatus.OFFLINE
-    val isOpen = state.status == RuRestrictionStatus.UNRESTRICTED
+        state.status == RuRestrictionStatus.OFFLINE ||
+        (state.status == RuRestrictionStatus.PARTIAL && !allForeignReachable)
 
     val dotColor = when {
-        isOpen -> colors.blueAccent
+        isForeignAccessible -> colors.greenPrimary
         isRestricted -> colors.red
         else -> colors.textSecondary.copy(alpha = 0.6f)
     }

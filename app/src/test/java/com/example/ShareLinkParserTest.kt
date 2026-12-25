@@ -704,13 +704,14 @@ class ShareLinkParserTest {
 
     @Test
     fun `validates engine concurrency caps, adaptive backoff sequence, and port allocator reservations`() {
-        assertEquals(32, com.example.xray.ServerLatencyTester.MAX_CONCURRENT_ENGINES)
-        assertEquals(8, com.example.xray.ServerLatencyTester.nextBackoffEngines(32))
+        assertEquals(24, com.example.xray.ServerLatencyTester.MAX_CONCURRENT_ENGINES)
+        assertEquals(12, com.example.xray.ServerLatencyTester.nextBackoffEngines(24))
+        assertEquals(8, com.example.xray.ServerLatencyTester.nextBackoffEngines(12))
         assertEquals(4, com.example.xray.ServerLatencyTester.nextBackoffEngines(8))
         assertEquals(4, com.example.xray.ServerLatencyTester.nextBackoffEngines(4))
 
         assertTrue(com.example.xray.ServerLatencyTester.isInfraFailureMessage("bind: address already in use"))
-        assertTrue(com.example.xray.ServerLatencyTester.isInfraFailureMessage("EOF: connection closed"))
+        assertFalse(com.example.xray.ServerLatencyTester.isInfraFailureMessage("EOF: connection closed"))
         assertTrue(com.example.xray.ServerLatencyTester.isInfraFailureMessage("Out of memory (OOM)"))
         assertFalse(com.example.xray.ServerLatencyTester.isInfraFailureMessage("404 Not Found"))
 

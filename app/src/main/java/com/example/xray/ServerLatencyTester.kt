@@ -48,21 +48,24 @@ class ServerLatencyTester(
     companion object {
         private const val TAG = "ServerLatencyTester"
         const val DEFAULT_TEST_URL = "https://cp.cloudflare.com/generate_204"
-        const val TIMEOUT_MS = 12_000L
-        const val DEFAULT_CONCURRENT_TESTS = 5
+        const val TIMEOUT_MS = 6_000L
+        const val DEFAULT_CONCURRENT_TESTS = 8
         const val MIN_CONCURRENT_TESTS = 1
-        const val RECOMMENDED_MAX_CONCURRENT_TESTS = 10
-        // Safe cap matching the in-process libXray engine limit (default 10, max 32, backoff -> 8 -> 4).
-        const val MAX_CONCURRENT_TESTS = 32
-        const val DEFAULT_CONCURRENT_ENGINES = 10
-        const val MAX_CONCURRENT_ENGINES = 32
+        const val RECOMMENDED_MAX_CONCURRENT_TESTS = 12
+        // Balanced cap for single-process libXray batch testing (default 8, recommended <=12, max 24, backoff -> 12 -> 8 -> 4).
+        const val MAX_CONCURRENT_TESTS = 24
+        const val DEFAULT_CONCURRENT_ENGINES = 12
+        const val MAX_CONCURRENT_ENGINES = 24
+        const val MID_HIGH_CONCURRENT_ENGINES = 12
         const val MID_CONCURRENT_ENGINES = 8
         const val MIN_CONCURRENT_ENGINES = 4
         const val FAST_PING_THRESHOLD_MS = 100L
-        const val FAST_RECHECK_DELAY_MS = 2_000L
+        const val FAST_RECHECK_DELAY_MS = 500L
         const val SLOW_PING_THRESHOLD_MS = 1_500L
         const val SLOW_WORKING_RELATIVE_PATH = "output/slow_working.txt"
         private const val BACKOFF_FAILURE_THRESHOLD = 3
+        private const val PORT_READY_TIMEOUT_MS = 2_500L
+        private const val LOCAL_CONNECT_TIMEOUT_MS = 1_500
 
         internal fun classifyLatency(latencyMs: Long): String = when {
             latencyMs < FAST_PING_THRESHOLD_MS -> "OK (fast)"
@@ -90,7 +93,6 @@ class ServerLatencyTester(
             if (message.isNullOrBlank()) return false
             val lower = message.lowercase(java.util.Locale.ROOT)
             return "address already in use" in lower ||
-                "connection closed" in lower ||
                 "out of memory" in lower ||
                 "oom" in lower ||
                 "too many open files" in lower ||
@@ -99,6 +101,7 @@ class ServerLatencyTester(
         }
 
         internal fun nextBackoffEngines(current: Int): Int = when {
+            current > MID_HIGH_CONCURRENT_ENGINES -> MID_HIGH_CONCURRENT_ENGINES
             current > MID_CONCURRENT_ENGINES -> MID_CONCURRENT_ENGINES
             current > MIN_CONCURRENT_ENGINES -> MIN_CONCURRENT_ENGINES
             else -> current
@@ -352,15 +355,21 @@ class ServerLatencyTester(
         if (ports.size < validServers.size) {
             LibXrayBridge.releasePorts(ports)
             budget.recordInfraFailure("unable to allocate ${validServers.size} free ports")
-            for (server in validServers) {
-                onServerStarted(server.id)
-                val res = testSingleServerLocked(
-                    server = server,
-                    testUrl = testUrl,
-                    budget = budget,
-                    suppressRawNameInLogs = suppressRawNameInLogs
-                )
-                onServerFinished(server.id, res)
+            if (validServers.size > 2) {
+                val mid = validServers.size / 2
+                runBatchWithBisect(validServers.take(mid), datDir, semaphore, budget, testUrl, suppressRawNameInLogs, onServerStarted, onServerFinished)
+                runBatchWithBisect(validServers.drop(mid), datDir, semaphore, budget, testUrl, suppressRawNameInLogs, onServerStarted, onServerFinished)
+            } else {
+                for (server in validServers) {
+                    onServerStarted(server.id)
+                    val res = testSingleServerLocked(
+                        server = server,
+                        testUrl = testUrl,
+                        budget = budget,
+                        suppressRawNameInLogs = suppressRawNameInLogs
+                    )
+                    onServerFinished(server.id, res)
+                }
             }
             return
         }
@@ -393,28 +402,36 @@ class ServerLatencyTester(
                 }
                 shouldBisect = true
             } else {
-                waitForLocalPort(ports.first())
-                coroutineScope {
-                    batchEntries.map { (server, port) ->
-                        async {
-                            semaphore.withPermit {
-                                onServerStarted(server.id)
-                                val ready = waitForLocalPort(port)
-                                val result = if (ready) {
-                                    measureHttpThroughSocks5(
+                val firstReady = waitForLocalPort(ports.first())
+                val lastReady = if (firstReady && ports.size > 1) {
+                    waitForLocalPort(ports.last(), maxWaitMs = 1_000L)
+                } else {
+                    firstReady
+                }
+                if (!firstReady || !lastReady) {
+                    batchEntries.forEach { (server, _) ->
+                        onServerStarted(server.id)
+                        onServerFinished(server.id, LatencyResult.Timeout)
+                    }
+                } else {
+                    delay(15L)
+                    coroutineScope {
+                        batchEntries.map { (server, port) ->
+                            async {
+                                semaphore.withPermit {
+                                    onServerStarted(server.id)
+                                    val result = measureHttpThroughSocks5(
                                         socksPort = port,
                                         serverName = safeServerLogLabel(server, suppressRawNameInLogs),
                                         testUrl = testUrl,
                                         budget = budget,
                                         suppressPingSuccessLog = suppressRawNameInLogs
                                     )
-                                } else {
-                                    LatencyResult.Timeout
+                                    onServerFinished(server.id, result)
                                 }
-                                onServerFinished(server.id, result)
                             }
-                        }
-                    }.awaitAll()
+                        }.awaitAll()
+                    }
                 }
             }
         } finally {
@@ -524,20 +541,25 @@ class ServerLatencyTester(
         }
     }
 
-    private suspend fun waitForLocalPort(port: Int): Boolean {
-        repeat(100) {
+    private suspend fun waitForLocalPort(port: Int, maxWaitMs: Long = PORT_READY_TIMEOUT_MS): Boolean {
+        val deadlineNs = System.nanoTime() + maxWaitMs * 1_000_000L
+        var attempt = 0
+        while (System.nanoTime() < deadlineNs) {
             currentCoroutineContext().ensureActive()
             val open = runCatching {
                 Socket().use { socket ->
-                    socket.connect(InetSocketAddress("127.0.0.1", port), 150)
+                    socket.connect(InetSocketAddress("127.0.0.1", port), 120)
                 }
                 true
             }.getOrDefault(false)
-            if (open) {
-                delay(30L)
-                return true
+            if (open) return true
+            val stepMs = when {
+                attempt < 5 -> 20L
+                attempt < 15 -> 30L
+                else -> 50L
             }
-            delay(50L)
+            attempt++
+            delay(stepMs)
         }
         return false
     }
@@ -775,7 +797,8 @@ class ServerLatencyTester(
             }
 
             val effectiveTimeout = if (timeout > 0) timeout else handshakeTimeoutMs
-            super.connect(InetSocketAddress("127.0.0.1", socksPort), effectiveTimeout)
+            val localConnectTimeout = minOf(effectiveTimeout, LOCAL_CONNECT_TIMEOUT_MS)
+            super.connect(InetSocketAddress("127.0.0.1", socksPort), localConnectTimeout)
             super.setSoTimeout(effectiveTimeout)
             runCatching { super.setTcpNoDelay(true) }
 
