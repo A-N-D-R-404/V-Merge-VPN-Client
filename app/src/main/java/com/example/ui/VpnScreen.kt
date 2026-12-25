@@ -206,72 +206,87 @@ fun VpnScreen(
                     navigationIcon = {
                         val count = uiState.onlineUsersCount
                         val showPresenceBadge = count != null || uiState.isPresenceConfigured
-                        AnimatedVisibility(
-                            visible = showPresenceBadge,
-                            enter = fadeIn(animationSpec = tween(220)),
-                            exit = fadeOut(animationSpec = tween(180))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(start = 4.dp)
                         ) {
-                            val cdText = if (count != null) {
-                                stringResource(R.string.cd_online_users, count)
-                            } else {
-                                stringResource(R.string.cd_online_users_loading)
-                            }
-                            val dotColor = if (count != null) {
-                                colors.greenPrimary
-                            } else {
-                                colors.textSecondary.copy(alpha = 0.6f)
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .padding(start = 6.dp)
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable(
-                                        role = Role.Button,
-                                        onClick = { showOnlineInfoDialog = true }
-                                    )
-                                    .semantics(mergeDescendants = true) {
-                                        contentDescription = cdText
-                                    }
-                                    .testTag("online_users_badge"),
-                                contentAlignment = Alignment.Center
+                            AnimatedVisibility(
+                                visible = showPresenceBadge,
+                                enter = fadeIn(animationSpec = tween(220)),
+                                exit = fadeOut(animationSpec = tween(180))
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .heightIn(min = 36.dp)
-                                        .clip(RoundedCornerShape(50))
-                                        .background(colors.surface)
-                                        .border(1.dp, colors.border, RoundedCornerShape(50))
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(7.dp)
-                                            .clip(CircleShape)
-                                            .background(dotColor)
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Rounded.People,
-                                        contentDescription = null,
-                                        tint = colors.textSecondary,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Text(
-                                        text = if (count != null) {
-                                            formatCompactCount(count)
-                                        } else {
-                                            "—"
-                                        },
-                                        style = MaterialTheme.typography.labelLarge.copy(
-                                            fontWeight = FontWeight.SemiBold
-                                        ),
-                                        color = if (count != null) colors.textEmphasis else colors.textSecondary,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
+                                val cdText = if (count != null) {
+                                    stringResource(R.string.cd_online_users, count)
+                                } else {
+                                    stringResource(R.string.cd_online_users_loading)
                                 }
+                                val dotColor = if (count != null) {
+                                    colors.greenPrimary
+                                } else {
+                                    colors.textSecondary.copy(alpha = 0.6f)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable(
+                                            role = Role.Button,
+                                            onClick = { showOnlineInfoDialog = true }
+                                        )
+                                        .semantics(mergeDescendants = true) {
+                                            contentDescription = cdText
+                                        }
+                                        .testTag("online_users_badge"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .heightIn(min = 36.dp)
+                                            .clip(RoundedCornerShape(50))
+                                            .background(colors.surface)
+                                            .border(1.dp, colors.border, RoundedCornerShape(50))
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(dotColor)
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.People,
+                                            contentDescription = null,
+                                            tint = colors.textSecondary,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = if (count != null) {
+                                                formatCompactCount(count)
+                                            } else {
+                                                "—"
+                                            },
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
+                                            color = if (count != null) colors.textEmphasis else colors.textSecondary,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+                            AnimatedVisibility(
+                                visible = uiState.ruRestrictionState.enabled,
+                                enter = fadeIn(animationSpec = tween(220)),
+                                exit = fadeOut(animationSpec = tween(180))
+                            ) {
+                                RuRestrictionChip(
+                                    state = uiState.ruRestrictionState,
+                                    onClick = { showRuRestrictionDialog = true }
+                                )
                             }
                         }
                     },
@@ -286,42 +301,27 @@ fun VpnScreen(
                         )
                     },
                     actions = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        IconButton(
+                            onClick = onOpenSettingsClick,
+                            modifier = Modifier
+                                .padding(end = 6.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_button")
                         ) {
-                            AnimatedVisibility(
-                                visible = uiState.ruRestrictionState.enabled,
-                                enter = fadeIn(animationSpec = tween(220)),
-                                exit = fadeOut(animationSpec = tween(180))
-                            ) {
-                                RuRestrictionChip(
-                                    state = uiState.ruRestrictionState,
-                                    onClick = { showRuRestrictionDialog = true }
-                                )
-                            }
-                            IconButton(
-                                onClick = onOpenSettingsClick,
+                            Box(
                                 modifier = Modifier
-                                    .padding(end = 6.dp)
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("settings_button")
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.surface)
+                                    .border(1.dp, colors.border, CircleShape),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(colors.surface)
-                                        .border(1.dp, colors.border, CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Settings,
-                                        contentDescription = stringResource(R.string.cd_settings),
-                                        tint = colors.textEmphasis,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Default.Settings,
+                                    contentDescription = stringResource(R.string.cd_settings),
+                                    tint = colors.textEmphasis,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                         }
                     },
@@ -737,14 +737,6 @@ fun VpnScreen(
         )
     }
 
-    if (showRuRestrictionDialog) {
-        RuRestrictionInfoDialog(
-            state = uiState.ruRestrictionState,
-            onCheckNow = onCheckRuRestrictionsNow,
-            onDismiss = { showRuRestrictionDialog = false }
-        )
-    }
-
     val connectedServer = (uiState.connectionState as? VpnConnectionState.Connected)?.server
     LaunchedEffect(connectedServer, showSpeedTestDialog) {
         if (showSpeedTestDialog && connectedServer == null) {
@@ -889,6 +881,8 @@ private fun formatCompactCount(count: Int): String {
     }
 }
 
+
+
 @Composable
 private fun RuRestrictionChip(
     state: RuRestrictionState,
@@ -900,24 +894,15 @@ private fun RuRestrictionChip(
         state.status == RuRestrictionStatus.OFFLINE
     val isOpen = state.status == RuRestrictionStatus.UNRESTRICTED
 
-    val accentColor = when {
+    val dotColor = when {
         isOpen -> colors.blueAccent
         isRestricted -> colors.red
-        else -> colors.textSecondary
-    }
-    val containerColor = when {
-        isOpen -> colors.blueAccent.copy(alpha = 0.14f)
-        isRestricted -> colors.redSubtle
-        else -> colors.surface
-    }
-    val borderColor = when {
-        isOpen -> colors.blueAccent.copy(alpha = 0.55f)
-        isRestricted -> colors.red.copy(alpha = 0.55f)
-        else -> colors.border
+        else -> colors.textSecondary.copy(alpha = 0.6f)
     }
     val label = when (state.status) {
         RuRestrictionStatus.UNRESTRICTED -> stringResource(R.string.ru_restriction_chip_open)
-        RuRestrictionStatus.RESTRICTED, RuRestrictionStatus.PARTIAL -> stringResource(R.string.ru_restriction_chip_restricted)
+        RuRestrictionStatus.RESTRICTED -> stringResource(R.string.ru_restriction_chip_restricted)
+        RuRestrictionStatus.PARTIAL -> stringResource(R.string.ru_restriction_chip_partial)
         RuRestrictionStatus.OFFLINE -> stringResource(R.string.ru_restriction_chip_offline)
         RuRestrictionStatus.CHECKING, RuRestrictionStatus.IDLE -> stringResource(R.string.ru_restriction_chip_checking)
     }
@@ -938,9 +923,9 @@ private fun RuRestrictionChip(
             modifier = Modifier
                 .heightIn(min = 36.dp)
                 .clip(RoundedCornerShape(50))
-                .background(containerColor)
-                .border(1.dp, borderColor, RoundedCornerShape(50))
-                .padding(horizontal = 9.dp, vertical = 6.dp),
+                .background(colors.surface)
+                .border(1.dp, colors.border, RoundedCornerShape(50))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
@@ -948,98 +933,13 @@ private fun RuRestrictionChip(
                 modifier = Modifier
                     .size(7.dp)
                     .clip(CircleShape)
-                    .background(accentColor)
+                    .background(dotColor)
             )
             Icon(
                 imageVector = Icons.Rounded.Public,
                 contentDescription = null,
-                tint = accentColor,
-                modifier = Modifier.size(14.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = accentColor,
-                maxLines = 1,
-                softWrap = false
-            )
-        }
-    }
-}
-
-@Composable
-private fun RuRestrictionChip(
-    state: RuRestrictionState,
-    onClick: () -> Unit
-) {
-    val colors = GhTheme.colors
-    val isRestricted = state.status == RuRestrictionStatus.RESTRICTED ||
-        state.status == RuRestrictionStatus.PARTIAL ||
-        state.status == RuRestrictionStatus.OFFLINE
-    val isOpen = state.status == RuRestrictionStatus.UNRESTRICTED
-
-    val accentColor = when {
-        isOpen -> colors.blueAccent
-        isRestricted -> colors.red
-        else -> colors.textSecondary
-    }
-    val containerColor = when {
-        isOpen -> colors.blueAccent.copy(alpha = 0.14f)
-        isRestricted -> colors.redSubtle
-        else -> colors.surface
-    }
-    val borderColor = when {
-        isOpen -> colors.blueAccent.copy(alpha = 0.55f)
-        isRestricted -> colors.red.copy(alpha = 0.55f)
-        else -> colors.border
-    }
-    val label = when (state.status) {
-        RuRestrictionStatus.UNRESTRICTED -> stringResource(R.string.ru_restriction_chip_open)
-        RuRestrictionStatus.RESTRICTED, RuRestrictionStatus.PARTIAL -> stringResource(R.string.ru_restriction_chip_restricted)
-        RuRestrictionStatus.OFFLINE -> stringResource(R.string.ru_restriction_chip_offline)
-        RuRestrictionStatus.CHECKING, RuRestrictionStatus.IDLE -> stringResource(R.string.ru_restriction_chip_checking)
-    }
-    val cdText = stringResource(R.string.cd_ru_restriction_badge, label)
-
-    Box(
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(50))
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics(mergeDescendants = true) {
-                contentDescription = cdText
-            }
-            .testTag("ru_restriction_badge"),
-        contentAlignment = Alignment.Center
-    ) {
-        Row(
-            modifier = Modifier
-                .heightIn(min = 36.dp)
-                .clip(RoundedCornerShape(50))
-                .background(containerColor)
-                .border(1.dp, borderColor, RoundedCornerShape(50))
-                .padding(horizontal = 9.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(accentColor)
-            )
-            Icon(
-                imageVector = Icons.Rounded.Public,
-                contentDescription = null,
-                tint = accentColor,
-                modifier = Modifier.size(14.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = accentColor,
-                maxLines = 1,
-                softWrap = false
+                tint = colors.textSecondary,
+                modifier = Modifier.size(15.dp)
             )
         }
     }

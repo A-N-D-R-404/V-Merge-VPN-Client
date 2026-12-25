@@ -249,7 +249,7 @@
     <string name="settings_geo_rule_block_ads_title">Блокировка рекламы</string>
     <string name="settings_geo_rule_block_ads_desc">Блокирует домены рекламы и трекеров (Loyalsoldier/v2ray-rules-dat).</string>
     <string name="settings_geo_rule_block_ads_ru_title">Блокировка рекламы (Россия)</string>
-    <string name="settings_geo_rule_block_ads_ru_desc">Блокирует русскоязычные рекламные домены (RU AdList / xeno-ads.dat). Нативная реклама внутри Dzen и Яндекса доменным блокировщиком не убирается.</string>
+    <string name="settings_geo_rule_block_ads_ru_desc">Блокирует русскоязычные рекламные домены (RU AdList / xeno-ads.dat). Нативная реклама внутри Дзена и Яндекса доменным блокировщиком не убирается.</string>
     <string name="settings_geo_rule_bypass_ru_title">Трафик РФ напрямую</string>
     <string name="settings_geo_rule_bypass_ru_desc">Пускает российские домены и IP мимо VPN (runetfreedom/russia-v2ray-rules-dat).</string>
     <string name="settings_geo_rule_bypass_ir_title">Трафик Ирана напрямую</string>
@@ -365,9 +365,10 @@
     <string name="settings_ru_restriction_desc">Каждые 15 сек проверяет пару российских и зарубежных сайтов напрямую (мимо VPN), чтобы определить наличие белых/чёрных списков и блокировок. На главном экране появится индикатор.</string>
     <string name="cd_ru_restriction_badge">Статус ограничений интернета: %1$s</string>
     <string name="ru_restriction_chip_open">Доступен</string>
-    <string name="ru_restriction_chip_restricted">Огр.</string>
+    <string name="ru_restriction_chip_restricted">Ограничен</string>
+    <string name="ru_restriction_chip_partial">Частично ограничен</string>
     <string name="ru_restriction_chip_offline">Нет сети</string>
-    <string name="ru_restriction_chip_checking">…</string>
+    <string name="ru_restriction_chip_checking">Проверка…</string>
     <string name="ru_restriction_dialog_title">Ограничения интернета в РФ</string>
     <string name="ru_restriction_status_unrestricted">Ограничений нет — зарубежные сайты доступны</string>
     <string name="ru_restriction_status_restricted">Действуют ограничения (белые списки / DPI) — российские сайты открываются, зарубежные заблокированы</string>

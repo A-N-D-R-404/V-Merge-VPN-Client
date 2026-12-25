@@ -366,8 +366,9 @@
     <string name="cd_ru_restriction_badge">Internet restriction status: %1$s</string>
     <string name="ru_restriction_chip_open">Open</string>
     <string name="ru_restriction_chip_restricted">Limited</string>
+    <string name="ru_restriction_chip_partial">Partially limited</string>
     <string name="ru_restriction_chip_offline">Offline</string>
-    <string name="ru_restriction_chip_checking">…</string>
+    <string name="ru_restriction_chip_checking">Checking…</string>
     <string name="ru_restriction_dialog_title">Russian Internet Status</string>
     <string name="ru_restriction_status_unrestricted">No restrictions — foreign sites are reachable</string>
     <string name="ru_restriction_status_restricted">Restrictions detected (whitelist / DPI) — Russian sites work, foreign sites are blocked</string>
