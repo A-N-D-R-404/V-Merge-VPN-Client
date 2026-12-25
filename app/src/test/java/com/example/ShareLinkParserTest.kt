@@ -704,8 +704,8 @@ class ShareLinkParserTest {
 
     @Test
     fun `validates engine concurrency caps, adaptive backoff sequence, and port allocator reservations`() {
-        assertEquals(16, com.example.xray.ServerLatencyTester.MAX_CONCURRENT_ENGINES)
-        assertEquals(8, com.example.xray.ServerLatencyTester.nextBackoffEngines(16))
+        assertEquals(32, com.example.xray.ServerLatencyTester.MAX_CONCURRENT_ENGINES)
+        assertEquals(8, com.example.xray.ServerLatencyTester.nextBackoffEngines(32))
         assertEquals(4, com.example.xray.ServerLatencyTester.nextBackoffEngines(8))
         assertEquals(4, com.example.xray.ServerLatencyTester.nextBackoffEngines(4))
 

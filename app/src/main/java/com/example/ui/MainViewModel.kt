@@ -1874,6 +1874,7 @@ class MainViewModel(
                         servers = parsed.servers,
                         concurrentTests = _uiState.value.concurrentTestsCount,
                         testUrl = _uiState.value.pingCheckUrl,
+                        maxConcurrentEngines = _uiState.value.concurrentTestsCount,
                         suppressRawNameInLogs = true,
                         onServerStarted = {},
                         onServerFinished = { serverId, result ->
@@ -2430,6 +2431,7 @@ class MainViewModel(
                     servers = targets,
                     concurrentTests = snapshot.concurrentTestsCount,
                     testUrl = _uiState.value.pingCheckUrl,
+                    maxConcurrentEngines = snapshot.concurrentTestsCount,
                     onServerStarted = { serverId ->
                         val shouldEmitNow: Boolean
                         val latenciesCopy: Map<String, LatencyResult>

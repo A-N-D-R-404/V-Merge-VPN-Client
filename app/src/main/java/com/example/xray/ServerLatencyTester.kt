@@ -52,10 +52,10 @@ class ServerLatencyTester(
         const val DEFAULT_CONCURRENT_TESTS = 5
         const val MIN_CONCURRENT_TESTS = 1
         const val RECOMMENDED_MAX_CONCURRENT_TESTS = 10
-        // Safe cap matching the in-process libXray engine limit (default 10, max 16, backoff -> 8 -> 4).
-        const val MAX_CONCURRENT_TESTS = 16
+        // Safe cap matching the in-process libXray engine limit (default 10, max 32, backoff -> 8 -> 4).
+        const val MAX_CONCURRENT_TESTS = 32
         const val DEFAULT_CONCURRENT_ENGINES = 10
-        const val MAX_CONCURRENT_ENGINES = 16
+        const val MAX_CONCURRENT_ENGINES = 32
         const val MID_CONCURRENT_ENGINES = 8
         const val MIN_CONCURRENT_ENGINES = 4
         const val FAST_PING_THRESHOLD_MS = 100L

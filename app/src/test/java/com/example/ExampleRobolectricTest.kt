@@ -314,11 +314,11 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `ServerLatencyTester defaults to 5 concurrent checks and bounds 1 to 16 with recommended 10`() {
+  fun `ServerLatencyTester defaults to 5 concurrent checks and bounds 1 to 32 with recommended 10`() {
     assertEquals(5, com.example.xray.ServerLatencyTester.DEFAULT_CONCURRENT_TESTS)
     assertEquals(1, com.example.xray.ServerLatencyTester.MIN_CONCURRENT_TESTS)
     assertEquals(10, com.example.xray.ServerLatencyTester.RECOMMENDED_MAX_CONCURRENT_TESTS)
-    assertEquals(16, com.example.xray.ServerLatencyTester.MAX_CONCURRENT_TESTS)
+    assertEquals(32, com.example.xray.ServerLatencyTester.MAX_CONCURRENT_TESTS)
     assertEquals(5, MainUiState().concurrentTestsCount)
   }
 
@@ -1667,16 +1667,16 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("concurrency_input").assertIsDisplayed()
     composeTestRule.onNodeWithTag("concurrency_hint_text").assertIsDisplayed()
 
-    composeTestRule.onNodeWithTag("concurrency_input").performTextReplacement("17")
+    composeTestRule.onNodeWithTag("concurrency_input").performTextReplacement("33")
     composeTestRule.onNodeWithTag("concurrency_save_button").performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("concurrency_error_text").assertIsDisplayed()
     assertEquals(emptyList<Int>(), selectedCounts)
 
-    composeTestRule.onNodeWithTag("concurrency_input").performTextReplacement("16")
+    composeTestRule.onNodeWithTag("concurrency_input").performTextReplacement("32")
     composeTestRule.onNodeWithTag("concurrency_save_button").performClick()
     composeTestRule.waitForIdle()
-    assertEquals(listOf(16), selectedCounts)
+    assertEquals(listOf(32), selectedCounts)
 
     val context = ApplicationProvider.getApplicationContext<Context>()
     val repo = com.example.data.SubscriptionRepository(context)
@@ -1684,7 +1684,7 @@ class ExampleRobolectricTest {
       repo.saveConcurrentTestsCount(4)
       assertEquals(4, repo.concurrentTestsFlow.first())
       repo.saveConcurrentTestsCount(100)
-      assertEquals(16, repo.concurrentTestsFlow.first())
+      assertEquals(32, repo.concurrentTestsFlow.first())
       repo.saveConcurrentTestsCount(5)
 
       repo.saveLatencyCache(
