@@ -21,6 +21,12 @@ data class LibXrayCallResult(
     val error: String = ""
 )
 
+data class PingBatchItemResult(
+    val success: Boolean,
+    val delayMs: Long,
+    val error: String = ""
+)
+
 object LibXrayBridge {
 
     private const val TAG_XRAY_CONFIG = "XrayConfig"
@@ -28,10 +34,13 @@ object LibXrayBridge {
     private const val METHOD_GET_FREE_PORTS = "getFreePorts"
     private const val METHOD_RUN_XRAY = "runXray"
     private const val METHOD_STOP_XRAY = "stopXray"
+    private const val METHOD_PING_BATCH = "pingBatch"
     private const val METHOD_XRAY_VERSION = "xrayVersion"
     private const val METHOD_GET_XRAY_STATE = "getXrayState"
     private const val ENV_XRAY_ASSET_DIR = "xray.location.asset"
     private const val ENV_XRAY_ASSET_DIR_ALT = "XRAY_LOCATION_ASSET"
+    const val PING_BATCH_MAX_SIZE = 5
+    const val PING_BATCH_ERROR_DELAY_MS = 10_000L
     private val stderrFilterInstalled = AtomicBoolean(false)
     private val portLock = Any()
     private val inUsePorts = mutableSetOf<Int>()
@@ -255,6 +264,86 @@ object LibXrayBridge {
         val result = invokeMethod(METHOD_GET_XRAY_STATE)
         result.success && result.data.isNotBlank() && JSONObject(result.data).optBoolean("running", false)
     }.getOrDefault(false)
+
+    internal fun buildPingBatchPayloadJson(
+        outboundConfigsJson: List<String>,
+        timeoutSec: Int,
+        url: String,
+        outboundTag: String = "proxy"
+    ): JSONObject {
+        val configsArray = org.json.JSONArray()
+        outboundConfigsJson.forEach { xrayJson ->
+            configsArray.put(JSONObject().apply {
+                put("xrayJson", xrayJson)
+                if (outboundTag.isNotBlank()) {
+                    put("outboundTag", outboundTag)
+                }
+            })
+        }
+        return JSONObject().apply {
+            put("configs", configsArray)
+            put("timeout", timeoutSec.coerceAtLeast(1))
+            put("url", url)
+        }
+    }
+
+    internal fun decodePingBatchResults(rawData: String): List<PingBatchItemResult> {
+        if (rawData.isBlank()) return emptyList()
+        return runCatching {
+            val root = JSONObject(rawData.trim())
+            val results = root.optJSONArray("results") ?: return emptyList()
+            buildList(results.length()) {
+                for (i in 0 until results.length()) {
+                    val item = results.optJSONObject(i)
+                    if (item == null) {
+                        add(PingBatchItemResult(success = false, delayMs = PING_BATCH_ERROR_DELAY_MS, error = "empty result"))
+                        continue
+                    }
+                    val ok = item.optBoolean("success", false)
+                    val delay = item.optLong("delay", PING_BATCH_ERROR_DELAY_MS)
+                    val err = item.optString("error", "").trim()
+                    val isValidSuccess = ok && delay in 0L until PING_BATCH_ERROR_DELAY_MS && err.isEmpty()
+                    add(
+                        PingBatchItemResult(
+                            success = isValidSuccess,
+                            delayMs = if (isValidSuccess) delay.coerceAtLeast(1L) else delay,
+                            error = err
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun pingBatch(
+        datDir: String,
+        outboundConfigsJson: List<String>,
+        timeoutSec: Int,
+        url: String,
+        outboundTag: String = "proxy"
+    ): Pair<LibXrayCallResult, List<PingBatchItemResult>> {
+        if (outboundConfigsJson.isEmpty()) {
+            return LibXrayCallResult(success = true) to emptyList()
+        }
+        val safeConfigs = outboundConfigsJson.take(PING_BATCH_MAX_SIZE)
+        return runCatching {
+            if (datDir.isNotBlank()) {
+                runCatching { Os.setenv(ENV_XRAY_ASSET_DIR, datDir, true) }
+                runCatching { Os.setenv(ENV_XRAY_ASSET_DIR_ALT, datDir, true) }
+            }
+            val payload = buildPingBatchPayloadJson(
+                outboundConfigsJson = safeConfigs,
+                timeoutSec = timeoutSec,
+                url = url,
+                outboundTag = outboundTag
+            )
+            val result = invokeMethod(METHOD_PING_BATCH, payload)
+            val decoded = if (result.success) decodePingBatchResults(result.data) else emptyList()
+            result to decoded
+        }.getOrElse { e ->
+            LibXrayCallResult(success = false, error = e.message ?: "pingBatch exception") to emptyList()
+        }
+    }
 
     internal fun buildInvokeRequestJson(method: String, payload: JSONObject? = null, apiVersion: Int = 3): String {
         return JSONObject().apply {

@@ -794,18 +794,43 @@ class CountryResolver(
 
     suspend fun resolveExitCountryThroughSocks5(
         socksPort: Int,
-        latencyTester: com.example.xray.ServerLatencyTester
+        latencyTester: com.example.xray.ServerLatencyTester,
+        timeoutMs: Long = com.example.xray.ServerLatencyTester.TIMEOUT_MS,
+        fastOnly: Boolean = false
     ): String? = withContext(Dispatchers.IO) {
         if (socksPort <= 0) return@withContext null
-        val client = latencyTester.buildSocks5Client(socksPort)
-        fetchExitCountryFromCloudflareMeta(client)
-            ?: fetchExitCountryFromJson(client, "${countryIsBaseUrl.trimEnd('/')}/", "country")
-            ?: fetchExitCountryFromJson(
-                client,
-                "${ipWhoIsBaseUrl.trimEnd('/')}/?fields=success,country_code",
-                "country_code"
-            )
+        val client = latencyTester.buildSocks5Client(socksPort, timeoutMs = timeoutMs)
+        fetchExitCountryFromCloudflareTrace(client)
+            ?: fetchExitCountryFromCloudflareMeta(client)
+            ?: if (fastOnly) {
+                null
+            } else {
+                fetchExitCountryFromJson(client, "${countryIsBaseUrl.trimEnd('/')}/", "country")
+                    ?: fetchExitCountryFromJson(
+                        client,
+                        "${ipWhoIsBaseUrl.trimEnd('/')}/?fields=success,country_code",
+                        "country_code"
+                    )
+            }
     }
+
+    private fun fetchExitCountryFromCloudflareTrace(client: OkHttpClient): String? = runCatching {
+        val req = Request.Builder()
+            .url("https://cp.cloudflare.com/cdn-cgi/trace")
+            .get()
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+            )
+            .header("Connection", "close")
+            .build()
+        val body = client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return null
+            resp.body?.string().orEmpty()
+        }
+        val locLine = body.lineSequence().firstOrNull { it.startsWith("loc=") } ?: return null
+        normalizeIsoCode(locLine.removePrefix("loc=").trim())
+    }.getOrNull()
 
     private fun fetchExitCountryFromCloudflareMeta(client: OkHttpClient): String? = runCatching {
         val req = Request.Builder()

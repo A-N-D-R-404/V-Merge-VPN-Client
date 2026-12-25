@@ -48,7 +48,7 @@ class ServerLatencyTester(
     companion object {
         private const val TAG = "ServerLatencyTester"
         const val DEFAULT_TEST_URL = "https://cp.cloudflare.com/generate_204"
-        const val TIMEOUT_MS = 6_000L
+        const val TIMEOUT_MS = 10_000L
         const val DEFAULT_CONCURRENT_TESTS = 8
         const val MIN_CONCURRENT_TESTS = 1
         const val RECOMMENDED_MAX_CONCURRENT_TESTS = 12
@@ -60,12 +60,13 @@ class ServerLatencyTester(
         const val MID_CONCURRENT_ENGINES = 8
         const val MIN_CONCURRENT_ENGINES = 4
         const val FAST_PING_THRESHOLD_MS = 100L
+        private const val STRICT_FAST_REJECT_THRESHOLD_MS = 40L
         const val FAST_RECHECK_DELAY_MS = 500L
         const val SLOW_PING_THRESHOLD_MS = 1_500L
         const val SLOW_WORKING_RELATIVE_PATH = "output/slow_working.txt"
         private const val BACKOFF_FAILURE_THRESHOLD = 3
-        private const val PORT_READY_TIMEOUT_MS = 2_500L
-        private const val LOCAL_CONNECT_TIMEOUT_MS = 1_500
+        private const val PORT_READY_TIMEOUT_MS = 3_500L
+        private const val LOCAL_CONNECT_TIMEOUT_MS = 3_000
 
         internal fun classifyLatency(latencyMs: Long): String = when {
             latencyMs < FAST_PING_THRESHOLD_MS -> "OK (fast)"
@@ -178,14 +179,19 @@ class ServerLatencyTester(
 
     suspend fun testServer(
         server: ServerConfig,
-        testUrl: String = DEFAULT_TEST_URL
+        testUrl: String = DEFAULT_TEST_URL,
+        onExitTunnelReady: (suspend (ServerConfig, Int) -> Unit)? = null
     ): LatencyResult = withContext(Dispatchers.IO) {
         if (probeOverride != null) {
             currentCoroutineContext().ensureActive()
             return@withContext probeOverride.invoke(server, testUrl)
         }
         coreMutex.withLock {
-            testSingleServerLocked(server, testUrl)
+            testSingleServerLocked(
+                server = server,
+                testUrl = testUrl,
+                onExitTunnelReady = onExitTunnelReady
+            )
         }
     }
 
@@ -232,6 +238,8 @@ class ServerLatencyTester(
         testUrl: String = DEFAULT_TEST_URL,
         maxConcurrentEngines: Int = DEFAULT_CONCURRENT_ENGINES,
         suppressRawNameInLogs: Boolean = false,
+        needsExitCheck: ((ServerConfig) -> Boolean)? = null,
+        onExitTunnelReady: (suspend (ServerConfig, Int) -> Unit)? = null,
         onServerStarted: (String) -> Unit,
         onServerFinished: (String, LatencyResult) -> Unit
     ) = withContext(Dispatchers.IO) {
@@ -267,14 +275,142 @@ class ServerLatencyTester(
         coreMutex.withLock {
             LibXrayBridge.initContext(context)
             val datDir = File(context.filesDir, "xray_dat").apply { mkdirs() }.absolutePath
+            val normalizedUrl = normalizeTestUrl(testUrl)
+            val timeoutSec = (TIMEOUT_MS / 1_000L).toInt().coerceAtLeast(1)
 
+            // Primary path: native libXray API v3 pingBatch (same Go-core MeasureDelay engine as v2rayNG).
+            val pingBatchSize = maxConcurrentChecks.coerceIn(1, LibXrayBridge.PING_BATCH_MAX_SIZE)
+            AppLogStore.info("PING", "Engine: libXray pingBatch (chunk=$pingBatchSize, timeout=${timeoutSec}s)")
+            val failReasons = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
+            var totalOk = 0
+            var totalFailed = 0
+            var fallbackStartOffset: Int? = null
             var offset = 0
+
             while (offset < servers.size) {
                 currentCoroutineContext().ensureActive()
-                val batchSize = budget.currentLimit()
-                val end = (offset + batchSize).coerceAtMost(servers.size)
-                val batch = servers.subList(offset, end)
+                val end = (offset + pingBatchSize).coerceAtMost(servers.size)
+                val chunk = servers.subList(offset, end)
+
+                val validEntries = mutableListOf<Pair<ServerConfig, String>>()
+                for (server in chunk) {
+                    val safeLabel = safeServerLogLabel(server, suppressRawNameInLogs)
+                    if (XrayConfigBuilder.isInsecureVlessDisallowed(server)) {
+                        AppLogStore.info("PING", "SKIP (vless without encryption): $safeLabel")
+                        onServerStarted(server.id)
+                        onServerFinished(server.id, LatencyResult.Timeout)
+                        totalFailed++
+                        continue
+                    }
+                    val outboundJson = runCatching {
+                        val outbound = XrayConfigBuilder.buildOutbound(server).apply {
+                            put("tag", XrayConfigBuilder.TAG_PROXY)
+                        }
+                        org.json.JSONObject().apply {
+                            put("outbounds", org.json.JSONArray().apply { put(outbound) })
+                        }.toString()
+                    }
+                    if (outboundJson.isSuccess) {
+                        validEntries.add(server to outboundJson.getOrThrow())
+                    } else {
+                        AppLogStore.warn(
+                            "PING",
+                            "SKIP (invalid outbound): $safeLabel (${outboundJson.exceptionOrNull()?.message ?: "build error"})"
+                        )
+                        onServerStarted(server.id)
+                        onServerFinished(server.id, LatencyResult.Timeout)
+                        totalFailed++
+                    }
+                }
+
+                if (validEntries.isEmpty()) {
+                    offset = end
+                    continue
+                }
+
+                if (LibXrayBridge.isRunning()) LibXrayBridge.stopXrayAndWait()
+                LibXrayBridge.clearSocketProtector()
+                validEntries.forEach { (srv, _) -> onServerStarted(srv.id) }
+
+                val (callRes, itemResults) = LibXrayBridge.pingBatch(
+                    datDir = datDir,
+                    outboundConfigsJson = validEntries.map { it.second },
+                    timeoutSec = timeoutSec,
+                    url = normalizedUrl,
+                    outboundTag = XrayConfigBuilder.TAG_PROXY
+                )
+
+                if (!callRes.success || itemResults.size != validEntries.size) {
+                    val reason = callRes.error.ifBlank {
+                        "result count mismatch ${itemResults.size}/${validEntries.size}"
+                    }.take(120)
+                    AppLogStore.warn(
+                        "PING",
+                        "pingBatch unavailable/failed ($reason); falling back to SOCKS5 batch"
+                    )
+                    fallbackStartOffset = offset
+                    break
+                }
+
+                val workingToCheckExit = mutableListOf<Pair<ServerConfig, LatencyResult.Success>>()
+                validEntries.forEachIndexed { idx, (srv, _) ->
+                    val item = itemResults[idx]
+                    val safeLabel = safeServerLogLabel(srv, suppressRawNameInLogs)
+                    if (item.success) {
+                        totalOk++
+                        val lat = LatencyResult.Success(item.delayMs.coerceAtLeast(1L))
+                        val labelClass = classifyLatency(lat.latencyMs)
+                        if (labelClass != "OK" && !suppressRawNameInLogs) {
+                            AppLogStore.info("PING", "$labelClass ${lat.latencyMs}ms: $safeLabel")
+                        }
+                        if (onExitTunnelReady != null && (needsExitCheck?.invoke(srv) != false)) {
+                            workingToCheckExit.add(srv to lat)
+                        } else {
+                            onServerFinished(srv.id, lat)
+                        }
+                    } else {
+                        totalFailed++
+                        val reason = summarizeFailureReason(item.error.ifBlank { if (item.delayMs >= 11_000L) "timeout" else "error" })
+                        failReasons.computeIfAbsent(reason) {
+                            java.util.concurrent.atomic.AtomicInteger(0)
+                        }.incrementAndGet()
+                        onServerFinished(srv.id, LatencyResult.Timeout)
+                    }
+                }
+
+                if (workingToCheckExit.isNotEmpty() && onExitTunnelReady != null) {
+                    resolveExitCountriesForWorkingChunk(
+                        working = workingToCheckExit,
+                        datDir = datDir,
+                        onExitTunnelReady = onExitTunnelReady,
+                        onServerFinished = onServerFinished
+                    )
+                }
+
                 offset = end
+            }
+
+            if (fallbackStartOffset == null) {
+                if (totalOk == 0 && totalFailed > 0 && failReasons.isNotEmpty()) {
+                    val summary = failReasons.entries
+                        .sortedByDescending { it.value.get() }
+                        .take(3)
+                        .joinToString(", ") { "${it.key} x${it.value.get()}" }
+                    AppLogStore.warn("PING", "pingBatch 0/$totalFailed OK ($summary)")
+                } else {
+                    AppLogStore.info("PING", "pingBatch done: $totalOk OK, $totalFailed failed")
+                }
+                return@withLock
+            }
+
+            // Fallback path: local SOCKS5 batch probing if pingBatch is unavailable.
+            var fbOffset = fallbackStartOffset ?: return@withLock
+            while (fbOffset < servers.size) {
+                currentCoroutineContext().ensureActive()
+                val batchSize = budget.currentLimit()
+                val end = (fbOffset + batchSize).coerceAtMost(servers.size)
+                val batch = servers.subList(fbOffset, end)
+                fbOffset = end
                 runBatchWithBisect(
                     batch = batch,
                     datDir = datDir,
@@ -282,9 +418,62 @@ class ServerLatencyTester(
                     budget = budget,
                     testUrl = testUrl,
                     suppressRawNameInLogs = suppressRawNameInLogs,
+                    onExitTunnelReady = onExitTunnelReady,
                     onServerStarted = onServerStarted,
                     onServerFinished = onServerFinished
                 )
+            }
+        }
+    }
+
+    private suspend fun resolveExitCountriesForWorkingChunk(
+        working: List<Pair<ServerConfig, LatencyResult.Success>>,
+        datDir: String,
+        onExitTunnelReady: suspend (ServerConfig, Int) -> Unit,
+        onServerFinished: (String, LatencyResult) -> Unit
+    ) {
+        val servers = working.map { it.first }
+        val ports = LibXrayBridge.allocateFreePorts(servers.size)
+        if (ports.size < servers.size) {
+            LibXrayBridge.releasePorts(ports)
+            working.forEach { (srv, lat) -> onServerFinished(srv.id, lat) }
+            return
+        }
+        val entries = servers.zip(ports)
+        val batchJson = runCatching { XrayConfigBuilder.buildBatchUrlTestXrayJson(entries) }.getOrNull()
+        if (batchJson == null) {
+            LibXrayBridge.releasePorts(ports)
+            working.forEach { (srv, lat) -> onServerFinished(srv.id, lat) }
+            return
+        }
+        try {
+            if (LibXrayBridge.isRunning()) LibXrayBridge.stopXrayAndWait()
+            LibXrayBridge.clearSocketProtector()
+            val started = LibXrayBridge.startXrayFromJson(datDir, batchJson).success
+            if (started && waitForLocalPort(ports.first(), maxWaitMs = 2_000L)) {
+                coroutineScope {
+                    entries.zip(working).map { (entry, pair) ->
+                        val (srv, port) = entry
+                        val (_, lat) = pair
+                        async {
+                            try {
+                                val ready = port == ports.first() || waitForLocalPort(port, maxWaitMs = 1_000L)
+                                if (ready) onExitTunnelReady(srv, port)
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (_: Exception) {
+                            }
+                            onServerFinished(srv.id, lat)
+                        }
+                    }.awaitAll()
+                }
+            } else {
+                working.forEach { (srv, lat) -> onServerFinished(srv.id, lat) }
+            }
+        } finally {
+            withContext(NonCancellable) {
+                if (LibXrayBridge.isRunning()) LibXrayBridge.stopXrayAndWait()
+                LibXrayBridge.releasePorts(ports)
             }
         }
     }
@@ -304,6 +493,7 @@ class ServerLatencyTester(
         budget: AdaptiveEngineBudget,
         testUrl: String,
         suppressRawNameInLogs: Boolean,
+        onExitTunnelReady: (suspend (ServerConfig, Int) -> Unit)?,
         onServerStarted: (String) -> Unit,
         onServerFinished: (String, LatencyResult) -> Unit
     ) {
@@ -345,7 +535,8 @@ class ServerLatencyTester(
                 server = server,
                 testUrl = testUrl,
                 budget = budget,
-                suppressRawNameInLogs = suppressRawNameInLogs
+                suppressRawNameInLogs = suppressRawNameInLogs,
+                onExitTunnelReady = onExitTunnelReady
             )
             onServerFinished(server.id, res)
             return
@@ -357,8 +548,8 @@ class ServerLatencyTester(
             budget.recordInfraFailure("unable to allocate ${validServers.size} free ports")
             if (validServers.size > 2) {
                 val mid = validServers.size / 2
-                runBatchWithBisect(validServers.take(mid), datDir, semaphore, budget, testUrl, suppressRawNameInLogs, onServerStarted, onServerFinished)
-                runBatchWithBisect(validServers.drop(mid), datDir, semaphore, budget, testUrl, suppressRawNameInLogs, onServerStarted, onServerFinished)
+                runBatchWithBisect(validServers.take(mid), datDir, semaphore, budget, testUrl, suppressRawNameInLogs, onExitTunnelReady, onServerStarted, onServerFinished)
+                runBatchWithBisect(validServers.drop(mid), datDir, semaphore, budget, testUrl, suppressRawNameInLogs, onExitTunnelReady, onServerStarted, onServerFinished)
             } else {
                 for (server in validServers) {
                     onServerStarted(server.id)
@@ -366,7 +557,8 @@ class ServerLatencyTester(
                         server = server,
                         testUrl = testUrl,
                         budget = budget,
-                        suppressRawNameInLogs = suppressRawNameInLogs
+                        suppressRawNameInLogs = suppressRawNameInLogs,
+                        onExitTunnelReady = onExitTunnelReady
                     )
                     onServerFinished(server.id, res)
                 }
@@ -382,8 +574,8 @@ class ServerLatencyTester(
         if (batchJson == null) {
             LibXrayBridge.releasePorts(ports)
             val mid = validServers.size / 2
-            runBatchWithBisect(validServers.take(mid), datDir, semaphore, budget, testUrl, suppressRawNameInLogs, onServerStarted, onServerFinished)
-            runBatchWithBisect(validServers.drop(mid), datDir, semaphore, budget, testUrl, suppressRawNameInLogs, onServerStarted, onServerFinished)
+            runBatchWithBisect(validServers.take(mid), datDir, semaphore, budget, testUrl, suppressRawNameInLogs, onExitTunnelReady, onServerStarted, onServerFinished)
+            runBatchWithBisect(validServers.drop(mid), datDir, semaphore, budget, testUrl, suppressRawNameInLogs, onExitTunnelReady, onServerStarted, onServerFinished)
             return
         }
 
@@ -397,40 +589,77 @@ class ServerLatencyTester(
                 runCatching {
                     Log.w(TAG, "Batch Xray start failed for ${validServers.size} nodes (${startResult.error}); bisecting")
                 }
+                AppLogStore.warn("PING", "Batch start failed (${validServers.size} nodes): ${startResult.error.take(120)}")
                 if (isInfraFailureMessage(startResult.error)) {
                     budget.recordInfraFailure(startResult.error)
                 }
                 shouldBisect = true
             } else {
-                val firstReady = waitForLocalPort(ports.first())
-                val lastReady = if (firstReady && ports.size > 1) {
-                    waitForLocalPort(ports.last(), maxWaitMs = 1_000L)
-                } else {
-                    firstReady
-                }
-                if (!firstReady || !lastReady) {
-                    batchEntries.forEach { (server, _) ->
-                        onServerStarted(server.id)
-                        onServerFinished(server.id, LatencyResult.Timeout)
+                val firstReady = waitForLocalPort(ports.first(), maxWaitMs = PORT_READY_TIMEOUT_MS)
+                if (!firstReady) {
+                    AppLogStore.warn(
+                        "PING",
+                        "Batch port not ready (${validServers.size} nodes, port=${ports.first()}); bisecting"
+                    )
+                    if (validServers.size > 1) {
+                        shouldBisect = true
+                    } else {
+                        val srv = validServers.first()
+                        onServerStarted(srv.id)
+                        onServerFinished(srv.id, LatencyResult.Timeout)
                     }
                 } else {
-                    delay(15L)
+                    val failReasons = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
+                    val okCounter = java.util.concurrent.atomic.AtomicInteger(0)
                     coroutineScope {
                         batchEntries.map { (server, port) ->
                             async {
                                 semaphore.withPermit {
                                     onServerStarted(server.id)
-                                    val result = measureHttpThroughSocks5(
-                                        socksPort = port,
-                                        serverName = safeServerLogLabel(server, suppressRawNameInLogs),
-                                        testUrl = testUrl,
-                                        budget = budget,
-                                        suppressPingSuccessLog = suppressRawNameInLogs
-                                    )
+                                    val portReady = if (port == ports.first()) {
+                                        true
+                                    } else {
+                                        waitForLocalPort(port, maxWaitMs = 2_000L)
+                                    }
+                                    val result = if (portReady) {
+                                        measureHttpThroughSocks5(
+                                            socksPort = port,
+                                            serverName = safeServerLogLabel(server, suppressRawNameInLogs),
+                                            testUrl = testUrl,
+                                            budget = budget,
+                                            suppressPingSuccessLog = suppressRawNameInLogs,
+                                            failureReasons = failReasons
+                                        )
+                                    } else {
+                                        failReasons.computeIfAbsent("port_not_ready") {
+                                            java.util.concurrent.atomic.AtomicInteger(0)
+                                        }.incrementAndGet()
+                                        LatencyResult.Timeout
+                                    }
+                                    if (result is LatencyResult.Success) {
+                                        okCounter.incrementAndGet()
+                                        if (onExitTunnelReady != null) {
+                                            try {
+                                                onExitTunnelReady(server, port)
+                                            } catch (ce: CancellationException) {
+                                                throw ce
+                                            } catch (_: Exception) {
+                                            }
+                                        }
+                                    }
                                     onServerFinished(server.id, result)
                                 }
                             }
                         }.awaitAll()
+                    }
+                    val okCount = okCounter.get()
+                    val failCount = batchEntries.size - okCount
+                    if (failCount > 0 && okCount == 0 && failReasons.isNotEmpty()) {
+                        val topReason = failReasons.entries.maxByOrNull { it.value.get() }
+                            ?.let { "${it.key} x${it.value.get()}" }
+                        if (topReason != null) {
+                            AppLogStore.warn("PING", "Batch 0/${batchEntries.size} OK (top: $topReason)")
+                        }
                     }
                 }
             }
@@ -444,8 +673,8 @@ class ServerLatencyTester(
 
         if (shouldBisect) {
             val mid = validServers.size / 2
-            runBatchWithBisect(validServers.take(mid), datDir, semaphore, budget, testUrl, suppressRawNameInLogs, onServerStarted, onServerFinished)
-            runBatchWithBisect(validServers.drop(mid), datDir, semaphore, budget, testUrl, suppressRawNameInLogs, onServerStarted, onServerFinished)
+            runBatchWithBisect(validServers.take(mid), datDir, semaphore, budget, testUrl, suppressRawNameInLogs, onExitTunnelReady, onServerStarted, onServerFinished)
+            runBatchWithBisect(validServers.drop(mid), datDir, semaphore, budget, testUrl, suppressRawNameInLogs, onExitTunnelReady, onServerStarted, onServerFinished)
         }
     }
 
@@ -477,7 +706,8 @@ class ServerLatencyTester(
         server: ServerConfig,
         testUrl: String = DEFAULT_TEST_URL,
         budget: AdaptiveEngineBudget? = null,
-        suppressRawNameInLogs: Boolean = false
+        suppressRawNameInLogs: Boolean = false,
+        onExitTunnelReady: (suspend (ServerConfig, Int) -> Unit)? = null
     ): LatencyResult {
         val safeLabel = safeServerLogLabel(server, suppressRawNameInLogs)
         if (XrayConfigBuilder.isInsecureVlessDisallowed(server)) {
@@ -518,13 +748,22 @@ class ServerLatencyTester(
                 }
                 return LatencyResult.Timeout
             }
-            measureHttpThroughSocks5(
+            val result = measureHttpThroughSocks5(
                 socksPort = socksPort,
                 serverName = safeLabel,
                 testUrl = testUrl,
                 budget = budget,
                 suppressPingSuccessLog = suppressRawNameInLogs
             )
+            if (result is LatencyResult.Success && onExitTunnelReady != null) {
+                try {
+                    onExitTunnelReady(server, socksPort)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                }
+            }
+            result
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
@@ -564,7 +803,7 @@ class ServerLatencyTester(
         return false
     }
 
-    internal fun buildSocks5Client(socksPort: Int): OkHttpClient {
+    internal fun buildSocks5Client(socksPort: Int, timeoutMs: Long = TIMEOUT_MS): OkHttpClient {
         val socksDns = object : Dns {
             override fun lookup(hostname: String): List<InetAddress> {
                 return listOf(InetAddress.getByAddress(hostname, byteArrayOf(127, 0, 0, 1)))
@@ -573,7 +812,11 @@ class ServerLatencyTester(
         return baseHttpClient.newBuilder()
             .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
             .dns(socksDns)
-            .socketFactory(Socks5SocketFactory(socksPort, TIMEOUT_MS.toInt()))
+            .socketFactory(Socks5SocketFactory(socksPort, timeoutMs.toInt()))
+            .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            .writeTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            .callTimeout(timeoutMs + 1_000L, TimeUnit.MILLISECONDS)
             .build()
     }
 
@@ -601,7 +844,8 @@ class ServerLatencyTester(
         testUrl: String = DEFAULT_TEST_URL,
         budget: AdaptiveEngineBudget? = null,
         recheckFast: Boolean = true,
-        suppressPingSuccessLog: Boolean = false
+        suppressPingSuccessLog: Boolean = false,
+        failureReasons: java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>? = null
     ): LatencyResult {
         // Real-delay check: full TLS/Reality handshake + HTTP GET through the SOCKS5 outbound.
         val client = buildSocks5Client(socksPort)
@@ -611,8 +855,23 @@ class ServerLatencyTester(
             label = serverName,
             budget = budget,
             recheckFast = recheckFast,
-            suppressPingSuccessLog = suppressPingSuccessLog
+            suppressPingSuccessLog = suppressPingSuccessLog,
+            failureReasons = failureReasons
         )
+    }
+
+    private fun summarizeFailureReason(message: String?): String {
+        val lower = message.orEmpty().lowercase(java.util.Locale.ROOT)
+        return when {
+            lower.isBlank() -> "unknown"
+            "connection refused" in lower -> "conn_refused"
+            "timeout" in lower || "timed out" in lower -> "timeout"
+            "eof" in lower || "connection reset" in lower || "broken pipe" in lower || "closed" in lower -> "conn_closed"
+            "ssl" in lower || "tls" in lower || "handshake" in lower || "certificate" in lower -> "tls_error"
+            "socks5" in lower -> "socks5_error"
+            "http_" in lower -> lower.take(24)
+            else -> lower.take(40)
+        }
     }
 
     private suspend fun probeSingleUrl(
@@ -621,7 +880,8 @@ class ServerLatencyTester(
         label: String,
         budget: AdaptiveEngineBudget? = null,
         recheckFast: Boolean = true,
-        suppressPingSuccessLog: Boolean = false
+        suppressPingSuccessLog: Boolean = false,
+        failureReasons: java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>? = null
     ): LatencyResult {
         val trimmed = url.trim()
         val targetUrl = if (trimmed.isEmpty()) DEFAULT_TEST_URL else normalizeTestUrl(trimmed)
@@ -639,11 +899,15 @@ class ServerLatencyTester(
                     when (val recheck = executeTimedRequest(client, request, label = "$label#recheck")) {
                         is ProbeAttemptOutcome.Success -> recheck.latencyMs
                         else -> {
-                            AppLogStore.warn(
-                                "PING",
-                                "False fast OK rejected (<${FAST_PING_THRESHOLD_MS}ms): $label (first=${outcome.latencyMs}ms)"
-                            )
-                            return LatencyResult.Timeout
+                            if (outcome.latencyMs < STRICT_FAST_REJECT_THRESHOLD_MS) {
+                                AppLogStore.warn(
+                                    "PING",
+                                    "False fast OK rejected (<${STRICT_FAST_REJECT_THRESHOLD_MS}ms): $label (first=${outcome.latencyMs}ms)"
+                                )
+                                return LatencyResult.Timeout
+                            } else {
+                                outcome.latencyMs
+                            }
                         }
                     }
                 } else {
@@ -656,8 +920,16 @@ class ServerLatencyTester(
                 }
                 LatencyResult.Success(finalLatency)
             }
-            is ProbeAttemptOutcome.UnexpectedHttpStatus -> LatencyResult.Timeout
+            is ProbeAttemptOutcome.UnexpectedHttpStatus -> {
+                failureReasons?.computeIfAbsent("http_${outcome.code}") {
+                    java.util.concurrent.atomic.AtomicInteger(0)
+                }?.incrementAndGet()
+                LatencyResult.Timeout
+            }
             is ProbeAttemptOutcome.NetworkFailure -> {
+                failureReasons?.computeIfAbsent(summarizeFailureReason(outcome.message)) {
+                    java.util.concurrent.atomic.AtomicInteger(0)
+                }?.incrementAndGet()
                 if (isInfraFailureMessage(outcome.message)) {
                     budget?.recordInfraFailure(outcome.message)
                 }

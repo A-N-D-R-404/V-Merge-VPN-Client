@@ -1837,17 +1837,31 @@ class MainViewModel(
                                             hostKey.isNotBlank() &&
                                             hostKey !in revalidatedHosts
                                         val cacheBefore = synchronized(streamLock) { streamedCache }
-                                        val singleRes = countryResolver.resolveCountries(
-                                            servers = listOf(origServer),
-                                            existingCache = cacheBefore,
-                                            language = currentLang,
-                                            forceRefresh = needsForce
-                                        )
-                                        if (needsForce) {
-                                            revalidatedHosts.add(hostKey)
+                                        val exitKey = CountryResolver.exitCountryCacheKey(origServer.id)
+                                        val cachedExit = cacheBefore[exitKey]
+                                        val hasValidExit = !cachedExit.isNullOrBlank() &&
+                                            !CountryResolver.isUnknownCountryName(cachedExit) &&
+                                            cachedExit != CountryResolver.UNKNOWN_COUNTRY_CODE
+                                        if (hasValidExit) {
+                                            val localizedSrv = CountryResolver.applyCachedCountries(
+                                                listOf(origServer),
+                                                cacheBefore,
+                                                currentLang
+                                            ).firstOrNull() ?: origServer
+                                            localizedSrv to cacheBefore
+                                        } else {
+                                            val singleRes = countryResolver.resolveCountries(
+                                                servers = listOf(origServer),
+                                                existingCache = cacheBefore,
+                                                language = currentLang,
+                                                forceRefresh = needsForce
+                                            )
+                                            if (needsForce) {
+                                                revalidatedHosts.add(hostKey)
+                                            }
+                                            val resolvedSrv = singleRes.servers.firstOrNull() ?: origServer
+                                            resolvedSrv to singleRes.hostCountryCache
                                         }
-                                        val resolvedSrv = singleRes.servers.firstOrNull() ?: origServer
-                                        resolvedSrv to singleRes.hostCountryCache
                                     }
                                     val (resolvedSrv, resolvedCacheDelta) = resolvedPair
                                     val latencyClass = ServerLatencyTester.classifyLatency(latency.latencyMs)
@@ -1876,6 +1890,38 @@ class MainViewModel(
                         testUrl = _uiState.value.pingCheckUrl,
                         maxConcurrentEngines = _uiState.value.concurrentTestsCount,
                         suppressRawNameInLogs = true,
+                        needsExitCheck = { srv ->
+                            val exitKey = CountryResolver.exitCountryCacheKey(srv.id)
+                            val hasCachedExit = synchronized(streamLock) {
+                                val cached = streamedCache[exitKey]
+                                !cached.isNullOrBlank() &&
+                                    !CountryResolver.isUnknownCountryName(cached) &&
+                                    cached != CountryResolver.UNKNOWN_COUNTRY_CODE
+                            }
+                            !hasCachedExit || countryForceRevalidation
+                        },
+                        onExitTunnelReady = { srv, socksPort ->
+                            val exitKey = CountryResolver.exitCountryCacheKey(srv.id)
+                            val hasCachedExit = synchronized(streamLock) {
+                                val cached = streamedCache[exitKey]
+                                !cached.isNullOrBlank() &&
+                                    !CountryResolver.isUnknownCountryName(cached) &&
+                                    cached != CountryResolver.UNKNOWN_COUNTRY_CODE
+                            }
+                            if (!hasCachedExit || countryForceRevalidation) {
+                                val exitCode = countryResolver.resolveExitCountryThroughSocks5(
+                                    socksPort = socksPort,
+                                    latencyTester = latencyTester,
+                                    timeoutMs = 2_500L,
+                                    fastOnly = true
+                                )
+                                if (exitCode != null) {
+                                    synchronized(streamLock) {
+                                        streamedCache = streamedCache + (exitKey to exitCode)
+                                    }
+                                }
+                            }
+                        },
                         onServerStarted = {},
                         onServerFinished = { serverId, result ->
                             val srv = serverById[serverId] ?: return@testServers
@@ -2271,7 +2317,21 @@ class MainViewModel(
                     _uiState.update {
                         it.copy(latencies = it.latencies + (target.id to LatencyResult.Testing))
                     }
-                    val result = latencyTester.testServer(target, _uiState.value.pingCheckUrl)
+                    val result = latencyTester.testServer(
+                        server = target,
+                        testUrl = _uiState.value.pingCheckUrl,
+                        onExitTunnelReady = { srv, socksPort ->
+                            val exitCode = countryResolver.resolveExitCountryThroughSocks5(
+                                socksPort = socksPort,
+                                latencyTester = latencyTester,
+                                timeoutMs = 2_500L,
+                                fastOnly = true
+                            )
+                            if (exitCode != null) {
+                                applyVerifiedExitCountry(srv, exitCode)
+                            }
+                        }
+                    )
                     _uiState.update {
                         it.copy(latencies = it.latencies + (target.id to result))
                     }
@@ -2324,7 +2384,21 @@ class MainViewModel(
                     actionMessage = null
                 )
             }
-            val result = latencyTester.testServer(server, _uiState.value.pingCheckUrl)
+            val result = latencyTester.testServer(
+                server = server,
+                testUrl = _uiState.value.pingCheckUrl,
+                onExitTunnelReady = { srv, socksPort ->
+                    val exitCode = countryResolver.resolveExitCountryThroughSocks5(
+                        socksPort = socksPort,
+                        latencyTester = latencyTester,
+                        timeoutMs = 2_500L,
+                        fastOnly = true
+                    )
+                    if (exitCode != null) {
+                        applyVerifiedExitCountry(srv, exitCode)
+                    }
+                }
+            )
             val lCtx = localizedContext()
             _uiState.update { state ->
                 val activeId = activeConnectionServer()?.id
@@ -2432,6 +2506,31 @@ class MainViewModel(
                     concurrentTests = snapshot.concurrentTestsCount,
                     testUrl = _uiState.value.pingCheckUrl,
                     maxConcurrentEngines = snapshot.concurrentTestsCount,
+                    needsExitCheck = { srv ->
+                        val exitKey = CountryResolver.exitCountryCacheKey(srv.id)
+                        val cachedExit = hostCountryCache[exitKey]
+                        cachedExit.isNullOrBlank() ||
+                            CountryResolver.isUnknownCountryName(cachedExit) ||
+                            cachedExit == CountryResolver.UNKNOWN_COUNTRY_CODE
+                    },
+                    onExitTunnelReady = { srv, socksPort ->
+                        val exitKey = CountryResolver.exitCountryCacheKey(srv.id)
+                        val cachedExit = hostCountryCache[exitKey]
+                        val hasCachedExit = !cachedExit.isNullOrBlank() &&
+                            !CountryResolver.isUnknownCountryName(cachedExit) &&
+                            cachedExit != CountryResolver.UNKNOWN_COUNTRY_CODE
+                        if (!hasCachedExit) {
+                            val exitCode = countryResolver.resolveExitCountryThroughSocks5(
+                                socksPort = socksPort,
+                                latencyTester = latencyTester,
+                                timeoutMs = 2_500L,
+                                fastOnly = true
+                            )
+                            if (exitCode != null) {
+                                applyVerifiedExitCountry(srv, exitCode)
+                            }
+                        }
+                    },
                     onServerStarted = { serverId ->
                         val shouldEmitNow: Boolean
                         val latenciesCopy: Map<String, LatencyResult>

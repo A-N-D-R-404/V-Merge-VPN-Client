@@ -728,4 +728,64 @@ class ShareLinkParserTest {
         }
         assertEquals(0, com.example.xray.LibXrayBridge.reservedPortCount())
     }
+
+    @Test
+    fun `builds and decodes libXray pingBatch payload and results`() {
+        val configs = listOf(
+            """{"outbounds":[{"tag":"proxy","protocol":"vless"}]}""",
+            """{"outbounds":[{"tag":"proxy","protocol":"trojan"}]}"""
+        )
+        val payload = com.example.xray.LibXrayBridge.buildPingBatchPayloadJson(
+            outboundConfigsJson = configs,
+            timeoutSec = 10,
+            url = "https://cp.cloudflare.com/generate_204",
+            outboundTag = "proxy"
+        )
+        assertEquals(10, payload.getInt("timeout"))
+        assertEquals("https://cp.cloudflare.com/generate_204", payload.getString("url"))
+        val cfgArray = payload.getJSONArray("configs")
+        assertEquals(2, cfgArray.length())
+        assertEquals(configs[0], cfgArray.getJSONObject(0).getString("xrayJson"))
+        assertEquals("proxy", cfgArray.getJSONObject(0).getString("outboundTag"))
+
+        val clampedPayload = com.example.xray.LibXrayBridge.buildPingBatchPayloadJson(
+            outboundConfigsJson = configs,
+            timeoutSec = 0,
+            url = "https://cp.cloudflare.com/generate_204"
+        )
+        assertEquals(1, clampedPayload.getInt("timeout"))
+
+        val rawResponse = """
+            {
+              "results": [
+                {"success": true, "delay": 83, "error": ""},
+                {"success": true, "delay": 0, "error": ""},
+                {"success": true, "delay": 10000, "error": ""},
+                {"success": false, "delay": 11000, "error": "context deadline exceeded"},
+                {"success": true, "delay": 120, "error": "unexpected EOF"}
+              ]
+            }
+        """.trimIndent()
+        val decoded = com.example.xray.LibXrayBridge.decodePingBatchResults(rawResponse)
+        assertEquals(5, decoded.size)
+
+        assertTrue(decoded[0].success)
+        assertEquals(83L, decoded[0].delayMs)
+        assertEquals("", decoded[0].error)
+
+        assertTrue(decoded[1].success)
+        assertEquals(1L, decoded[1].delayMs)
+
+        assertFalse(decoded[2].success)
+        assertEquals(10_000L, decoded[2].delayMs)
+
+        assertFalse(decoded[3].success)
+        assertEquals(11_000L, decoded[3].delayMs)
+        assertEquals("context deadline exceeded", decoded[3].error)
+
+        assertFalse(decoded[4].success)
+        assertEquals("unexpected EOF", decoded[4].error)
+
+        assertTrue(com.example.xray.LibXrayBridge.decodePingBatchResults("").isEmpty())
+    }
 }

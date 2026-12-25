@@ -4151,7 +4151,7 @@ class ExampleRobolectricTest {
   @Test
   fun `ServerLatencyTester defaults, classification, and slow_working output file`() {
     assertEquals(12, com.example.xray.ServerLatencyTester.DEFAULT_CONCURRENT_ENGINES)
-    assertEquals(6_000L, com.example.xray.ServerLatencyTester.TIMEOUT_MS)
+    assertEquals(10_000L, com.example.xray.ServerLatencyTester.TIMEOUT_MS)
     assertEquals("OK (fast)", com.example.xray.ServerLatencyTester.classifyLatency(45L))
     assertEquals("OK", com.example.xray.ServerLatencyTester.classifyLatency(100L))
     assertEquals("OK", com.example.xray.ServerLatencyTester.classifyLatency(1500L))
