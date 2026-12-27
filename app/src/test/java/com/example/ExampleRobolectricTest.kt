@@ -4839,4 +4839,191 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("pin_key_biometric").assertDoesNotExist()
   }
+
+  @Test
+  fun `VpnCoreSelector picks highest priority core in AUTO mode and respects manual override`() {
+    val hy2 = ServerConfig(
+      id = "hy2", name = "HY2", protocol = VpnProtocol.HYSTERIA2,
+      host = "h.example.com", port = 443, rawUri = "hy2://pass@h.example.com:443", credential = "pass"
+    )
+    val wg = ServerConfig(
+      id = "wg", name = "WG", protocol = VpnProtocol.WIREGUARD,
+      host = "w.example.com", port = 51820, rawUri = "wg://w.example.com:51820",
+      credential = "privkey", wgPublicKey = "pubkey"
+    )
+    val ss2022 = ServerConfig(
+      id = "ss22", name = "SS22", protocol = VpnProtocol.SHADOWSOCKS,
+      host = "s.example.com", port = 8388, rawUri = "ss://s.example.com:8388",
+      credential = "secret", cipher = "2022-blake3-aes-128-gcm"
+    )
+    val vlessXhttp = ServerConfig(
+      id = "vx", name = "VLESS XHTTP", protocol = VpnProtocol.VLESS,
+      host = "x.example.com", port = 443, rawUri = "vless://u@x.example.com:443",
+      credential = "uuid", network = "xhttp", security = "reality", realityPublicKey = "pk"
+    )
+    val vlessSpider = ServerConfig(
+      id = "vs", name = "VLESS Reality", protocol = VpnProtocol.VLESS,
+      host = "r.example.com", port = 443, rawUri = "vless://u@r.example.com:443",
+      credential = "uuid", network = "tcp", security = "reality", realityPublicKey = "pk", realitySpiderX = "/s"
+    )
+
+    assertEquals(
+      listOf(com.example.model.VpnCoreEngine.SING_BOX, com.example.model.VpnCoreEngine.XRAY),
+      com.example.xray.VpnCoreSelector.selectCandidateEngines(
+        com.example.model.VpnCoreMode.AUTO, hy2, xrayAvailable = true, singBoxAvailable = true
+      )
+    )
+    assertEquals(
+      listOf(com.example.model.VpnCoreEngine.SING_BOX, com.example.model.VpnCoreEngine.XRAY),
+      com.example.xray.VpnCoreSelector.selectCandidateEngines(
+        com.example.model.VpnCoreMode.AUTO, wg, xrayAvailable = true, singBoxAvailable = true
+      )
+    )
+    assertEquals(
+      listOf(com.example.model.VpnCoreEngine.SING_BOX, com.example.model.VpnCoreEngine.XRAY),
+      com.example.xray.VpnCoreSelector.selectCandidateEngines(
+        com.example.model.VpnCoreMode.AUTO, ss2022, xrayAvailable = true, singBoxAvailable = true, hasXrayGeoRules = false
+      )
+    )
+    val ssWithTls = ss2022.copy(id = "ss-tls", security = "tls", network = "ws")
+    assertFalse(com.example.xray.VpnCoreSelector.isSingBoxSupported(ssWithTls))
+    assertEquals(
+      listOf(com.example.model.VpnCoreEngine.XRAY),
+      com.example.xray.VpnCoreSelector.selectCandidateEngines(
+        com.example.model.VpnCoreMode.AUTO, ssWithTls, xrayAvailable = true, singBoxAvailable = true
+      )
+    )
+    assertEquals(
+      listOf(com.example.model.VpnCoreEngine.XRAY, com.example.model.VpnCoreEngine.SING_BOX),
+      com.example.xray.VpnCoreSelector.selectCandidateEngines(
+        com.example.model.VpnCoreMode.AUTO, ss2022, xrayAvailable = true, singBoxAvailable = true, hasXrayGeoRules = true
+      )
+    )
+    assertEquals(
+      listOf(com.example.model.VpnCoreEngine.XRAY),
+      com.example.xray.VpnCoreSelector.selectCandidateEngines(
+        com.example.model.VpnCoreMode.AUTO, vlessXhttp, xrayAvailable = true, singBoxAvailable = true
+      )
+    )
+    assertEquals(
+      com.example.model.VpnCoreEngine.XRAY,
+      com.example.xray.VpnCoreSelector.primaryEngine(
+        com.example.model.VpnCoreMode.AUTO, vlessSpider, xrayAvailable = true, singBoxAvailable = true
+      )
+    )
+    // Fallback when sing-box binary is unavailable
+    assertEquals(
+      listOf(com.example.model.VpnCoreEngine.XRAY),
+      com.example.xray.VpnCoreSelector.selectCandidateEngines(
+        com.example.model.VpnCoreMode.AUTO, hy2, xrayAvailable = true, singBoxAvailable = false
+      )
+    )
+    // Strict manual choice
+    assertEquals(
+      listOf(com.example.model.VpnCoreEngine.SING_BOX),
+      com.example.xray.VpnCoreSelector.selectCandidateEngines(
+        com.example.model.VpnCoreMode.SING_BOX, vlessSpider, xrayAvailable = true, singBoxAvailable = true
+      )
+    )
+  }
+
+  @Test
+  fun `SingBoxConfigBuilder generates valid modern sing-box 1_14 schema for WG, HY2, VLESS Reality and rejects XHTTP`() {
+    val wg = ServerConfig(
+      id = "wg", name = "WG", protocol = VpnProtocol.WIREGUARD,
+      host = "w.example.com", port = 51820, rawUri = "wg://w.example.com:51820",
+      credential = "privkey", wgPublicKey = "pubkey", wgLocalAddresses = listOf("10.0.0.2/32"), wgReserved = listOf(1, 2, 3)
+    )
+    val wgJson = org.json.JSONObject(com.example.xray.SingBoxConfigBuilder.buildConfigJson(wg, 10809))
+    assertEquals("dns-local", wgJson.getJSONObject("route").getString("default_domain_resolver"))
+    assertEquals("https", wgJson.getJSONObject("dns").getJSONArray("servers").getJSONObject(0).getString("type"))
+    val wgEndpoint = wgJson.getJSONArray("endpoints").getJSONObject(0)
+    assertEquals("wireguard", wgEndpoint.getString("type"))
+    assertFalse(wgEndpoint.getBoolean("system"))
+    assertEquals("10809", wgJson.getJSONArray("inbounds").getJSONObject(0).getInt("listen_port").toString())
+
+    val ss = ServerConfig(
+      id = "ss", name = "SS", protocol = VpnProtocol.SHADOWSOCKS,
+      host = "s.example.com", port = 8388, rawUri = "ss://s.example.com:8388",
+      credential = "secret", cipher = "2022-blake3-aes-128-gcm", security = "tls", network = "ws"
+    )
+    val ssJson = org.json.JSONObject(com.example.xray.SingBoxConfigBuilder.buildConfigJson(ss, 10813))
+    val ssOut = ssJson.getJSONArray("outbounds").getJSONObject(0)
+    assertEquals("shadowsocks", ssOut.getString("type"))
+    assertFalse(ssOut.has("tls"))
+    assertFalse(ssOut.has("transport"))
+
+    val hy2 = ServerConfig(
+      id = "hy2", name = "HY2", protocol = VpnProtocol.HYSTERIA2,
+      host = "h.example.com", port = 443, rawUri = "hy2://pass@h.example.com:443",
+      credential = "pass", portHopping = "20000-30000", obfsType = "salamander", obfsPassword = "obfs", sni = "sni.example.com"
+    )
+    val hy2Json = org.json.JSONObject(com.example.xray.SingBoxConfigBuilder.buildConfigJson(hy2, 10810))
+    val hy2Out = hy2Json.getJSONArray("outbounds").getJSONObject(0)
+    assertEquals("hysteria2", hy2Out.getString("type"))
+    assertEquals("20000:30000", hy2Out.getJSONArray("server_ports").getString(0))
+    assertEquals("salamander", hy2Out.getJSONObject("obfs").getString("type"))
+
+    val vless = ServerConfig(
+      id = "vl", name = "VL", protocol = VpnProtocol.VLESS,
+      host = "v.example.com", port = 443, rawUri = "vless://u@v.example.com:443",
+      credential = "11111111-1111-1111-1111-111111111111", network = "ws", path = "/ws",
+      security = "reality", sni = "www.google.com", realityPublicKey = "pk123", realityShortId = "abcd",
+      flow = "xtls-rprx-vision"
+    )
+    val vlessJson = org.json.JSONObject(
+      com.example.xray.SingBoxConfigBuilder.buildConfigJson(
+        server = vless,
+        socksPort = 10811,
+        geoRoutingRules = com.example.model.GeoRoutingRules(blockAdsRu = true),
+        installedGeoTags = com.example.model.GeoInstalledTags(ruAdsDomains = setOf("ads.example.ru"))
+      )
+    )
+    val vlOut = vlessJson.getJSONArray("outbounds").getJSONObject(0)
+    assertEquals("vless", vlOut.getString("type"))
+    assertFalse(vlOut.has("flow"))
+    assertEquals("pk123", vlOut.getJSONObject("tls").getJSONObject("reality").getString("public_key"))
+    assertEquals("ws", vlOut.getJSONObject("transport").getString("type"))
+    val routeRules = vlessJson.getJSONObject("route").getJSONArray("rules")
+    assertTrue((0 until routeRules.length()).any { routeRules.getJSONObject(it).optString("action") == "reject" })
+
+    val vlessMissingKey = vless.copy(network = "tcp", realityPublicKey = "  ")
+    val missingKeyFailed = runCatching { com.example.xray.SingBoxConfigBuilder.buildConfigJson(vlessMissingKey, 10814) }.isFailure
+    assertTrue(missingKeyFailed)
+
+    val xhttp = vless.copy(network = "xhttp")
+    val xhttpFailed = runCatching { com.example.xray.SingBoxConfigBuilder.buildConfigJson(xhttp, 10812) }.isFailure
+    assertTrue(xhttpFailed)
+  }
+
+  @Test
+  fun `SettingsScreen renders VPN core selector options and invokes callback`() {
+    val selected = mutableListOf<com.example.model.VpnCoreMode>()
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        com.example.ui.SettingsScreen(
+          uiState = MainUiState(vpnCoreMode = com.example.model.VpnCoreMode.AUTO),
+          initialExpandRouting = true,
+          onBack = {},
+          onLoadInstalledApps = {},
+          onSelectRoutingMode = {},
+          onSelectCoreMode = { selected.add(it) },
+          onToggleAppPackage = {},
+          onSelectAllApps = {},
+          onClearSelectedApps = {},
+          onAppSearchQueryChange = {},
+          onReconnectVpn = {}
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("core_mode_auto_option").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("core_mode_xray_option").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("core_mode_singbox_option").performScrollTo().performClick()
+    assertEquals(
+      listOf(com.example.model.VpnCoreMode.XRAY, com.example.model.VpnCoreMode.SING_BOX),
+      selected
+    )
+  }
 }

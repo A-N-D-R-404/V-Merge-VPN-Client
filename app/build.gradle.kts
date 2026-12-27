@@ -1,5 +1,7 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.io.BufferedInputStream
 import java.net.URI
+import java.util.zip.GZIPInputStream
 import java.util.zip.ZipInputStream
 
 plugins {
@@ -97,6 +99,126 @@ android {
     includeInApk = false
     includeInBundle = true
   }
+  packaging {
+    jniLibs {
+      // Required so libsingbox.so is extracted with +x permission to nativeLibraryDir on Android 10+.
+      useLegacyPackaging = true
+    }
+  }
+}
+
+val singBoxVersion = "1.14.11"
+val singBoxJniLibsDir = layout.buildDirectory.dir("generated/singboxJniLibs").get().asFile
+val singBoxCacheDir = rootProject.file(".gradle/singbox-cache/$singBoxVersion")
+
+abstract class PrepareSingBoxJniLibsTask : DefaultTask() {
+  @get:Input
+  abstract val version: Property<String>
+
+  @get:Internal
+  abstract val cacheDir: DirectoryProperty
+
+  @get:OutputDirectory
+  abstract val outputDir: DirectoryProperty
+
+  private fun extractSingleBinaryFromTarGz(tarGzFile: File, targetName: String, destFile: File): Boolean {
+    GZIPInputStream(BufferedInputStream(tarGzFile.inputStream())).use { gis ->
+      val header = ByteArray(512)
+      while (true) {
+        var readTotal = 0
+        while (readTotal < 512) {
+          val n = gis.read(header, readTotal, 512 - readTotal)
+          if (n <= 0) return false
+          readTotal += n
+        }
+        if (header.all { it == 0.toByte() }) return false
+        val rawName = String(header, 0, 100, Charsets.US_ASCII).substringBefore('\u0000').trim()
+        val sizeRaw = String(header, 124, 12, Charsets.US_ASCII)
+          .substringBefore('\u0000')
+          .trim()
+        val fileSize = if (sizeRaw.isEmpty()) 0L else sizeRaw.toLong(8)
+        val typeFlag = header[156].toInt().toChar()
+        val isRegular = typeFlag == '0' || typeFlag == '\u0000'
+        val baseName = rawName.substringAfterLast('/')
+        if (isRegular && baseName == targetName && fileSize > 1_000_000L) {
+          destFile.parentFile.mkdirs()
+          destFile.outputStream().use { out ->
+            var remaining = fileSize
+            val buf = ByteArray(64 * 1024)
+            while (remaining > 0L) {
+              val toRead = minOf(buf.size.toLong(), remaining).toInt()
+              val n = gis.read(buf, 0, toRead)
+              if (n <= 0) return false
+              out.write(buf, 0, n)
+              remaining -= n
+            }
+          }
+          destFile.setExecutable(true, false)
+          return true
+        }
+        val padded = ((fileSize + 511L) / 512L) * 512L
+        var toSkip = padded
+        val skipBuf = ByteArray(16 * 1024)
+        while (toSkip > 0L) {
+          val n = gis.read(skipBuf, 0, minOf(skipBuf.size.toLong(), toSkip).toInt())
+          if (n <= 0) return false
+          toSkip -= n
+        }
+      }
+    }
+  }
+
+  @TaskAction
+  fun execute() {
+    val sbVer = version.get()
+    val cacheRoot = cacheDir.get().asFile.apply { mkdirs() }
+    val outRoot = outputDir.get().asFile.apply { mkdirs() }
+    val abis = listOf(
+      "arm64-v8a" to "android-arm64",
+      "armeabi-v7a" to "android-arm",
+      "x86_64" to "android-amd64"
+    )
+    abis.forEach { (androidAbi, releaseArch) ->
+      val outSo = File(outRoot, "$androidAbi/libsingbox.so")
+      if (outSo.exists() && outSo.length() > 1_000_000L) return@forEach
+      val cachedSo = File(cacheRoot, "$androidAbi/libsingbox.so")
+      if (!cachedSo.exists() || cachedSo.length() <= 1_000_000L) {
+        val tmpTar = File(cacheRoot, "$releaseArch.tar.gz.tmp")
+        val tmpSo = File(cacheRoot, "$androidAbi/libsingbox.so.tmp")
+        val url = "https://github.com/SagerNet/sing-box/releases/download/v$sbVer/sing-box-$sbVer-$releaseArch.tar.gz"
+        URI(url).toURL().openStream().use { input ->
+          tmpTar.outputStream().use { output -> input.copyTo(output) }
+        }
+        val extracted = extractSingleBinaryFromTarGz(tmpTar, "sing-box", tmpSo)
+        tmpTar.delete()
+        if (!extracted || tmpSo.length() <= 1_000_000L) {
+          tmpSo.delete()
+          error("Failed to extract valid sing-box binary from $url")
+        }
+        cachedSo.parentFile.mkdirs()
+        if (cachedSo.exists()) cachedSo.delete()
+        if (!tmpSo.renameTo(cachedSo)) {
+          tmpSo.copyTo(cachedSo, overwrite = true)
+          tmpSo.delete()
+        }
+      }
+      outSo.parentFile.mkdirs()
+      cachedSo.copyTo(outSo, overwrite = true)
+      outSo.setExecutable(true, false)
+    }
+  }
+}
+
+val prepareSingBoxJniLibs = tasks.register<PrepareSingBoxJniLibsTask>("prepareSingBoxJniLibs") {
+  version.set(singBoxVersion)
+  cacheDir.set(singBoxCacheDir)
+  outputDir.set(singBoxJniLibsDir)
+}
+android.sourceSets.named("main") {
+  jniLibs.directories.add(singBoxJniLibsDir.absolutePath)
+}
+tasks.named("preBuild") {
+  dependsOn(prepareSingBoxJniLibs)
 }
 
 secrets {

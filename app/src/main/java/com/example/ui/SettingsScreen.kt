@@ -116,6 +116,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onLoadInstalledApps: () -> Unit,
     onSelectRoutingMode: (VpnAppRoutingMode) -> Unit,
+    onSelectCoreMode: (com.example.model.VpnCoreMode) -> Unit = {},
     onToggleAppPackage: (String) -> Unit,
     onSelectAllApps: () -> Unit,
     onClearSelectedApps: () -> Unit,
@@ -165,15 +166,28 @@ fun SettingsScreen(
     val context = LocalContext.current
     val appLogs by AppLogStore.logs.collectAsStateWithLifecycle()
     var xrayVersion by rememberSaveable { mutableStateOf<String?>(null) }
+    var singBoxVersion by rememberSaveable { mutableStateOf<String?>(null) }
+    var singBoxAvailable by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        val resolvedVersion = withContext(Dispatchers.IO) {
+        val (resolvedXray, resolvedSingBox, sbAvail) = withContext(Dispatchers.IO) {
             LibXrayBridge.initContext(context.applicationContext)
-            runCatching { LibXrayBridge.getVersion() }
+            val xray = runCatching { LibXrayBridge.getVersion() }
                 .getOrNull()
                 ?.takeIf { it.isNotBlank() }
+            val available = com.example.xray.SingBoxBridge.isAvailable(context.applicationContext)
+            val sb = if (available) {
+                runCatching { com.example.xray.SingBoxBridge.getVersion(context.applicationContext) }
+                    .getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+            } else null
+            Triple(xray, sb, available)
         }
-        if (!resolvedVersion.isNullOrBlank()) {
-            xrayVersion = resolvedVersion
+        if (!resolvedXray.isNullOrBlank()) {
+            xrayVersion = resolvedXray
+        }
+        singBoxAvailable = sbAvail
+        if (!resolvedSingBox.isNullOrBlank()) {
+            singBoxVersion = resolvedSingBox
         }
     }
 
@@ -204,7 +218,14 @@ fun SettingsScreen(
     } else {
         stringResource(R.string.settings_autoswitch_off_short)
     }
+    val coreModeShort = when (uiState.vpnCoreMode) {
+        com.example.model.VpnCoreMode.AUTO -> stringResource(R.string.settings_core_auto_short)
+        com.example.model.VpnCoreMode.XRAY -> "Xray-core"
+        com.example.model.VpnCoreMode.SING_BOX -> "sing-box"
+    }
     val routingGroupSubtitle = buildString {
+        append(coreModeShort)
+        append(" • ")
         append(routingSubtitle)
         append(" • ")
         append(autoSwitchStatus)
@@ -464,6 +485,35 @@ fun SettingsScreen(
                                     }
                                 }
                             }
+
+                            HyperOsSubSectionLabel(text = stringResource(R.string.settings_section_core))
+
+                            RadioOptionCard(
+                                title = stringResource(R.string.settings_core_auto_title),
+                                description = stringResource(R.string.settings_core_auto_desc),
+                                selected = uiState.vpnCoreMode == com.example.model.VpnCoreMode.AUTO,
+                                onClick = { onSelectCoreMode(com.example.model.VpnCoreMode.AUTO) },
+                                modifier = Modifier.testTag("core_mode_auto_option")
+                            )
+
+                            RadioOptionCard(
+                                title = stringResource(R.string.settings_core_xray_title),
+                                description = stringResource(R.string.settings_core_xray_desc),
+                                selected = uiState.vpnCoreMode == com.example.model.VpnCoreMode.XRAY,
+                                onClick = { onSelectCoreMode(com.example.model.VpnCoreMode.XRAY) },
+                                modifier = Modifier.testTag("core_mode_xray_option")
+                            )
+
+                            RadioOptionCard(
+                                title = stringResource(R.string.settings_core_singbox_title),
+                                description = stringResource(
+                                    if (singBoxAvailable) R.string.settings_core_singbox_desc
+                                    else R.string.settings_core_singbox_unavailable
+                                ),
+                                selected = uiState.vpnCoreMode == com.example.model.VpnCoreMode.SING_BOX,
+                                onClick = { onSelectCoreMode(com.example.model.VpnCoreMode.SING_BOX) },
+                                modifier = Modifier.testTag("core_mode_singbox_option")
+                            )
 
                             HyperOsSubSectionLabel(text = stringResource(R.string.settings_section_routing))
                             RadioOptionCard(
@@ -1404,6 +1454,11 @@ fun SettingsScreen(
                                     label = stringResource(R.string.settings_about_xray_version_label),
                                     value = xrayVersion ?: stringResource(R.string.settings_about_xray_version_unknown),
                                     tag = "about_xray_version_value"
+                                )
+                                AboutInfoRow(
+                                    label = stringResource(R.string.settings_about_singbox_version_label),
+                                    value = singBoxVersion ?: stringResource(R.string.settings_about_xray_version_unknown),
+                                    tag = "about_singbox_version_value"
                                 )
                                 OutlinedButton(
                                     onClick = onCheckAppUpdate,

@@ -295,6 +295,7 @@ class MainActivity : FragmentActivity() {
                             initialExpandRouting = openSettingsWithRoutingExpanded,
                             onLoadInstalledApps = { viewModel.loadInstalledApps() },
                             onSelectRoutingMode = viewModel::setVpnRoutingMode,
+                            onSelectCoreMode = viewModel::setVpnCoreMode,
                             onToggleAppPackage = viewModel::toggleAppPackage,
                             onSelectAllApps = viewModel::selectAllInstalledApps,
                             onClearSelectedApps = viewModel::clearSelectedAppPackages,

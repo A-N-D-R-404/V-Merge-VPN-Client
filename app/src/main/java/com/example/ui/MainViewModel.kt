@@ -95,6 +95,7 @@ data class MainUiState(
     val testingBrokenCount: Int = 0,
     val isSortedByLatency: Boolean = false,
     val routingMode: VpnAppRoutingMode = VpnAppRoutingMode.ALL_APPS,
+    val vpnCoreMode: com.example.model.VpnCoreMode = com.example.model.VpnCoreMode.AUTO,
     val allowedPackages: Set<String> = emptySet(),
     val installedApps: List<InstalledAppInfo> = emptyList(),
     val isLoadingApps: Boolean = false,
@@ -775,6 +776,11 @@ class MainViewModel(
     }
 
     private fun observeSecurityAndAdvancedPrefs() {
+        viewModelScope.launch {
+            repository.vpnCoreModeFlow.collect { mode ->
+                _uiState.update { it.copy(vpnCoreMode = mode) }
+            }
+        }
         viewModelScope.launch {
             repository.killSwitchEnabledFlow.collect { enabled ->
                 _uiState.update { it.copy(killSwitchEnabled = enabled) }
@@ -3259,6 +3265,13 @@ class MainViewModel(
             if (hadKillSwitch) {
                 repository.saveKillSwitchEnabled(false)
             }
+        }
+    }
+
+    fun setVpnCoreMode(mode: com.example.model.VpnCoreMode) {
+        _uiState.update { it.copy(vpnCoreMode = mode) }
+        viewModelScope.launch {
+            repository.saveVpnCoreMode(mode)
         }
     }
 

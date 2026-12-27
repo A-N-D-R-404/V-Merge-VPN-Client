@@ -108,6 +108,22 @@ enum class VpnAppRoutingMode {
     SELECTED_APPS
 }
 
+enum class VpnCoreMode(val storageKey: String) {
+    AUTO("auto"),
+    XRAY("xray"),
+    SING_BOX("sing_box");
+
+    companion object {
+        fun fromStorageKey(raw: String?): VpnCoreMode =
+            entries.firstOrNull { it.storageKey.equals(raw, ignoreCase = true) } ?: AUTO
+    }
+}
+
+enum class VpnCoreEngine(val displayName: String) {
+    XRAY("Xray-core"),
+    SING_BOX("sing-box")
+}
+
 enum class AppThemeMode {
     SYSTEM,
     LIGHT,

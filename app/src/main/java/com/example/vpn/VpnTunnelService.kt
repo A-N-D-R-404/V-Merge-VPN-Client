@@ -31,9 +31,14 @@ import com.example.model.ServerConfig
 import com.example.model.TrafficFormatter
 import com.example.model.VpnAppRoutingMode
 import com.example.model.VpnConnectionState
+import com.example.model.VpnCoreEngine
+import com.example.model.VpnCoreMode
 import com.example.parser.ShareLinkParser
 import com.example.xray.LibXrayBridge
 import com.example.xray.ServerLatencyTester
+import com.example.xray.SingBoxBridge
+import com.example.xray.SingBoxConfigBuilder
+import com.example.xray.VpnCoreSelector
 import com.example.xray.XrayConfigBuilder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -215,6 +220,8 @@ class VpnTunnelService : VpnService() {
     private var activeRoutingSignature: String? = null
     private var activeServer: ServerConfig? = null
     private var activeSocksPort: Int = 0
+    @Volatile
+    private var activeCoreEngine: VpnCoreEngine = VpnCoreEngine.XRAY
     private val isHevRunning = AtomicBoolean(false)
     private val isTunnelActive = AtomicBoolean(false)
     private val userInitiatedStop = AtomicBoolean(false)
@@ -493,53 +500,171 @@ class VpnTunnelService : VpnService() {
             activeSocksPort = socksPort
             val accessLogFile = AppLogStore.getXrayAccessLogFile(applicationContext)
             runCatching { accessLogFile.writeText("", Charsets.UTF_8) }
-            val xrayJson = runCatching {
-                XrayConfigBuilder.buildFullXrayJson(
-                    server = server,
-                    socksPort = socksPort,
-                    geoRoutingRules = if (installedGeoTags != null) requestedGeoRules else GeoRoutingRules(),
-                    installedGeoTags = installedGeoTags,
-                    assetDir = datDir,
-                    accessLogPath = accessLogFile.absolutePath
+
+            val coreMode = runCatching { repo.vpnCoreModeFlow.first() }.getOrDefault(VpnCoreMode.AUTO)
+            val hasXrayGeoRules = requestedGeoRules.blockAds ||
+                requestedGeoRules.bypassRu ||
+                requestedGeoRules.bypassIr ||
+                requestedGeoRules.bypassCn
+            val candidateEngines = VpnCoreSelector.selectCandidateEngines(
+                mode = coreMode,
+                server = server,
+                xrayAvailable = LibXrayBridge.isNativeAvailable(),
+                singBoxAvailable = SingBoxBridge.isAvailable(applicationContext),
+                hasXrayGeoRules = hasXrayGeoRules
+            )
+            if (candidateEngines.isEmpty()) {
+                val unavailableMsg = localizedCtx().getString(
+                    if (coreMode == VpnCoreMode.SING_BOX) R.string.error_singbox_unavailable
+                    else R.string.error_xray_start_failed
                 )
-            }.getOrElse { e ->
-                val rawErr = e.message.orEmpty()
-                val friendlyErr = if (rawErr.startsWith("SKIP (vless without encryption)")) {
-                    localizedCtx().getString(R.string.error_vless_without_encryption_skip, server.host)
+                AppLogStore.error("VPN", "Stage 2/5 no compatible core available (mode=$coreMode)")
+                failAndStop(unavailableMsg, server, reason = "core_unavailable")
+                return@launch
+            }
+            AppLogStore.info(
+                "VPN",
+                "Core selection (mode=${coreMode.storageKey}): ${candidateEngines.joinToString(" -> ") { it.displayName }}"
+            )
+
+            var launchedEngine: VpnCoreEngine? = null
+            var lastStartError = ""
+            var lastStartReason = "config_generation_failed"
+
+            for ((idx, engine) in candidateEngines.withIndex()) {
+                if (idx > 0) {
+                    AppLogStore.warn("VPN", "Core fallback: trying ${engine.displayName}")
+                }
+                val startAttemptOk = when (engine) {
+                    VpnCoreEngine.XRAY -> {
+                        val xrayJson = runCatching {
+                            XrayConfigBuilder.buildFullXrayJson(
+                                server = server,
+                                socksPort = socksPort,
+                                geoRoutingRules = if (installedGeoTags != null) requestedGeoRules else GeoRoutingRules(),
+                                installedGeoTags = installedGeoTags,
+                                assetDir = datDir,
+                                accessLogPath = accessLogFile.absolutePath
+                            )
+                        }.getOrElse { e ->
+                            val rawErr = e.message.orEmpty()
+                            lastStartError = if (rawErr.startsWith("SKIP (vless without encryption)")) {
+                                localizedCtx().getString(R.string.error_vless_without_encryption_skip, server.host)
+                            } else {
+                                rawErr.ifBlank { localizedCtx().getString(R.string.error_xray_start_failed) }
+                            }
+                            lastStartReason = "config_generation_failed"
+                            AppLogStore.error("VPN", "Stage 2/5 Xray JSON FAIL: $rawErr")
+                            false
+                        }
+                        if (xrayJson is String) {
+                            AppLogStore.info("VPN", "Stage 2/5 Xray JSON OK: socksPort=$socksPort, geo=${installedGeoTags != null}")
+                            val xrayStartAt = SystemClock.elapsedRealtime()
+                            val startResult = LibXrayBridge.startXrayFromJson(datDir, xrayJson)
+                            val xrayStartMs = SystemClock.elapsedRealtime() - xrayStartAt
+                            if (!startResult.success || !LibXrayBridge.isRunning()) {
+                                lastStartError = startResult.error.ifBlank {
+                                    localizedCtx().getString(R.string.error_xray_start_failed)
+                                }
+                                lastStartReason = "xray_core_error"
+                                AppLogStore.error("VPN", "Stage 3/5 Xray start FAIL (${xrayStartMs}ms): $lastStartError")
+                                runCatching { if (LibXrayBridge.isRunning()) LibXrayBridge.stopXrayAndWait() }
+                                false
+                            } else {
+                                AppLogStore.info("VPN", "Stage 3/5 Xray start OK (${xrayStartMs}ms)")
+                                true
+                            }
+                        } else {
+                            false
+                        }
+                    }
+                    VpnCoreEngine.SING_BOX -> {
+                        if (hasXrayGeoRules) {
+                            AppLogStore.warn("RULES", "sing-box active: .dat geo rules require Xray-core (RU ads domain list still supported)")
+                        }
+                        val sbJson = runCatching {
+                            SingBoxConfigBuilder.buildConfigJson(
+                                server = server,
+                                socksPort = socksPort,
+                                geoRoutingRules = if (installedGeoTags != null) requestedGeoRules else GeoRoutingRules(),
+                                installedGeoTags = installedGeoTags
+                            )
+                        }.getOrElse { e ->
+                            val rawErr = e.message.orEmpty()
+                            lastStartError = when {
+                                rawErr.startsWith("Transport '") && rawErr.contains("not supported by sing-box") -> {
+                                    val netName = rawErr.substringAfter("Transport '").substringBefore("'")
+                                    localizedCtx().getString(R.string.error_singbox_transport_unsupported, netName)
+                                }
+                                rawErr.startsWith("VLESS encryption '") && rawErr.contains("not supported by sing-box") -> {
+                                    localizedCtx().getString(R.string.error_singbox_vless_encryption_unsupported)
+                                }
+                                rawErr == "sing-box binary is unavailable on this device" -> {
+                                    localizedCtx().getString(R.string.error_singbox_unavailable)
+                                }
+                                else -> rawErr.ifBlank { localizedCtx().getString(R.string.error_singbox_start_failed) }
+                            }
+                            lastStartReason = "config_generation_failed"
+                            AppLogStore.error("VPN", "Stage 2/5 sing-box JSON FAIL: $rawErr")
+                            false
+                        }
+                        if (sbJson is String) {
+                            AppLogStore.info("VPN", "Stage 2/5 sing-box JSON OK: socksPort=$socksPort")
+                            val sbStartAt = SystemClock.elapsedRealtime()
+                            val startResult = SingBoxBridge.startFromJson(applicationContext, sbJson)
+                            val sbStartMs = SystemClock.elapsedRealtime() - sbStartAt
+                            if (!startResult.success || !SingBoxBridge.isRunning()) {
+                                lastStartError = startResult.error.ifBlank {
+                                    localizedCtx().getString(R.string.error_singbox_start_failed)
+                                }
+                                lastStartReason = "singbox_core_error"
+                                AppLogStore.error("VPN", "Stage 3/5 sing-box start FAIL (${sbStartMs}ms): $lastStartError")
+                                SingBoxBridge.stopAndWait()
+                                false
+                            } else {
+                                AppLogStore.info("VPN", "Stage 3/5 sing-box start OK (${sbStartMs}ms)")
+                                true
+                            }
+                        } else {
+                            false
+                        }
+                    }
+                }
+
+                if (!startAttemptOk) continue
+
+                val socksWaitAt = SystemClock.elapsedRealtime()
+                if (waitForLocalSocksPort(socksPort)) {
+                    AppLogStore.info(
+                        "VPN",
+                        "Stage 4/5 SOCKS port $socksPort ready (${SystemClock.elapsedRealtime() - socksWaitAt}ms, core=${engine.displayName})"
+                    )
+                    launchedEngine = engine
+                    break
                 } else {
-                    rawErr.ifBlank { localizedCtx().getString(R.string.error_xray_start_failed) }
+                    val waitedMs = SystemClock.elapsedRealtime() - socksWaitAt
+                    AppLogStore.error("VPN", "Stage 4/5 SOCKS port $socksPort timeout (${waitedMs}ms, core=${engine.displayName})")
+                    lastStartError = localizedCtx().getString(
+                        if (engine == VpnCoreEngine.SING_BOX) R.string.error_singbox_start_failed
+                        else R.string.error_xray_start_failed
+                    )
+                    lastStartReason = "connect_timeout_socks"
+                    when (engine) {
+                        VpnCoreEngine.XRAY -> runCatching { if (LibXrayBridge.isRunning()) LibXrayBridge.stopXrayAndWait() }
+                        VpnCoreEngine.SING_BOX -> SingBoxBridge.stopAndWait()
+                    }
                 }
-                AppLogStore.error("VPN", "Stage 2/5 JSON FAIL: $rawErr")
-                failAndStop(friendlyErr, server, reason = "config_generation_failed")
-                return@launch
             }
-            AppLogStore.info("VPN", "Stage 2/5 JSON OK: socksPort=$socksPort, geo=${installedGeoTags != null}")
 
-            val xrayStartAt = SystemClock.elapsedRealtime()
-            val startResult = LibXrayBridge.startXrayFromJson(datDir, xrayJson)
-            val xrayStartMs = SystemClock.elapsedRealtime() - xrayStartAt
-            if (!startResult.success || !LibXrayBridge.isRunning()) {
-                val msg = startResult.error.ifBlank {
-                    localizedCtx().getString(R.string.error_xray_start_failed)
-                }
-                AppLogStore.error("VPN", "Stage 3/5 Xray start FAIL (${xrayStartMs}ms): $msg")
-                failAndStop(msg, server, reason = "xray_core_error")
-                return@launch
-            }
-            AppLogStore.info("VPN", "Stage 3/5 Xray start OK (${xrayStartMs}ms)")
-
-            val socksWaitAt = SystemClock.elapsedRealtime()
-            if (!waitForLocalSocksPort(socksPort)) {
-                val waitedMs = SystemClock.elapsedRealtime() - socksWaitAt
-                AppLogStore.error("VPN", "Stage 4/5 SOCKS port $socksPort timeout (${waitedMs}ms)")
+            if (launchedEngine == null) {
                 failAndStop(
-                    localizedCtx().getString(R.string.error_xray_start_failed),
+                    lastStartError.ifBlank { localizedCtx().getString(R.string.error_xray_start_failed) },
                     server,
-                    reason = "connect_timeout_socks"
+                    reason = lastStartReason
                 )
                 return@launch
             }
-            AppLogStore.info("VPN", "Stage 4/5 SOCKS port $socksPort ready (${SystemClock.elapsedRealtime() - socksWaitAt}ms)")
+            activeCoreEngine = launchedEngine
 
             val routingPrefs = runCatching { repo.vpnRoutingFlow.first() }.getOrNull()
             val selectedPackages = if (routingPrefs?.mode == VpnAppRoutingMode.SELECTED_APPS) {
@@ -666,7 +791,7 @@ class VpnTunnelService : VpnService() {
 
             val connectedSince = System.currentTimeMillis()
             wasConnectedInSession.set(true)
-            AppLogStore.info("VPN", "Connected: ${server.name} (${server.protocol.displayName})")
+            AppLogStore.info("VPN", "Connected: ${server.name} (${server.protocol.displayName}, core=${activeCoreEngine.displayName})")
             VpnStateHolder.setConnected(server, connectedSince, socksPort)
             VpnQuickTileService.requestSync(applicationContext)
             VpnToggleWidgetProvider.updateAll(applicationContext)
@@ -698,10 +823,13 @@ class VpnTunnelService : VpnService() {
                         }
                         break
                     }
-                    if (!LibXrayBridge.isRunning() && !userInitiatedStop.get()) {
+                    if (!isActiveCoreRunning() && !userInitiatedStop.get()) {
                         handleUnexpectedTunnelDrop(
                             server = server,
-                            reason = localizedCtx().getString(R.string.error_xray_start_failed)
+                            reason = localizedCtx().getString(
+                                if (activeCoreEngine == VpnCoreEngine.SING_BOX) R.string.error_singbox_start_failed
+                                else R.string.error_xray_start_failed
+                            )
                         )
                         break
                     }
@@ -720,15 +848,20 @@ class VpnTunnelService : VpnService() {
                     delay(1000L)
                     if (!isActive || !isTunnelActive.get()) break
 
-                    if (!LibXrayBridge.isRunning() && !userInitiatedStop.get()) {
+                    if (!isActiveCoreRunning() && !userInitiatedStop.get()) {
                         handleUnexpectedTunnelDrop(
                             server = server,
-                            reason = localizedCtx().getString(R.string.error_xray_start_failed)
+                            reason = localizedCtx().getString(
+                                if (activeCoreEngine == VpnCoreEngine.SING_BOX) R.string.error_singbox_start_failed
+                                else R.string.error_xray_start_failed
+                            )
                         )
                         break
                     }
 
-                    accessLogOffset = drainXrayAccessLog(accessLogFile, accessLogOffset)
+                    if (activeCoreEngine == VpnCoreEngine.XRAY) {
+                        accessLogOffset = drainXrayAccessLog(accessLogFile, accessLogOffset)
+                    }
 
                     val now = SystemClock.elapsedRealtime()
                     val elapsedMs = (now - lastSampleAt).coerceAtLeast(1L)
@@ -848,6 +981,7 @@ class VpnTunnelService : VpnService() {
                 LibXrayBridge.stopXray()
             }
         }
+        runCatching { SingBoxBridge.stopAndWait() }
 
         val previousTun = tunInterface
         val lockdownTun = runCatching {
@@ -1232,6 +1366,7 @@ class VpnTunnelService : VpnService() {
                 LibXrayBridge.stopXrayAndWait()
             }
         }
+        runCatching { SingBoxBridge.stopAndWait() }
         if (portToRelease > 0) {
             LibXrayBridge.releasePorts(listOf(portToRelease))
         }
@@ -1248,6 +1383,11 @@ class VpnTunnelService : VpnService() {
         latestRawHevRxBytes = 0L
         latestRawHevTxBytes = 0L
         lastNotificationSignature = null
+    }
+
+    private fun isActiveCoreRunning(): Boolean = when (activeCoreEngine) {
+        VpnCoreEngine.XRAY -> LibXrayBridge.isRunning()
+        VpnCoreEngine.SING_BOX -> SingBoxBridge.isRunning()
     }
 
     override fun onRevoke() {

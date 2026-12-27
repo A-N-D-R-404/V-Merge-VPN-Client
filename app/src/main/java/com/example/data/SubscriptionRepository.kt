@@ -161,6 +161,7 @@ class SubscriptionRepository(
         private val KEY_USER_AGREEMENT_ACCEPTED = booleanPreferencesKey("user_agreement_accepted")
         private val KEY_LATENCY_CACHE_JSON = stringPreferencesKey("server_latency_cache_json")
         private val KEY_RU_RESTRICTION_MONITOR_ENABLED = booleanPreferencesKey("ru_restriction_monitor_enabled")
+        private val KEY_VPN_CORE_MODE = stringPreferencesKey("vpn_core_mode")
 
         private fun defaultOkHttpClient(): OkHttpClient =
             OkHttpClient.Builder()
@@ -274,6 +275,11 @@ class SubscriptionRepository(
             prefs[KEY_APP_LANGUAGE]?.let { raw ->
                 runCatching { AppLanguage.valueOf(raw) }.getOrNull()
             } ?: AppLanguage.systemDefault()
+        }.distinctUntilChanged()
+
+    val vpnCoreModeFlow: Flow<com.example.model.VpnCoreMode> =
+        context.vpnPrefsDataStore.data.map { prefs ->
+            com.example.model.VpnCoreMode.fromStorageKey(prefs[KEY_VPN_CORE_MODE])
         }.distinctUntilChanged()
 
     val concurrentTestsFlow: Flow<Int> =
@@ -653,6 +659,12 @@ class SubscriptionRepository(
     suspend fun saveAppLanguage(language: AppLanguage) {
         context.vpnPrefsDataStore.edit { prefs ->
             prefs[KEY_APP_LANGUAGE] = language.name
+        }
+    }
+
+    suspend fun saveVpnCoreMode(mode: com.example.model.VpnCoreMode) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[KEY_VPN_CORE_MODE] = mode.storageKey
         }
     }
 
