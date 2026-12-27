@@ -289,7 +289,10 @@
     <string name="error_downloaded_file_empty">Downloaded file %1$s is empty</string>
     <string name="error_temp_file_missing">Temporary file missing after download: %1$s</string>
     <string name="geo_pack_global">Ads / CN</string>
+    <string name="geo_pack_ads">Ads</string>
+    <string name="geo_pack_cn">CN</string>
     <string name="geo_pack_ru">RU</string>
+    <string name="geo_pack_ads_ru">Ads (RU)</string>
     <string name="geo_pack_ir">IR</string>
     <string name="count_format_thousand_decimal">%1$.1fK</string>
     <string name="count_format_thousand_int">%1$dK</string>

@@ -2817,6 +2817,39 @@ class ExampleRobolectricTest {
     assertEquals(true, com.example.data.GeoFilesRepository.isPackUpdateAvailable("20261210", "20261218"))
     assertFalse(com.example.data.GeoFilesRepository.isPackUpdateAvailable("20261218", "20261218"))
     assertFalse(com.example.data.GeoFilesRepository.isPackUpdateAvailable(null, "20261218"))
+
+    val outdatedMeta = mapOf(
+      com.example.model.GeoPack.GLOBAL to com.example.data.GeoPackMeta(downloadedTag = "1", latestTag = "2"),
+      com.example.model.GeoPack.RU to com.example.data.GeoPackMeta(downloadedTag = "1", latestTag = "2")
+    )
+    assertEquals(
+      "Ads",
+      com.example.data.GeoPreferencesState(
+        routingRules = adsOnly,
+        packMeta = outdatedMeta
+      ).outdatedPacksSummary
+    )
+    assertEquals(
+      "CN",
+      com.example.data.GeoPreferencesState(
+        routingRules = com.example.model.GeoRoutingRules(bypassCn = true),
+        packMeta = outdatedMeta
+      ).outdatedPacksSummary
+    )
+    assertEquals(
+      "Ads / CN",
+      com.example.data.GeoPreferencesState(
+        routingRules = adsAndCn,
+        packMeta = outdatedMeta
+      ).outdatedPacksSummary
+    )
+    assertEquals(
+      "Ads (RU)",
+      com.example.data.GeoPreferencesState(
+        routingRules = ruAdsOnly,
+        packMeta = outdatedMeta
+      ).outdatedPacksSummary
+    )
   }
 
   @Test
@@ -2833,7 +2866,7 @@ class ExampleRobolectricTest {
     com.example.data.GeoFilesRepository.markTempFileActive(activeTmp)
 
     try {
-      repo.cleanupUnusedFiles(com.example.model.GeoRoutingRules(bypassRu = true))
+      assertEquals(true, repo.cleanupUnusedFiles(com.example.model.GeoRoutingRules(bypassRu = true)))
 
       assertEquals(true, keepRuSite.exists())
       assertEquals(true, keepRuIp.exists())
@@ -2842,8 +2875,11 @@ class ExampleRobolectricTest {
       assertFalse(removeLegacy.exists())
       assertFalse(removeTmp.exists())
 
+      // Second pass with no stale files returns false
+      assertFalse(repo.cleanupUnusedFiles(com.example.model.GeoRoutingRules(bypassRu = true)))
+
       // Disabling all rules deletes the remaining RU files too, but still preserves active in-flight temp file
-      repo.cleanupUnusedFiles(com.example.model.GeoRoutingRules())
+      assertEquals(true, repo.cleanupUnusedFiles(com.example.model.GeoRoutingRules()))
       assertFalse(keepRuSite.exists())
       assertFalse(keepRuIp.exists())
       assertEquals(true, activeTmp.exists())

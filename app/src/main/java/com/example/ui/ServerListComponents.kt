@@ -1217,8 +1217,17 @@ internal fun StatusBanners(
                     .fillMaxWidth()
                     .testTag("geo_update_banner")
             ) {
-                val globalPackLabel = stringResource(R.string.geo_pack_global)
-                val ruPackLabel = stringResource(R.string.geo_pack_ru)
+                val rules = uiState.geoPrefs.routingRules
+                val globalPackLabel = when {
+                    rules.blockAds && rules.bypassCn -> stringResource(R.string.geo_pack_global)
+                    rules.bypassCn -> stringResource(R.string.geo_pack_cn)
+                    else -> stringResource(R.string.geo_pack_ads)
+                }
+                val ruPackLabel = if (rules.blockAdsRu && !rules.bypassRu) {
+                    stringResource(R.string.geo_pack_ads_ru)
+                } else {
+                    stringResource(R.string.geo_pack_ru)
+                }
                 val irPackLabel = stringResource(R.string.geo_pack_ir)
                 val localizedOutdatedSummary = uiState.geoPrefs.outdatedPacks.joinToString(", ") { pack ->
                     when (pack) {

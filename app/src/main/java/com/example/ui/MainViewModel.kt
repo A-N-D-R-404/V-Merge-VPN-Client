@@ -3048,7 +3048,7 @@ class MainViewModel(
             result.onSuccess { updatedInfos ->
                 val latestDisplay = updatedInfos.firstOrNull()?.publishedAtDisplay
                 if (updatedInfos.isNotEmpty()) {
-                    AppLogStore.info("GEO", "Geo files updated: ${updatedInfos.size} file(s)")
+                    AppLogStore.info("GEO", "Geo files updated: ${updatedInfos.size} pack(s)")
                 }
                 val msg = if (latestDisplay != null) {
                     lCtx.getString(R.string.msg_geo_updated, latestDisplay)

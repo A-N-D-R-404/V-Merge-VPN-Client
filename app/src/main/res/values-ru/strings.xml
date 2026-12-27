@@ -289,7 +289,10 @@
     <string name="error_downloaded_file_empty">Скачанный файл %1$s пуст</string>
     <string name="error_temp_file_missing">Временный файл отсутствует после загрузки: %1$s</string>
     <string name="geo_pack_global">Реклама / Китай</string>
+    <string name="geo_pack_ads">Реклама</string>
+    <string name="geo_pack_cn">Китай</string>
     <string name="geo_pack_ru">РФ</string>
+    <string name="geo_pack_ads_ru">Реклама (РФ)</string>
     <string name="geo_pack_ir">Иран</string>
     <string name="count_format_thousand_decimal">%1$.1f тыс.</string>
     <string name="count_format_thousand_int">%1$d тыс.</string>

@@ -627,7 +627,8 @@ class ServerLatencyTester(
             withTimeoutOrNull(TCP_PRECHECK_TIMEOUT_MS) {
                 val sock = UnderlyingNetworkHelper.createBypassSocket(context, bypassVpn)
                 socketRef.set(sock)
-                sock.connect(InetSocketAddress(server.host.trim(), server.port), TCP_PRECHECK_TIMEOUT_MS.toInt())
+                val cleanHost = server.host.trim().removePrefix("[").removeSuffix("]")
+                sock.connect(InetSocketAddress(cleanHost, server.port), TCP_PRECHECK_TIMEOUT_MS.toInt())
                 true
             } ?: false
         } catch (ce: CancellationException) {

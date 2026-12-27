@@ -14,18 +14,24 @@ import com.example.model.GeoReleaseInfo
 import com.example.model.GeoRoutingRule
 import com.example.model.GeoRoutingRules
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import okhttp3.CacheControl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.io.BufferedInputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.IOException
-import java.io.RandomAccessFile
+import java.io.InputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -86,7 +92,17 @@ data class GeoPreferencesState(
             .firstOrNull()
 
     val outdatedPacksSummary: String
-        get() = outdatedPacks.joinToString(", ") { it.shortLabel }
+        get() = outdatedPacks.joinToString(", ") { pack ->
+            when (pack) {
+                GeoPack.GLOBAL -> when {
+                    routingRules.blockAds && routingRules.bypassCn -> "Ads / CN"
+                    routingRules.bypassCn -> "CN"
+                    else -> "Ads"
+                }
+                GeoPack.RU -> if (routingRules.blockAdsRu && !routingRules.bypassRu) "Ads (RU)" else "RU"
+                GeoPack.IR -> pack.shortLabel
+            }
+        }
 }
 
 class GeoFilesRepository(
@@ -118,6 +134,18 @@ class GeoFilesRepository(
         private val LEGACY_FILES = setOf("geoip.dat", "geosite.dat")
         private val activeTempPaths: MutableSet<String> = ConcurrentHashMap.newKeySet()
         private val fileCommitLock = Any()
+
+        private data class FileStamp(val path: String, val length: Long, val lastModified: Long)
+        private val geoCategoriesCache = ConcurrentHashMap<String, Pair<FileStamp, Set<String>>>()
+        @Volatile
+        private var ruAdListCache: Pair<FileStamp, Set<String>>? = null
+
+        internal fun invalidateFileCaches(path: String) {
+            geoCategoriesCache.remove(path)
+            if (ruAdListCache?.first?.path == path) {
+                ruAdListCache = null
+            }
+        }
 
         internal fun markTempFileActive(file: File) {
             activeTempPaths.add(file.absolutePath)
@@ -301,87 +329,129 @@ class GeoFilesRepository(
          * Payload bytes for CIDRs/domains are skipped without loading them into memory.
          */
         fun readAvailableGeoCategories(file: File): Set<String> {
-            if (!file.isFile || file.length() <= 0L) return emptySet()
+            if (!file.isFile) {
+                geoCategoriesCache.remove(file.absolutePath)
+                return emptySet()
+            }
+            val fileLen = file.length()
+            if (fileLen <= 0L) {
+                geoCategoriesCache.remove(file.absolutePath)
+                return emptySet()
+            }
+            val stamp = FileStamp(file.absolutePath, fileLen, file.lastModified())
+            geoCategoriesCache[file.absolutePath]?.let { (cachedStamp, cachedTags) ->
+                if (cachedStamp == stamp) return cachedTags
+            }
             return runCatching {
                 val tags = HashSet<String>()
-                RandomAccessFile(file, "r").use { raf ->
-                    val fileLen = raf.length()
-                    while (raf.filePointer < fileLen) {
-                        val header = readVarint(raf) ?: break
+                var pos = 0L
+                BufferedInputStream(FileInputStream(file), 65_536).use { input ->
+                    while (pos < fileLen) {
+                        val headerRead = readVarint(input) ?: break
+                        val header = headerRead.first
+                        pos += headerRead.second
                         val fieldNumber = header ushr 3
                         val wireType = (header and 0x07L).toInt()
                         if (fieldNumber == 1L && wireType == 2) {
-                            val entryLen = readVarint(raf) ?: break
-                            if (entryLen < 0L || entryLen > fileLen - raf.filePointer) break
-                            val entryEnd = raf.filePointer + entryLen
-                            while (raf.filePointer < entryEnd) {
-                                val innerHeader = readVarint(raf) ?: break
+                            val lenRead = readVarint(input) ?: break
+                            val entryLen = lenRead.first
+                            pos += lenRead.second
+                            if (entryLen < 0L || entryLen > fileLen - pos) break
+                            val entryEnd = pos + entryLen
+                            while (pos < entryEnd) {
+                                val innerRead = readVarint(input) ?: break
+                                val innerHeader = innerRead.first
+                                pos += innerRead.second
                                 val innerField = innerHeader ushr 3
                                 val innerWire = (innerHeader and 0x07L).toInt()
                                 if (innerField == 1L && innerWire == 2) {
-                                    val strLen = readVarint(raf) ?: break
-                                    if (strLen < 0L || strLen > entryEnd - raf.filePointer || strLen > 256L) {
+                                    val strLenRead = readVarint(input) ?: break
+                                    val strLen = strLenRead.first
+                                    pos += strLenRead.second
+                                    if (strLen < 0L || strLen > entryEnd - pos || strLen > 256L) {
                                         break
                                     }
                                     val bytes = ByteArray(strLen.toInt())
-                                    raf.readFully(bytes)
+                                    if (!readFully(input, bytes)) break
+                                    pos += strLen
                                     val code = String(bytes, Charsets.UTF_8).trim().lowercase(Locale.ROOT)
                                     if (code.isNotEmpty()) {
                                         tags.add(code)
                                     }
                                     break
                                 } else {
-                                    if (!skipField(raf, innerWire, entryEnd)) break
+                                    val skipped = skipField(input, innerWire, entryEnd - pos) ?: break
+                                    pos += skipped
                                 }
                             }
-                            raf.seek(entryEnd)
+                            val remaining = entryEnd - pos
+                            if (remaining > 0L) {
+                                if (!skipFully(input, remaining)) break
+                                pos += remaining
+                            }
                         } else {
-                            if (!skipField(raf, wireType, fileLen)) break
+                            val skipped = skipField(input, wireType, fileLen - pos) ?: break
+                            pos += skipped
                         }
                     }
                 }
-                tags
+                val result = tags.toSet()
+                geoCategoriesCache[file.absolutePath] = stamp to result
+                result
             }.getOrDefault(emptySet())
         }
 
-        private fun readVarint(raf: RandomAccessFile): Long? {
+        private fun readVarint(input: InputStream): Pair<Long, Long>? {
             var result = 0L
             var shift = 0
+            var bytesRead = 0L
             while (shift < 64) {
-                val b = raf.read()
+                val b = input.read()
                 if (b < 0) return null
+                bytesRead++
                 result = result or ((b.toLong() and 0x7FL) shl shift)
-                if ((b and 0x80) == 0) return result
+                if ((b and 0x80) == 0) return result to bytesRead
                 shift += 7
             }
             return null
         }
 
-        private fun skipField(raf: RandomAccessFile, wireType: Int, limit: Long): Boolean {
+        private fun readFully(input: InputStream, target: ByteArray): Boolean {
+            var offset = 0
+            while (offset < target.size) {
+                val n = input.read(target, offset, target.size - offset)
+                if (n < 0) return false
+                offset += n
+            }
+            return true
+        }
+
+        private fun skipFully(input: InputStream, count: Long): Boolean {
+            var remaining = count
+            while (remaining > 0L) {
+                val skipped = input.skip(remaining)
+                if (skipped > 0L) {
+                    remaining -= skipped
+                } else {
+                    if (input.read() < 0) return false
+                    remaining--
+                }
+            }
+            return true
+        }
+
+        private fun skipField(input: InputStream, wireType: Int, limit: Long): Long? {
             return when (wireType) {
-                0 -> readVarint(raf) != null
-                1 -> {
-                    val next = raf.filePointer + 8L
-                    if (next > limit) false else {
-                        raf.seek(next)
-                        true
-                    }
-                }
+                0 -> readVarint(input)?.second
+                1 -> if (8L > limit || !skipFully(input, 8L)) null else 8L
                 2 -> {
-                    val len = readVarint(raf) ?: return false
-                    if (len < 0L || len > limit - raf.filePointer) false else {
-                        raf.seek(raf.filePointer + len)
-                        true
-                    }
+                    val lenRead = readVarint(input) ?: return null
+                    val len = lenRead.first
+                    val consumed = lenRead.second
+                    if (len < 0L || len > limit - consumed || !skipFully(input, len)) null else consumed + len
                 }
-                5 -> {
-                    val next = raf.filePointer + 4L
-                    if (next > limit) false else {
-                        raf.seek(next)
-                        true
-                    }
-                }
-                else -> false
+                5 -> if (4L > limit || !skipFully(input, 4L)) null else 4L
+                else -> null
             }
         }
     }
@@ -389,7 +459,7 @@ class GeoFilesRepository(
     val geoPreferencesFlow: Flow<GeoPreferencesState> =
         context.geoPrefsDataStore.data.map { prefs ->
             buildStateFromPrefs(prefs)
-        }.distinctUntilChanged()
+        }.flowOn(Dispatchers.IO).distinctUntilChanged()
 
     private fun buildStateFromPrefs(prefs: Preferences): GeoPreferencesState {
         val rules = GeoRoutingRules(
@@ -424,34 +494,56 @@ class GeoFilesRepository(
 
     fun readCachedRuAdListDomains(): Set<String> {
         val file = getRuAdListCacheFile()
-        if (!file.isFile || file.length() <= 0L) return emptySet()
+        if (!file.isFile) {
+            ruAdListCache = null
+            return emptySet()
+        }
+        val fileLen = file.length()
+        if (fileLen <= 0L) {
+            ruAdListCache = null
+            return emptySet()
+        }
+        val stamp = FileStamp(file.absolutePath, fileLen, file.lastModified())
+        ruAdListCache?.let { (cachedStamp, cachedDomains) ->
+            if (cachedStamp == stamp) return cachedDomains
+        }
         return runCatching {
-            file.readLines(Charsets.UTF_8)
-                .map { it.trim().lowercase(Locale.ROOT) }
-                .filter { it.isNotEmpty() && !it.startsWith("#") }
-                .toCollection(LinkedHashSet())
+            val loaded = file.bufferedReader(Charsets.UTF_8).useLines { seq ->
+                seq.map { it.trim().lowercase(Locale.ROOT) }
+                    .filter { it.isNotEmpty() && !it.startsWith("#") }
+                    .toCollection(LinkedHashSet())
+            }
+            ruAdListCache = stamp to loaded
+            loaded
         }.getOrDefault(emptySet())
     }
 
     suspend fun syncRuAdListCache(): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
+            val fetchedResults = coroutineScope {
+                RU_ADLIST_URLS.map { url ->
+                    async {
+                        runCatching {
+                            val request = Request.Builder()
+                                .url(url)
+                                .get()
+                                .cacheControl(CacheControl.FORCE_NETWORK)
+                                .header("User-Agent", "VMergeVPN-Android/1.0")
+                                .build()
+                            httpClient.newCall(request).execute().use { response ->
+                                if (!response.isSuccessful) {
+                                    throw IOException("HTTP ${response.code}: ${response.message}")
+                                }
+                                response.body?.string().orEmpty()
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
             val rawLists = mutableListOf<String>()
             var lastError: Throwable? = null
-            RU_ADLIST_URLS.forEach { url ->
-                runCatching {
-                    val request = Request.Builder()
-                        .url(url)
-                        .get()
-                        .cacheControl(CacheControl.FORCE_NETWORK)
-                        .header("User-Agent", "VMergeVPN-Android/1.0")
-                        .build()
-                    httpClient.newCall(request).execute().use { response ->
-                        if (!response.isSuccessful) {
-                            throw IOException("HTTP ${response.code}: ${response.message}")
-                        }
-                        response.body?.string().orEmpty()
-                    }
-                }.onSuccess { body ->
+            fetchedResults.forEach { res ->
+                res.onSuccess { body ->
                     if (body.isNotBlank()) rawLists.add(body)
                 }.onFailure { err ->
                     lastError = err
@@ -474,6 +566,7 @@ class GeoFilesRepository(
                         temp.copyTo(target, overwrite = true)
                         temp.delete()
                     }
+                    invalidateFileCaches(target.absolutePath)
                 } finally {
                     if (temp.exists()) runCatching { temp.delete() }
                 }
@@ -509,7 +602,8 @@ class GeoFilesRepository(
         return names to total
     }
 
-    fun cleanupUnusedFiles(rules: GeoRoutingRules) {
+    fun cleanupUnusedFiles(rules: GeoRoutingRules): Boolean {
+        var deletedAny = false
         synchronized(fileCommitLock) {
             val dir = getGeoDatDir()
             val keep = rules.requiredFileNames()
@@ -519,16 +613,21 @@ class GeoFilesRepository(
                 val isActiveTemp = file.absolutePath in activeTempPaths
                 if (isActiveTemp) return@forEach
                 if (name.endsWith(".tmp") || (name in ALL_MANAGED_FILES && name !in keep)) {
-                    runCatching { file.delete() }
+                    if (runCatching { file.delete() }.getOrDefault(false)) {
+                        invalidateFileCaches(file.absolutePath)
+                        deletedAny = true
+                    }
                 }
             }
             if (!rules.blockAdsRu) {
                 val ruAdListFile = File(File(context.filesDir, "rules"), RU_ADLIST_CACHE_FILE_NAME)
-                if (ruAdListFile.isFile) {
-                    runCatching { ruAdListFile.delete() }
+                if (ruAdListFile.isFile && runCatching { ruAdListFile.delete() }.getOrDefault(false)) {
+                    invalidateFileCaches(ruAdListFile.absolutePath)
+                    deletedAny = true
                 }
             }
         }
+        return deletedAny
     }
 
     private fun clearPackMetadata(prefs: MutablePreferences, pack: GeoPack) {
@@ -565,12 +664,14 @@ class GeoFilesRepository(
             }
             prefs[KEY_STORAGE_REVISION] = System.currentTimeMillis()
         }
-        withContext(Dispatchers.IO) {
+        val deletedAny = withContext(Dispatchers.IO) {
             cleanupUnusedFiles(updatedRules)
         }
-        // Re-bump revision after file deletion so observers immediately reflect freed bytes.
-        context.geoPrefsDataStore.edit { prefs ->
-            prefs[KEY_STORAGE_REVISION] = System.nanoTime()
+        // Only bump revision a second time when disk cleanup actually removed files.
+        if (deletedAny) {
+            context.geoPrefsDataStore.edit { prefs ->
+                prefs[KEY_STORAGE_REVISION] = System.nanoTime()
+            }
         }
         return updatedRules
     }
@@ -582,13 +683,16 @@ class GeoFilesRepository(
             val activePacks = state.activePacks
             if (activePacks.isEmpty()) return@runCatching 0
 
+            val packResults = coroutineScope {
+                activePacks.map { pack ->
+                    async { pack to runCatching { fetchReleaseInfo(pack.repo) } }
+                }.awaitAll()
+            }
             var outdatedCount = 0
             val fetched = mutableMapOf<GeoPack, GeoReleaseInfo>()
             var firstError: Throwable? = null
-
-            activePacks.forEach { pack ->
-                runCatching { fetchReleaseInfo(pack.repo) }
-                    .onSuccess { fetched[pack] = it }
+            packResults.forEach { (pack, res) ->
+                res.onSuccess { fetched[pack] = it }
                     .onFailure { if (firstError == null) firstError = it }
             }
 
@@ -631,72 +735,77 @@ class GeoFilesRepository(
             }
 
             val datDir = getGeoDatDir()
-            val updatedInfos = mutableListOf<GeoReleaseInfo>()
-
-            activePacks.forEach { pack ->
-                val filesForPack = requiredFilesForPack(pack, rules)
-                val missingFiles = filesForPack.filter { (fileName, _) ->
-                    val f = File(datDir, fileName)
-                    !f.isFile || f.length() <= 0L
-                }
-                val meta = currentState.packMeta[pack] ?: GeoPackMeta()
-                val isOutdated = isPackUpdateAvailable(meta.downloadedTag, meta.latestTag)
-
-                if (onlyOutdatedOrMissing && missingFiles.isEmpty() && !isOutdated) {
-                    return@forEach
-                }
-
-                val info = fetchReleaseInfo(pack.repo)
-                val isNewerThanDownloaded = !meta.downloadedTag.equals(info.tag, ignoreCase = true)
-                val targetsToDownload = if (!onlyOutdatedOrMissing || isNewerThanDownloaded) {
-                    filesForPack
-                } else {
-                    missingFiles
-                }
-
-                var downloadedAny = false
-                targetsToDownload.forEach { (fileName, isGeoIp) ->
-                    val url = if (isGeoIp) info.geoipUrl else info.geositeUrl
-                    val committed = downloadFileAtomically(
-                        url = url,
-                        destination = File(datDir, fileName),
-                        shouldCommit = {
-                            fileName in geoPreferencesFlow.first().routingRules.requiredFileNames()
+            val updatedPairs = coroutineScope {
+                val packDeferreds = activePacks.map { pack ->
+                    async<Pair<GeoPack, GeoReleaseInfo>?> {
+                        val filesForPack = requiredFilesForPack(pack, rules)
+                        val missingFiles = filesForPack.filter { (fileName, _) ->
+                            val f = File(datDir, fileName)
+                            !f.isFile || f.length() <= 0L
                         }
-                    )
-                    if (committed) downloadedAny = true
+                        val meta = currentState.packMeta[pack] ?: GeoPackMeta()
+                        val isOutdated = isPackUpdateAvailable(meta.downloadedTag, meta.latestTag)
+
+                        if (onlyOutdatedOrMissing && missingFiles.isEmpty() && !isOutdated) {
+                            return@async null
+                        }
+
+                        val info = fetchReleaseInfo(pack.repo)
+                        val isNewerThanDownloaded = !meta.downloadedTag.equals(info.tag, ignoreCase = true)
+                        val targetsToDownload = if (!onlyOutdatedOrMissing || isNewerThanDownloaded) {
+                            filesForPack
+                        } else {
+                            missingFiles
+                        }
+
+                        val committedFlags = coroutineScope {
+                            targetsToDownload.map { (fileName, isGeoIp) ->
+                                async {
+                                    val url = if (isGeoIp) info.geoipUrl else info.geositeUrl
+                                    downloadFileAtomically(
+                                        url = url,
+                                        destination = File(datDir, fileName),
+                                        shouldCommit = {
+                                            fileName in geoPreferencesFlow.first().routingRules.requiredFileNames()
+                                        }
+                                    )
+                                }
+                            }.awaitAll()
+                        }
+
+                        if (targetsToDownload.isNotEmpty() && committedFlags.none { it }) {
+                            return@async null
+                        }
+                        pack to info
+                    }
                 }
 
-                if (!downloadedAny && targetsToDownload.isNotEmpty()) {
-                    return@forEach
-                }
+                val ruAdListDeferred = if (rules.blockAdsRu) {
+                    val cacheFile = getRuAdListCacheFile()
+                    val isMissing = !cacheFile.isFile || cacheFile.length() <= 0L
+                    val isStale = !isMissing &&
+                        (System.currentTimeMillis() - cacheFile.lastModified()) > RU_ADLIST_MAX_AGE_MS
+                    if (!onlyOutdatedOrMissing || isMissing || isStale) {
+                        async { syncRuAdListCache() }
+                    } else null
+                } else null
 
-                val now = System.currentTimeMillis()
-                context.geoPrefsDataStore.edit { prefs ->
+                val results = packDeferreds.awaitAll().filterNotNull()
+                ruAdListDeferred?.await()
+                results
+            }
+
+            val now = System.currentTimeMillis()
+            context.geoPrefsDataStore.edit { prefs ->
+                updatedPairs.forEach { (pack, info) ->
                     prefs[packDownloadedTagKey(pack)] = info.tag
                     prefs[packLatestTagKey(pack)] = info.tag
                     prefs[packRepoUpdatedAtKey(pack)] = info.publishedAtDisplay
                     prefs[packLocalUpdateMsKey(pack)] = now
-                    prefs[KEY_STORAGE_REVISION] = System.nanoTime()
                 }
-                updatedInfos.add(info)
-            }
-
-            if (rules.blockAdsRu) {
-                val cacheFile = getRuAdListCacheFile()
-                val isMissing = !cacheFile.isFile || cacheFile.length() <= 0L
-                val isStale = !isMissing &&
-                    (System.currentTimeMillis() - cacheFile.lastModified()) > RU_ADLIST_MAX_AGE_MS
-                if (!onlyOutdatedOrMissing || isMissing || isStale) {
-                    syncRuAdListCache()
-                }
-            }
-
-            // Always ensure revision refreshes so UI reflects current files and byte counts.
-            context.geoPrefsDataStore.edit { prefs ->
                 prefs[KEY_STORAGE_REVISION] = System.nanoTime()
             }
-            updatedInfos
+            updatedPairs.map { it.second }
         }
     }
 
@@ -796,6 +905,7 @@ class GeoFilesRepository(
                     tempFile.copyTo(destination, overwrite = true)
                     tempFile.delete()
                 }
+                invalidateFileCaches(destination.absolutePath)
             }
             return true
         } catch (t: Throwable) {
