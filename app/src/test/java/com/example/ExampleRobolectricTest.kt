@@ -4768,4 +4768,75 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     assertEquals(1, checkNowCount)
   }
+
+  @Test
+  fun `createLocalizedContext preserves explicit system uiMode night mask`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val darkConfig = android.content.res.Configuration(context.resources.configuration).apply {
+      uiMode = (uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK.inv()) or
+        android.content.res.Configuration.UI_MODE_NIGHT_YES
+    }
+    val lightConfig = android.content.res.Configuration(context.resources.configuration).apply {
+      uiMode = (uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK.inv()) or
+        android.content.res.Configuration.UI_MODE_NIGHT_NO
+    }
+
+    val darkLocalized = com.example.data.SubscriptionRepository.createLocalizedContext(
+      base = context,
+      language = com.example.model.AppLanguage.RUSSIAN,
+      baseConfiguration = darkConfig
+    )
+    val lightLocalized = com.example.data.SubscriptionRepository.createLocalizedContext(
+      base = context,
+      language = com.example.model.AppLanguage.RUSSIAN,
+      baseConfiguration = lightConfig
+    )
+
+    assertEquals(
+      android.content.res.Configuration.UI_MODE_NIGHT_YES,
+      darkLocalized.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
+    )
+    assertEquals(
+      android.content.res.Configuration.UI_MODE_NIGHT_NO,
+      lightLocalized.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
+    )
+  }
+
+  @Test
+  fun `PinLockScreen displays biometric button and triggers callback when enabled`() {
+    var biometricClicks = 0
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        com.example.ui.PinLockScreen(
+          biometricEnabled = true,
+          onBiometricClick = { biometricClicks++ },
+          onSubmitPin = { false }
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    assertEquals(1, biometricClicks)
+    composeTestRule.onNodeWithTag("pin_key_biometric")
+      .performScrollTo()
+      .assertIsDisplayed()
+      .performClick()
+    assertEquals(2, biometricClicks)
+  }
+
+  @Test
+  fun `PinLockScreen hides biometric button when disabled`() {
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        com.example.ui.PinLockScreen(
+          biometricEnabled = false,
+          onBiometricClick = {},
+          onSubmitPin = { false }
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("pin_key_biometric").assertDoesNotExist()
+  }
 }

@@ -155,6 +155,7 @@ class SubscriptionRepository(
         private val KEY_AUTO_SWITCH_ON_FAILURE = booleanPreferencesKey("auto_switch_on_failure")
         private val KEY_KILL_SWITCH_ENABLED = booleanPreferencesKey("kill_switch_enabled")
         private val KEY_PIN_SALT_HASH = stringPreferencesKey("app_pin_salt_hash")
+        private val KEY_BIOMETRIC_UNLOCK_ENABLED = booleanPreferencesKey("biometric_unlock_enabled")
         private val KEY_PING_CHECK_URL = stringPreferencesKey("ping_check_url")
         private val KEY_REMOVE_DEAD_CONNECTED = booleanPreferencesKey("remove_dead_connected_config")
         private val KEY_USER_AGREEMENT_ACCEPTED = booleanPreferencesKey("user_agreement_accepted")
@@ -169,9 +170,13 @@ class SubscriptionRepository(
                 .callTimeout(25, TimeUnit.SECONDS)
                 .build()
 
-        fun createLocalizedContext(base: Context, language: AppLanguage): Context {
+        fun createLocalizedContext(
+            base: Context,
+            language: AppLanguage,
+            baseConfiguration: Configuration = base.resources.configuration
+        ): Context {
             val locale = Locale(language.code)
-            val config = Configuration(base.resources.configuration)
+            val config = Configuration(baseConfiguration)
             config.setLocale(locale)
             return base.createConfigurationContext(config)
         }
@@ -298,6 +303,11 @@ class SubscriptionRepository(
     val pinHashFlow: Flow<String?> =
         context.vpnPrefsDataStore.data.map { prefs ->
             prefs[KEY_PIN_SALT_HASH]?.takeIf { PinSecurityManager.isPinConfigured(it) }
+        }.distinctUntilChanged()
+
+    val biometricUnlockEnabledFlow: Flow<Boolean> =
+        context.vpnPrefsDataStore.data.map { prefs ->
+            prefs[KEY_BIOMETRIC_UNLOCK_ENABLED] ?: false
         }.distinctUntilChanged()
 
     val pingCheckUrlFlow: Flow<String> =
@@ -714,9 +724,16 @@ class SubscriptionRepository(
         }
     }
 
+    suspend fun saveBiometricUnlockEnabled(enabled: Boolean) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[KEY_BIOMETRIC_UNLOCK_ENABLED] = enabled
+        }
+    }
+
     suspend fun clearPinHash() {
         context.vpnPrefsDataStore.edit { prefs ->
             prefs.remove(KEY_PIN_SALT_HASH)
+            prefs.remove(KEY_BIOMETRIC_UNLOCK_ENABLED)
         }
     }
 

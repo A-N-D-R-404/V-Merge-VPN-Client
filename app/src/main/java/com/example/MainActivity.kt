@@ -5,10 +5,11 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
@@ -43,6 +44,7 @@ import com.example.model.ServerConfig
 import com.example.model.VpnAppRoutingMode
 import com.example.model.VpnConnectionState
 import com.example.ui.AppUpdateDialog
+import com.example.ui.BiometricAuthHelper
 import com.example.ui.MainViewModel
 import com.example.ui.PinLockScreen
 import com.example.ui.SettingsScreen
@@ -54,7 +56,7 @@ import com.example.ui.theme.resolveIsDarkTheme
 import com.example.vpn.VpnToggleWidgetProvider
 import com.example.vpn.VpnTunnelService
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     companion object {
         const val EXTRA_TILE_CONNECT = "extra_tile_connect"
@@ -84,11 +86,17 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val baseContext = LocalContext.current
+            val systemConfiguration = LocalConfiguration.current
+            val systemNightMode = systemConfiguration.uiMode and Configuration.UI_MODE_NIGHT_MASK
             val viewModel: MainViewModel = viewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val isDark = resolveIsDarkTheme(uiState.themeMode)
-            val localizedContext = remember(baseContext, uiState.appLanguage) {
-                SubscriptionRepository.createLocalizedContext(baseContext, uiState.appLanguage)
+            val localizedContext = remember(baseContext, uiState.appLanguage, systemNightMode) {
+                SubscriptionRepository.createLocalizedContext(
+                    base = baseContext,
+                    language = uiState.appLanguage,
+                    baseConfiguration = systemConfiguration
+                )
             }
 
             SideEffect {
@@ -106,7 +114,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            LaunchedEffect(uiState.themeMode, uiState.appLanguage) {
+            LaunchedEffect(uiState.themeMode, uiState.appLanguage, systemNightMode) {
                 VpnToggleWidgetProvider.updateAll(baseContext)
             }
 
@@ -260,8 +268,21 @@ class MainActivity : ComponentActivity() {
                             color = GhTheme.colors.background
                         ) {}
                     } else if (uiState.isPinEnabled && !uiState.isAppUnlocked) {
+                        val canUseBiometric = uiState.isBiometricEnabled && uiState.isBiometricAvailable
                         PinLockScreen(
                             isTileConnectPrompt = tileConnectPending,
+                            biometricEnabled = canUseBiometric,
+                            onBiometricClick = {
+                                if (canUseBiometric) {
+                                    BiometricAuthHelper.showBiometricPrompt(
+                                        activity = this@MainActivity,
+                                        title = localizedContext.getString(R.string.biometric_prompt_title),
+                                        subtitle = localizedContext.getString(R.string.biometric_prompt_subtitle),
+                                        negativeButtonText = localizedContext.getString(R.string.biometric_prompt_use_pin),
+                                        onSuccess = { viewModel.unlockWithBiometric() }
+                                    )
+                                }
+                            },
                             onSubmitPin = viewModel::verifyAndUnlockPin
                         )
                     } else if (showSettings) {
@@ -297,6 +318,7 @@ class MainActivity : ComponentActivity() {
                             onSetPin = viewModel::setPinCode,
                             onChangePin = viewModel::changePinCode,
                             onRemovePin = viewModel::removePinCode,
+                            onToggleBiometricUnlock = viewModel::setBiometricUnlockEnabled,
                             onPingCheckUrlChange = viewModel::setPingCheckUrl,
                             onToggleGeoRule = viewModel::setGeoRoutingRule,
                             onUpdateGeoFiles = viewModel::updateGeoFiles,

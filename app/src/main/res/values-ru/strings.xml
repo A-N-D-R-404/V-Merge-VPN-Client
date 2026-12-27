@@ -210,6 +210,13 @@
     <string name="pin_lock_subtitle_app">Разблокируйте V-Merge для продолжения</string>
     <string name="pin_lock_subtitle_tile">Введите PIN-код, чтобы включить VPN из шторки</string>
     <string name="pin_lock_error_wrong">Неверный PIN-код. Попробуйте снова.</string>
+    <string name="settings_biometric_title">Вход по отпечатку пальца</string>
+    <string name="settings_biometric_desc">Используйте отпечаток пальца или биометрию вместо ввода PIN-кода.</string>
+    <string name="settings_biometric_unavailable">Биометрия недоступна. Добавьте отпечаток пальца в настройках устройства.</string>
+    <string name="biometric_prompt_title">Вход в V-Merge</string>
+    <string name="biometric_prompt_subtitle">Подтвердите личность, чтобы продолжить</string>
+    <string name="biometric_prompt_use_pin">Ввести PIN</string>
+    <string name="cd_biometric_unlock">Войти по отпечатку пальца</string>
     <string name="action_unlock">Войти</string>
     <string name="action_cancel">Отмена</string>
     <string name="action_save">Сохранить</string>

@@ -114,6 +114,8 @@ data class MainUiState(
     val killSwitchConflictMessage: String? = null,
     val connectivityIssue: ConnectivityIssue = ConnectivityIssue.NONE,
     val isPinEnabled: Boolean = false,
+    val isBiometricEnabled: Boolean = false,
+    val isBiometricAvailable: Boolean = false,
     val isAppUnlocked: Boolean = true,
     val isPinStateResolved: Boolean = true,
     val isUserAgreementAccepted: Boolean = true,
@@ -797,11 +799,22 @@ class MainViewModel(
                     resolvedOnce = true
                     state.copy(
                         isPinEnabled = configured,
+                        isBiometricAvailable = BiometricAuthHelper.canAuthenticateWithBiometric(getApplication()),
                         isAppUnlocked = nextUnlocked,
                         isPinStateResolved = true
                     )
                 }
                 maybeCheckAppUpdateAfterEntry()
+            }
+        }
+        viewModelScope.launch {
+            repository.biometricUnlockEnabledFlow.collect { enabled ->
+                _uiState.update { state ->
+                    state.copy(
+                        isBiometricEnabled = enabled,
+                        isBiometricAvailable = BiometricAuthHelper.canAuthenticateWithBiometric(getApplication())
+                    )
+                }
             }
         }
     }
@@ -1338,6 +1351,11 @@ class MainViewModel(
     private data class Tuple5<A, B, C, D, E>(val first: A, val second: B, val third: C, val fourth: D, val fifth: E)
 
     fun onAppForegrounded() {
+        _uiState.update { state ->
+            state.copy(
+                isBiometricAvailable = BiometricAuthHelper.canAuthenticateWithBiometric(getApplication())
+            )
+        }
         maybeCheckAppUpdateAfterEntry()
         if (!initialCacheLoaded) return
         val state = _uiState.value
@@ -3299,6 +3317,7 @@ class MainViewModel(
         _uiState.update {
             it.copy(
                 isPinEnabled = false,
+                isBiometricEnabled = false,
                 isAppUnlocked = true,
                 isPinStateResolved = true
             )
@@ -3309,6 +3328,20 @@ class MainViewModel(
         return true
     }
 
+    fun setBiometricUnlockEnabled(enabled: Boolean) {
+        val allowed = enabled && _uiState.value.isPinEnabled &&
+            BiometricAuthHelper.canAuthenticateWithBiometric(getApplication())
+        _uiState.update {
+            it.copy(
+                isBiometricEnabled = allowed,
+                isBiometricAvailable = BiometricAuthHelper.canAuthenticateWithBiometric(getApplication())
+            )
+        }
+        viewModelScope.launch {
+            repository.saveBiometricUnlockEnabled(allowed)
+        }
+    }
+
     fun verifyAndUnlockPin(pin: String): Boolean {
         val ok = PinSecurityManager.verifyPin(pin, currentPinHash)
         if (ok) {
@@ -3316,6 +3349,12 @@ class MainViewModel(
             maybeCheckAppUpdateAfterEntry()
         }
         return ok
+    }
+
+    fun unlockWithBiometric() {
+        if (!_uiState.value.isPinEnabled || !_uiState.value.isBiometricEnabled) return
+        _uiState.update { it.copy(isAppUnlocked = true) }
+        maybeCheckAppUpdateAfterEntry()
     }
 
     fun lockAppIfPinEnabled() {

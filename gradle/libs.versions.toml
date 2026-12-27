@@ -42,6 +42,7 @@ credentials = "1.5.0"
 googleid = "1.1.1"
 libxray = "26.6.27"
 hevtunnel = "1.0.1"
+biometric = "1.1.0"
 
 
 [libraries]
@@ -98,6 +99,7 @@ androidx-credentials-play-services = { group = "androidx.credentials", name = "c
 googleid = { group = "com.google.android.libraries.identity.googleid", name = "googleid", version.ref = "googleid" }
 libxray = { group = "io.github.toolshubofficial", name = "libxray", version.ref = "libxray" }
 hevtunnel = { group = "com.zaneschepke", name = "hevtunnel", version.ref = "hevtunnel" }
+androidx-biometric = { group = "androidx.biometric", name = "biometric", version.ref = "biometric" }
 
 
 [plugins]

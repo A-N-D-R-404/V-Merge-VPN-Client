@@ -910,10 +910,17 @@ class ServerLatencyTester(
     suspend fun testThroughSocks5Port(
         socksPort: Int,
         serverName: String,
-        testUrl: String = DEFAULT_TEST_URL
+        testUrl: String = DEFAULT_TEST_URL,
+        timeoutMs: Long = TIMEOUT_MS
     ): LatencyResult = withContext(Dispatchers.IO) {
         if (socksPort <= 0) return@withContext LatencyResult.Timeout
-        measureHttpThroughSocks5(socksPort, serverName, testUrl, recheckFast = false)
+        measureHttpThroughSocks5(
+            socksPort = socksPort,
+            serverName = serverName,
+            testUrl = testUrl,
+            recheckFast = false,
+            timeoutMs = timeoutMs
+        )
     }
 
     private suspend fun testSingleServerLocked(
@@ -1059,10 +1066,11 @@ class ServerLatencyTester(
         budget: AdaptiveEngineBudget? = null,
         recheckFast: Boolean = true,
         suppressPingSuccessLog: Boolean = false,
-        failureReasons: java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>? = null
+        failureReasons: java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>? = null,
+        timeoutMs: Long = TIMEOUT_MS
     ): LatencyResult {
         // Real-delay check: full TLS/Reality handshake + HTTP GET through the SOCKS5 outbound.
-        val client = buildSocks5Client(socksPort)
+        val client = buildSocks5Client(socksPort, timeoutMs = timeoutMs)
         return probeSingleUrl(
             client = client,
             url = testUrl,

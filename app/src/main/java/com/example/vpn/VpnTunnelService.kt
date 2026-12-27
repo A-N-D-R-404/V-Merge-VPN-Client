@@ -127,6 +127,8 @@ class VpnTunnelService : VpnService() {
         private const val SOCKS_WAIT_MAX_ATTEMPTS = 160
         private const val ACCESS_LOG_MAX_BYTES = 256L * 1024L
         private const val ACCESS_LOG_MAX_LINES_PER_TICK = 40
+        private const val CONNECTED_HEALTH_PROBE_TIMEOUT_MS = 5_000L
+        private const val MAX_AUTO_SWITCH_ATTEMPTS = 10
 
         fun createConnectIntent(
             context: Context,
@@ -444,8 +446,43 @@ class VpnTunnelService : VpnService() {
                     runCatching { geoRepo.syncRuAdListCache() }
                 }
                 val tags = runCatching { geoRepo.readInstalledTagsForRules(requestedGeoRules) }.getOrNull()
-                if (requestedGeoRules.blockAdsRu && tags != null) {
-                    AppLogStore.info("RULES", "RU ads rules active: ${tags.ruAdsDomains.size} domains")
+                if (tags == null) {
+                    AppLogStore.warn("RULES", "Geo rules enabled, but local rule files could not be read")
+                } else {
+                    val activeSummary = mutableListOf<String>()
+                    val missingSummary = mutableListOf<String>()
+                    if (requestedGeoRules.blockAds) {
+                        if ("category-ads-all" in tags.globalSiteTags) activeSummary.add("ads")
+                        else missingSummary.add("ads(geosite_global)")
+                    }
+                    if (requestedGeoRules.blockAdsRu) {
+                        val hasRuAdsTag = "category-ads-all" in tags.ruSiteTags
+                        if (hasRuAdsTag || tags.ruAdsDomains.isNotEmpty()) {
+                            activeSummary.add("ads_ru(${tags.ruAdsDomains.size}${if (hasRuAdsTag) "+tag" else ""})")
+                        } else {
+                            missingSummary.add("ads_ru")
+                        }
+                    }
+                    if (requestedGeoRules.bypassRu) {
+                        val hasRuSite = "category-ru" in tags.ruSiteTags || "ru-available-only-inside" in tags.ruSiteTags
+                        val hasRuIp = "ru" in tags.ruIpTags
+                        if (hasRuSite || hasRuIp) activeSummary.add("bypass_ru(site=$hasRuSite,ip=$hasRuIp)")
+                        else missingSummary.add("bypass_ru")
+                    }
+                    if (requestedGeoRules.bypassIr) {
+                        val hasIr = "ir" in tags.irSiteTags || "ir" in tags.irIpTags
+                        if (hasIr) activeSummary.add("bypass_ir") else missingSummary.add("bypass_ir")
+                    }
+                    if (requestedGeoRules.bypassCn) {
+                        val hasCn = "cn" in tags.globalSiteTags || "cn" in tags.cnIpTags
+                        if (hasCn) activeSummary.add("bypass_cn") else missingSummary.add("bypass_cn")
+                    }
+                    if (activeSummary.isNotEmpty()) {
+                        AppLogStore.info("RULES", "Geo rules active: ${activeSummary.joinToString(", ")}")
+                    }
+                    if (missingSummary.isNotEmpty()) {
+                        AppLogStore.warn("RULES", "Geo rules missing files/tags: ${missingSummary.joinToString(", ")}")
+                    }
                 }
                 tags
             } else {
@@ -766,12 +803,22 @@ class VpnTunnelService : VpnService() {
         val repo = SubscriptionRepository(applicationContext)
         val killSwitch = runCatching { repo.killSwitchEnabledFlow.first() }.getOrDefault(false)
         val autoSwitch = runCatching { repo.autoSwitchOnFailureFlow.first() }.getOrDefault(false)
+        if (autoSwitch && !userInitiatedStop.get()) {
+            val switched = tryAutoSwitchToNextServer(
+                repo = repo,
+                failedServer = server,
+                removeFailedFromCache = false,
+                reason = "tunnel_dropped"
+            )
+            if (switched) return
+        }
         if (killSwitch && !autoSwitch) {
             activateKillSwitchLockdown(server, reason)
         } else {
             failAndStop(
                 message = reason.ifBlank { localizedCtx().getString(R.string.error_xray_start_failed) },
-                server = server
+                server = server,
+                reason = "auto_switch_exhausted"
             )
         }
     }
@@ -863,7 +910,12 @@ class VpnTunnelService : VpnService() {
 
                 val checkUrl = runCatching { repo.pingCheckUrlFlow.first() }
                     .getOrDefault(ServerLatencyTester.DEFAULT_TEST_URL)
-                val probeResult = tester.testThroughSocks5Port(socksPort, server.name, checkUrl)
+                val probeResult = tester.testThroughSocks5Port(
+                    socksPort = socksPort,
+                    serverName = server.name,
+                    testUrl = checkUrl,
+                    timeoutMs = CONNECTED_HEALTH_PROBE_TIMEOUT_MS
+                )
                 if (!isActive || !isTunnelActive.get() || activeServer?.id != server.id) break
 
                 val latestStats = runCatching { TProxyService.TProxyGetStats() }.getOrNull()
@@ -886,7 +938,12 @@ class VpnTunnelService : VpnService() {
                         !it.equals(normalizedPrimary, ignoreCase = true)
                     }
                     if (fallbackUrl != null) {
-                        fallbackResult = tester.testThroughSocks5Port(socksPort, server.name, fallbackUrl)
+                        fallbackResult = tester.testThroughSocks5Port(
+                            socksPort = socksPort,
+                            serverName = server.name,
+                            testUrl = fallbackUrl,
+                            timeoutMs = CONNECTED_HEALTH_PROBE_TIMEOUT_MS
+                        )
                         if (!isActive || !isTunnelActive.get() || activeServer?.id != server.id) break
                         val statsAfterFallback = runCatching { TProxyService.TProxyGetStats() }.getOrNull()
                         if (statsAfterFallback != null && statsAfterFallback.size >= 4) {
@@ -931,79 +988,107 @@ class VpnTunnelService : VpnService() {
                 if (decision.isCycleHealthy) {
                     autoSwitchTriedIds.clear()
                     delay(CONNECTED_PING_INTERVAL_MS)
-                } else if (removeDeadConnected) {
-                    val confirmedDeadForRemoval =
-                        decision.consecutiveDeadChecks >= ConnectedHealthEvaluator.REMOVE_DEAD_CONSECUTIVE_THRESHOLD
-                    if (!confirmedDeadForRemoval) {
-                        delay(ConnectedHealthEvaluator.DEAD_REMOVE_RETRY_DELAY_MS)
-                    } else {
-                        autoSwitchTriedIds.add(server.id)
-                        AppLogStore.warn("VPN", "Removed dead connected server: ${server.name}")
-                        VpnStateHolder.reportDeadConnectedServer(server)
-                        runCatching { repo.removeServerFromCache(server) }
-
-                        val autoSwitch = runCatching { repo.autoSwitchOnFailureFlow.first() }.getOrDefault(false)
-                        val killSwitch = runCatching { repo.killSwitchEnabledFlow.first() }.getOrDefault(false)
-                        if (autoSwitch) {
-                            val nextServer = selectNextReplacementServer(
-                                repo = repo,
-                                failedServerId = server.id,
-                                excludeIds = autoSwitchTriedIds.toSet()
-                            )
-                            if (nextServer != null && isActive && isTunnelActive.get() && activeServer?.id == server.id) {
-                                updateNotification(
-                                    title = localizedCtx().getString(R.string.notification_switching_title, nextServer.name),
-                                    subtitle = nextServer.protocol.displayName,
-                                    bigText = null
-                                )
-                                startTunnel(nextServer, resetAutoSwitchHistory = false, preserveExistingTun = true)
-                                return@launch
-                            }
-                        }
-
-                        val deadReason = localizedCtx().getString(R.string.error_connected_dead_removed, server.name)
-                        if (killSwitch) {
-                            activateKillSwitchLockdown(
-                                server = server,
-                                reason = deadReason
-                            )
-                        } else {
-                            failAndStop(deadReason, server)
-                        }
-                        return@launch
-                    }
-                } else if (effectiveResult is LatencyResult.Timeout) {
+                } else {
                     val autoSwitch = runCatching { repo.autoSwitchOnFailureFlow.first() }.getOrDefault(false)
                     val killSwitch = runCatching { repo.killSwitchEnabledFlow.first() }.getOrDefault(false)
-                    if (autoSwitch) {
-                        val nextServer = selectNextReplacementServer(
+
+                    // Switch immediately once 2 consecutive double-probe checks fail (don't wait 3rd cycle)
+                    if (autoSwitch && decision.shouldTreatAsDead) {
+                        val switched = tryAutoSwitchToNextServer(
                             repo = repo,
-                            failedServerId = server.id,
-                            excludeIds = autoSwitchTriedIds.toSet()
+                            failedServer = server,
+                            removeFailedFromCache = removeDeadConnected,
+                            reason = "health_check_failed"
                         )
-                        if (nextServer != null && isActive && isTunnelActive.get() && activeServer?.id == server.id) {
+                        if (switched) return@launch
+                    }
+
+                    if (removeDeadConnected) {
+                        val confirmedDeadForRemoval =
+                            decision.consecutiveDeadChecks >= ConnectedHealthEvaluator.REMOVE_DEAD_CONSECUTIVE_THRESHOLD
+                        if (!confirmedDeadForRemoval) {
+                            delay(ConnectedHealthEvaluator.DEAD_CHECK_RETRY_DELAY_MS)
+                        } else {
                             autoSwitchTriedIds.add(server.id)
-                            updateNotification(
-                                title = localizedCtx().getString(R.string.notification_switching_title, nextServer.name),
-                                subtitle = nextServer.protocol.displayName,
-                                bigText = null
-                            )
-                            startTunnel(nextServer, resetAutoSwitchHistory = false, preserveExistingTun = true)
+                            AppLogStore.warn("VPN", "Removed dead connected server: ${server.name}")
+                            VpnStateHolder.reportDeadConnectedServer(server)
+                            runCatching { repo.removeServerFromCache(server) }
+
+                            val deadReason = localizedCtx().getString(R.string.error_connected_dead_removed, server.name)
+                            if (killSwitch && !autoSwitch) {
+                                activateKillSwitchLockdown(
+                                    server = server,
+                                    reason = deadReason
+                                )
+                            } else {
+                                failAndStop(deadReason, server, reason = "auto_switch_exhausted")
+                            }
                             return@launch
                         }
-                    } else if (killSwitch) {
-                        activateKillSwitchLockdown(
-                            server = server,
-                            reason = localizedCtx().getString(R.string.warning_connected_dead_title)
-                        )
-                        return@launch
+                    } else if (effectiveResult is LatencyResult.Timeout) {
+                        if (killSwitch && !autoSwitch) {
+                            activateKillSwitchLockdown(
+                                server = server,
+                                reason = localizedCtx().getString(R.string.warning_connected_dead_title)
+                            )
+                            return@launch
+                        }
+                        delay(ConnectedHealthEvaluator.DEAD_CHECK_RETRY_DELAY_MS)
+                    } else {
+                        delay(CONNECTED_PING_INTERVAL_MS)
                     }
-                    delay(CONNECTED_PING_INTERVAL_MS)
-                } else {
-                    delay(CONNECTED_PING_INTERVAL_MS)
                 }
             }
         }
+    }
+
+    private suspend fun tryAutoSwitchToNextServer(
+        repo: SubscriptionRepository,
+        failedServer: ServerConfig,
+        removeFailedFromCache: Boolean,
+        reason: String
+    ): Boolean {
+        if (userInitiatedStop.get()) return false
+        if (autoSwitchTriedIds.size >= MAX_AUTO_SWITCH_ATTEMPTS) {
+            AppLogStore.warn(
+                "VPN",
+                "Auto-switch stopped after $MAX_AUTO_SWITCH_ATTEMPTS attempts (reason=$reason)"
+            )
+            return false
+        }
+        autoSwitchTriedIds.add(failedServer.id)
+        val nextServer = selectNextReplacementServer(
+            repo = repo,
+            failedServerId = failedServer.id,
+            excludeIds = autoSwitchTriedIds.toSet()
+        ) ?: return false
+
+        if (userInitiatedStop.get()) return false
+        if (reason == "health_check_failed" && activeServer?.id != failedServer.id) {
+            return false
+        }
+        VpnStateHolder.updateConnectedPing(failedServer.id, LatencyResult.Timeout)
+        if (removeFailedFromCache) {
+            AppLogStore.warn("VPN", "Removed dead connected server: ${failedServer.name}")
+            VpnStateHolder.reportDeadConnectedServer(failedServer)
+            runCatching { repo.removeServerFromCache(failedServer) }
+        }
+        AppLogStore.info(
+            "VPN",
+            "Auto-switching ($reason): ${failedServer.name} -> ${nextServer.name} (${nextServer.protocol.displayName})"
+        )
+        val preserveTun = tunInterface != null && !isKillSwitchLockdown.get()
+        updateNotification(
+            title = localizedCtx().getString(R.string.notification_switching_title, nextServer.name),
+            subtitle = nextServer.protocol.displayName,
+            bigText = null
+        )
+        startTunnel(
+            server = nextServer,
+            resetAutoSwitchHistory = false,
+            preserveExistingTun = preserveTun
+        )
+        return true
     }
 
     private suspend fun selectNextReplacementServer(
@@ -1014,25 +1099,35 @@ class VpnTunnelService : VpnService() {
         return runCatching {
             val cached = repo.cachedSubscriptionFlow.first()
             if (cached.rawText.isBlank()) {
-                null
-            } else {
-                val excludedCountries = repo.excludedCountriesFlow.first()
-                val parsedServers = ShareLinkParser.parseSubscriptionText(cached.rawText).servers
-                val namedServers = CountryResolver.applyCachedCountries(
-                    servers = parsedServers,
-                    hostCountryCache = cached.countryCache,
-                    language = currentLanguage
-                )
-                val latenciesMap = VpnStateHolder.latenciesSnapshot.value + (failedServerId to LatencyResult.Timeout)
-                AutoSwitchSelector.selectNextServer(
-                    currentServerId = failedServerId,
-                    servers = namedServers,
-                    latencies = latenciesMap,
-                    hostCountryCache = cached.countryCache,
-                    excludedCountryCodes = excludedCountries,
-                    alreadyTriedIds = excludeIds
+                AppLogStore.warn("VPN", "Auto-switch skipped: server cache is empty")
+                return@runCatching null
+            }
+            val excludedCountries = repo.excludedCountriesFlow.first()
+            val parsedServers = ShareLinkParser.parseSubscriptionText(cached.rawText).servers
+            val namedServers = CountryResolver.applyCachedCountries(
+                servers = parsedServers,
+                hostCountryCache = cached.countryCache,
+                language = currentLanguage
+            )
+            val latenciesMap = VpnStateHolder.latenciesSnapshot.value + (failedServerId to LatencyResult.Timeout)
+            val selected = AutoSwitchSelector.selectNextServer(
+                currentServerId = failedServerId,
+                servers = namedServers,
+                latencies = latenciesMap,
+                hostCountryCache = cached.countryCache,
+                excludedCountryCodes = excludedCountries,
+                alreadyTriedIds = excludeIds
+            )
+            if (selected == null) {
+                val timeoutCount = namedServers.count { latenciesMap[it.id] is LatencyResult.Timeout }
+                AppLogStore.warn(
+                    "VPN",
+                    "Auto-switch found no candidate: parsed=${namedServers.size}, tried=${excludeIds.size}, timeouts=$timeoutCount, excluded=${excludedCountries.size}"
                 )
             }
+            selected
+        }.onFailure { err ->
+            AppLogStore.warn("VPN", "Auto-switch selector error: ${err.message ?: err.javaClass.simpleName}")
         }.getOrNull()
     }
 
@@ -1073,11 +1168,20 @@ class VpnTunnelService : VpnService() {
         server: ServerConfig,
         reason: String = "tunnel_error"
     ) {
-        if (wasConnectedInSession.get() && !userInitiatedStop.get()) {
+        if (!userInitiatedStop.get()) {
             val repo = SubscriptionRepository(applicationContext)
             val killSwitch = runCatching { repo.killSwitchEnabledFlow.first() }.getOrDefault(false)
             val autoSwitch = runCatching { repo.autoSwitchOnFailureFlow.first() }.getOrDefault(false)
-            if (killSwitch && !autoSwitch) {
+            if (autoSwitch && reason != "vpn_service_establish_failed" && reason != "auto_switch_exhausted") {
+                val switched = tryAutoSwitchToNextServer(
+                    repo = repo,
+                    failedServer = server,
+                    removeFailedFromCache = false,
+                    reason = reason
+                )
+                if (switched) return
+            }
+            if (wasConnectedInSession.get() && killSwitch && !autoSwitch) {
                 activateKillSwitchLockdown(server, message)
                 return
             }

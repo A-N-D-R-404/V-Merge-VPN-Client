@@ -210,6 +210,13 @@
     <string name="pin_lock_subtitle_app">Unlock V-Merge to continue</string>
     <string name="pin_lock_subtitle_tile">Enter your PIN code to turn on VPN from Quick Settings</string>
     <string name="pin_lock_error_wrong">Incorrect PIN. Try again.</string>
+    <string name="settings_biometric_title">Unlock with fingerprint</string>
+    <string name="settings_biometric_desc">Use fingerprint or biometrics instead of entering your PIN code.</string>
+    <string name="settings_biometric_unavailable">Biometric unlock is unavailable. Add a fingerprint in device settings.</string>
+    <string name="biometric_prompt_title">Unlock V-Merge</string>
+    <string name="biometric_prompt_subtitle">Confirm your identity to continue</string>
+    <string name="biometric_prompt_use_pin">Use PIN</string>
+    <string name="cd_biometric_unlock">Unlock with fingerprint</string>
     <string name="action_unlock">Unlock</string>
     <string name="action_cancel">Cancel</string>
     <string name="action_save">Save</string>

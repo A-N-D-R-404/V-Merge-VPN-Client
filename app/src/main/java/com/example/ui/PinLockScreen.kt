@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -34,6 +35,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -55,12 +57,22 @@ import com.example.ui.theme.GhTheme
 @Composable
 fun PinLockScreen(
     isTileConnectPrompt: Boolean = false,
+    biometricEnabled: Boolean = false,
+    onBiometricClick: () -> Unit = {},
     onSubmitPin: (String) -> Boolean,
     modifier: Modifier = Modifier
 ) {
     val colors = GhTheme.colors
     var enteredPin by rememberSaveable { mutableStateOf("") }
     var showError by rememberSaveable { mutableStateOf(false) }
+    var biometricPromptedOnce by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(biometricEnabled) {
+        if (biometricEnabled && !biometricPromptedOnce) {
+            biometricPromptedOnce = true
+            onBiometricClick()
+        }
+    }
 
     val attemptUnlock: () -> Unit = {
         if (PinSecurityManager.isValidPinFormat(enteredPin)) {
@@ -186,7 +198,29 @@ fun PinLockScreen(
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Spacer(modifier = Modifier.size(keySize))
+                        if (biometricEnabled) {
+                            Button(
+                                onClick = onBiometricClick,
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(0.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colors.blueAccent.copy(alpha = 0.14f),
+                                    contentColor = colors.blueAccent
+                                ),
+                                modifier = Modifier
+                                    .size(keySize)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("pin_key_biometric")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Fingerprint,
+                                    contentDescription = stringResource(R.string.cd_biometric_unlock),
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                        } else {
+                            Spacer(modifier = Modifier.size(keySize))
+                        }
                         PinDigitKey(
                             label = "0",
                             onClick = { appendDigit("0") },

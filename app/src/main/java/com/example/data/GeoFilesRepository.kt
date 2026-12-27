@@ -773,7 +773,16 @@ class GeoFilesRepository(
                             }.awaitAll()
                         }
 
-                        if (targetsToDownload.isNotEmpty() && committedFlags.none { it }) {
+                        val allCommitted = committedFlags.all { it }
+                        val allRequiredPresent = filesForPack.all { (fileName, _) ->
+                            val file = File(datDir, fileName)
+                            file.isFile && file.length() > 0L
+                        }
+                        if (targetsToDownload.isNotEmpty() && (!allCommitted || !allRequiredPresent)) {
+                            AppLogStore.warn(
+                                "RULES",
+                                "Geo pack update incomplete (${pack.shortLabel}): committed=${committedFlags.count { it }}/${targetsToDownload.size}"
+                            )
                             return@async null
                         }
                         pack to info

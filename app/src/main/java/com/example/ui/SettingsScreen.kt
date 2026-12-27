@@ -40,6 +40,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Article
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Public
@@ -62,6 +63,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -132,6 +135,7 @@ fun SettingsScreen(
     onSetPin: (String) -> Boolean = { true },
     onChangePin: (String, String) -> Boolean = { _, _ -> true },
     onRemovePin: (String) -> Boolean = { true },
+    onToggleBiometricUnlock: (Boolean) -> Unit = {},
     onPingCheckUrlChange: (String) -> Unit = {},
     onToggleGeoRule: (GeoRoutingRule, Boolean) -> Unit = { _, _ -> },
     onUpdateGeoFiles: () -> Unit = {},
@@ -1220,6 +1224,52 @@ fun SettingsScreen(
                                                 removeBtn(Modifier.weight(1f))
                                             }
                                         }
+                                    }
+                                    HorizontalDivider(color = colors.border.copy(alpha = 0.55f))
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("pin_biometric_row"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Fingerprint,
+                                            contentDescription = null,
+                                            tint = if (uiState.isBiometricAvailable) colors.blueAccent else colors.textSecondary,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.settings_biometric_title),
+                                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                                color = if (uiState.isBiometricAvailable) colors.textEmphasis else colors.textSecondary
+                                            )
+                                            Text(
+                                                text = stringResource(
+                                                    if (uiState.isBiometricAvailable) R.string.settings_biometric_desc
+                                                    else R.string.settings_biometric_unavailable
+                                                ),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = colors.textSecondary
+                                            )
+                                        }
+                                        Switch(
+                                            checked = uiState.isBiometricEnabled && uiState.isBiometricAvailable,
+                                            onCheckedChange = onToggleBiometricUnlock,
+                                            enabled = uiState.isBiometricAvailable,
+                                            colors = SwitchDefaults.colors(
+                                                checkedThumbColor = colors.onAccent,
+                                                checkedTrackColor = colors.blueAccent,
+                                                uncheckedThumbColor = colors.textSecondary,
+                                                uncheckedTrackColor = colors.surfaceElevated,
+                                                uncheckedBorderColor = colors.border
+                                            ),
+                                            modifier = Modifier.testTag("pin_biometric_switch")
+                                        )
                                     }
                                 }
                             }
