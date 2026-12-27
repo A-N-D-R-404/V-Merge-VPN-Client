@@ -92,7 +92,7 @@ fun SpeedTestDialog(
     }
     val animatedSpeed by animateFloatAsState(
         targetValue = targetSpeedMbps,
-        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
         label = "animatedSpeed"
     )
     val targetProgress = when (state.phase) {
@@ -103,13 +103,16 @@ fun SpeedTestDialog(
     }
     val animatedProgressState = animateFloatAsState(
         targetValue = targetProgress,
-        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
         label = "speedTestProgress"
     )
+
+    val isTestPassed = (state.downloadMbps ?: 0.0) > 0.0 && (state.uploadMbps ?: 0.0) > 0.0
 
     val activeArcColor = when (state.phase) {
         SpeedTestPhase.UPLOAD -> colors.blueAccent
         SpeedTestPhase.PING -> colors.yellow
+        SpeedTestPhase.COMPLETED -> if (isTestPassed) colors.greenPrimary else colors.red
         SpeedTestPhase.ERROR -> colors.red
         else -> colors.greenPrimary
     }
@@ -125,6 +128,8 @@ fun SpeedTestDialog(
 
     val unitMbps = stringResource(R.string.speed_test_unit_mbps)
     val unitMs = stringResource(R.string.speed_test_unit_ms)
+    val resultPassedText = stringResource(R.string.speed_test_result_passed)
+    val resultFailedText = stringResource(R.string.speed_test_result_failed)
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -207,11 +212,23 @@ fun SpeedTestDialog(
                             SpeedTestPhase.IDLE -> "0"
                             SpeedTestPhase.DOWNLOAD,
                             SpeedTestPhase.UPLOAD -> formatSpeedMbps(animatedSpeed.toDouble())
-                            SpeedTestPhase.COMPLETED -> formatSpeedMbps(state.downloadMbps ?: state.uploadMbps)
+                            SpeedTestPhase.COMPLETED -> if (isTestPassed) resultPassedText else resultFailedText
                         }
                         val displayUnit = when (state.phase) {
                             SpeedTestPhase.PING -> unitMs
+                            SpeedTestPhase.COMPLETED,
+                            SpeedTestPhase.ERROR -> ""
                             else -> unitMbps
+                        }
+                        val displayColor = when (state.phase) {
+                            SpeedTestPhase.COMPLETED -> if (isTestPassed) colors.greenText else colors.red
+                            SpeedTestPhase.ERROR -> colors.red
+                            else -> colors.textEmphasis
+                        }
+                        val displayStyle = if (state.phase == SpeedTestPhase.COMPLETED) {
+                            MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold)
+                        } else {
+                            MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.Bold)
                         }
                         Row(
                             verticalAlignment = Alignment.Bottom,
@@ -219,20 +236,23 @@ fun SpeedTestDialog(
                         ) {
                             Text(
                                 text = displayValue,
-                                style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.Bold),
-                                color = colors.textEmphasis,
+                                style = displayStyle,
+                                color = displayColor,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier
                                     .alignByBaseline()
                                     .testTag("speed_test_gauge_value")
                             )
-                            Text(
-                                text = displayUnit,
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
-                                color = activeArcColor,
-                                maxLines = 1,
-                                modifier = Modifier.alignByBaseline()
-                            )
+                            if (displayUnit.isNotEmpty()) {
+                                Text(
+                                    text = displayUnit,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = activeArcColor,
+                                    maxLines = 1,
+                                    modifier = Modifier.alignByBaseline()
+                                )
+                            }
                         }
                         Text(
                             text = phaseText,

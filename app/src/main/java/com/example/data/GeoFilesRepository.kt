@@ -571,15 +571,15 @@ class GeoFilesRepository(
                     if (temp.exists()) runCatching { temp.delete() }
                 }
             }
-            AppLogStore.info("RULES", "xeno-ads.dat loaded: ${domains.size} domains")
+            AppLogStore.info("RULES", "RU ads rules loaded: ${domains.size} domains")
             domains.size
         }.onFailure { err ->
             val reason = err.message ?: err.javaClass.simpleName
             val cachedCount = readCachedRuAdListDomains().size
             if (cachedCount > 0) {
-                AppLogStore.warn("RULES", "xeno-ads.dat load failed: $reason (fallback cache: $cachedCount domains)")
+                AppLogStore.warn("RULES", "RU ads rules load failed: $reason (fallback cache: $cachedCount domains)")
             } else {
-                AppLogStore.error("RULES", "xeno-ads.dat load failed: $reason")
+                AppLogStore.error("RULES", "RU ads rules load failed: $reason")
             }
         }
     }
@@ -853,7 +853,7 @@ class GeoFilesRepository(
             }
             val body = response.body?.string().orEmpty()
             parseGitHubReleaseJson(body, repo)
-                ?: throw IOException("Invalid release metadata from $repo")
+                ?: throw IOException("Invalid release metadata from source")
         }
     }
 

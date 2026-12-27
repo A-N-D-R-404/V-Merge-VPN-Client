@@ -445,7 +445,7 @@ class VpnTunnelService : VpnService() {
                 }
                 val tags = runCatching { geoRepo.readInstalledTagsForRules(requestedGeoRules) }.getOrNull()
                 if (requestedGeoRules.blockAdsRu && tags != null) {
-                    AppLogStore.info("RULES", "xeno-ads.dat active: ${tags.ruAdsDomains.size} domains")
+                    AppLogStore.info("RULES", "RU ads rules active: ${tags.ruAdsDomains.size} domains")
                 }
                 tags
             } else {

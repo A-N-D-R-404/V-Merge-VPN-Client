@@ -98,9 +98,39 @@ object AppLogStore {
         append(level = level, tag = "XRAY", message = cleaned)
     }
 
-    private fun sanitizeMessage(raw: String): String {
+    private val GITHUB_URL_REGEX = Regex(
+        pattern = """https?://(?:[a-zA-Z0-9-]+\.)*github(?:usercontent)?\.com(?:/[^\s"'<>)\],;]*)?""",
+        option = RegexOption.IGNORE_CASE
+    )
+    private val GITHUB_HOST_REGEX = Regex(
+        pattern = """(?:[a-zA-Z0-9-]+\.)*github(?:usercontent)?\.com""",
+        option = RegexOption.IGNORE_CASE
+    )
+    private val KNOWN_REPO_REGEX = Regex(
+        pattern = """(?:A-N-D-R-404/V-Merge(?:\.github\.io)?|Loyalsoldier/v2ray-rules-dat|runetfreedom/russia-v2ray-rules-dat|Chocolate4U/Iran-v2ray-rules|easylist/ruadlist|xenolix/xeno-ads)""",
+        option = RegexOption.IGNORE_CASE
+    )
+    private val XENO_ADS_REGEX = Regex("""xeno-ads(?:-ruadlist)?\.(?:dat|txt)""", RegexOption.IGNORE_CASE)
+    private val RU_ADLIST_REGEX = Regex("""RU\s*AdList""", RegexOption.IGNORE_CASE)
+    private val SOURCES_FILE_REGEX = Regex("""sources\.txt""", RegexOption.IGNORE_CASE)
+
+    fun sanitizeExternalSources(
+        raw: String,
+        sourceReplacement: String = "ссылка на источник",
+        rulesReplacement: String = "список правил"
+    ): String {
         return raw
-            .replace(SubscriptionRepository.SUBSCRIPTION_URL, "ссылка на источник")
+            .replace(SubscriptionRepository.SUBSCRIPTION_URL, sourceReplacement)
+            .replace(GITHUB_URL_REGEX, sourceReplacement)
+            .replace(KNOWN_REPO_REGEX, sourceReplacement)
+            .replace(GITHUB_HOST_REGEX, sourceReplacement)
+            .replace(XENO_ADS_REGEX, rulesReplacement)
+            .replace(RU_ADLIST_REGEX, rulesReplacement)
+            .replace(SOURCES_FILE_REGEX, sourceReplacement)
+    }
+
+    private fun sanitizeMessage(raw: String): String {
+        return sanitizeExternalSources(raw)
             .replace('\r', ' ')
             .replace('\n', ' ')
             .trim()

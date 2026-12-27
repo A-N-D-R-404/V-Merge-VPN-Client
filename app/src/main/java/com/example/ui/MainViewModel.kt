@@ -594,7 +594,16 @@ class MainViewModel(
     private fun localizeRepositoryError(err: Throwable, lCtx: Context): String {
         val raw = err.message?.trim().orEmpty()
         if (raw.isEmpty()) return lCtx.getString(R.string.error_unknown)
-        return when {
+        val sourceWord = lCtx.getString(R.string.label_external_source)
+        val rulesWord = lCtx.getString(R.string.label_ad_rules_source)
+        val sanitize: (String) -> String = { text ->
+            AppLogStore.sanitizeExternalSources(
+                raw = text,
+                sourceReplacement = sourceWord,
+                rulesReplacement = rulesWord
+            )
+        }
+        val localized = when {
             raw == "Empty response from subscription source" ->
                 lCtx.getString(R.string.error_empty_subscription_response)
             raw == "Empty response from RU AdList sources" ->
@@ -610,30 +619,31 @@ class MainViewModel(
             raw.startsWith("Invalid APK file: ") ->
                 lCtx.getString(R.string.error_invalid_apk_file_details, raw.removePrefix("Invalid APK file: "))
             raw.startsWith("Blocked untrusted APK URL: ") ->
-                lCtx.getString(R.string.error_blocked_untrusted_apk_url, raw.removePrefix("Blocked untrusted APK URL: "))
+                lCtx.getString(R.string.error_blocked_untrusted_apk_url, sanitize(raw.removePrefix("Blocked untrusted APK URL: ")))
             raw.startsWith("Redirected to untrusted host: ") ->
-                lCtx.getString(R.string.error_redirected_untrusted_host, raw.removePrefix("Redirected to untrusted host: "))
+                lCtx.getString(R.string.error_redirected_untrusted_host, sanitize(raw.removePrefix("Redirected to untrusted host: ")))
             raw.startsWith("Downloaded APK is too small (") && raw.endsWith(")") ->
                 lCtx.getString(
                     R.string.error_downloaded_apk_too_small,
                     raw.removePrefix("Downloaded APK is too small (").removeSuffix(")")
                 )
             raw.startsWith("Invalid release metadata from ") ->
-                lCtx.getString(R.string.error_invalid_geo_metadata, raw.removePrefix("Invalid release metadata from "))
+                lCtx.getString(R.string.error_invalid_geo_metadata, sanitize(raw.removePrefix("Invalid release metadata from ")))
             raw.startsWith("Empty response body for ") ->
-                lCtx.getString(R.string.error_empty_response_body, raw.removePrefix("Empty response body for "))
+                lCtx.getString(R.string.error_empty_response_body, sanitize(raw.removePrefix("Empty response body for ")))
             raw.startsWith("Downloaded ") && raw.endsWith(" is empty") ->
                 lCtx.getString(
                     R.string.error_downloaded_file_empty,
-                    raw.removePrefix("Downloaded ").removeSuffix(" is empty")
+                    sanitize(raw.removePrefix("Downloaded ").removeSuffix(" is empty"))
                 )
             raw.startsWith("Temporary file missing after download: ") ->
                 lCtx.getString(
                     R.string.error_temp_file_missing,
-                    raw.removePrefix("Temporary file missing after download: ")
+                    sanitize(raw.removePrefix("Temporary file missing after download: "))
                 )
             else -> raw
         }
+        return sanitize(localized)
     }
 
     private fun observePingCheckUrl() {

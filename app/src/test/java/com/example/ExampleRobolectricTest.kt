@@ -1914,16 +1914,16 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `Russian repo update string uses Обновление конфигов в репозитории`() {
+  fun `Russian repo update string uses Обновление конфигов в источнике`() {
     val baseContext = ApplicationProvider.getApplicationContext<Context>()
     val ruContext = com.example.data.SubscriptionRepository.createLocalizedContext(
       baseContext,
       com.example.model.AppLanguage.RUSSIAN
     )
     val formatted = ruContext.getString(R.string.label_repo_updated_at, "14.12.2026")
-    assertEquals(true, formatted.startsWith("Обновление конфигов в репозитории:"))
+    assertEquals(true, formatted.startsWith("Обновление конфигов в источнике:"))
     val unknown = ruContext.getString(R.string.label_repo_updated_unknown)
-    assertEquals(true, unknown.startsWith("Обновление конфигов в репозитории:"))
+    assertEquals(true, unknown.startsWith("Обновление конфигов в источнике:"))
   }
 
   @Test
@@ -4250,10 +4250,17 @@ class ExampleRobolectricTest {
 
     val stepCapped = com.example.xray.SpeedTestRunner.smoothStep(100.0, 500.0)
     assertEquals(118.75, stepCapped, 1e-6)
+
+    // Replay curve ends strictly on the exact measured target speed
+    val curve = com.example.xray.SpeedTestRunner.buildReplayCurve(33.5)
+    assertEquals(com.example.xray.SpeedTestRunner.REPLAY_STEPS, curve.size)
+    assertEquals(33.5, curve.last(), 1e-9)
+    assertTrue(curve.first() > 0.0)
+    assertTrue(com.example.xray.SpeedTestRunner.buildReplayCurve(0.0).isEmpty())
   }
 
   @Test
-  fun `SpeedTestDialog renders live animated speed and preserves download upload result tiles`() {
+  fun `SpeedTestDialog renders live animated speed and shows passed or failed status on completion`() {
     val server = ServerConfig("s1", "Нидерланды", VpnProtocol.VLESS, "1.1.1.1", 443, "vless://1", "1")
     val stateHolder = androidx.compose.runtime.mutableStateOf(
       com.example.model.SpeedTestState(
@@ -4282,18 +4289,26 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("speed_test_gauge_value").assertIsDisplayed()
     composeTestRule.onNodeWithTag("speed_test_progress_bar").assertIsDisplayed()
 
+    val passedLabel = ApplicationProvider.getApplicationContext<Context>().getString(R.string.speed_test_result_passed)
+    val failedLabel = ApplicationProvider.getApplicationContext<Context>().getString(R.string.speed_test_result_failed)
+
     stateHolder.value = stateHolder.value.copy(
       phase = com.example.model.SpeedTestPhase.COMPLETED,
       currentSpeedMbps = 0.0,
       progress = 1f
     )
     composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("speed_test_gauge_value").assertTextEquals(passedLabel)
     composeTestRule.onNodeWithTag("speed_test_ping_tile").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("speed_test_download_tile").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("speed_test_upload_tile").performScrollTo().assertIsDisplayed()
     assertTrue(composeTestRule.onAllNodesWithText("85.4").fetchSemanticsNodes().isNotEmpty())
     composeTestRule.onNodeWithText("31.2").assertExists()
     composeTestRule.onNodeWithText("42").assertExists()
+
+    stateHolder.value = stateHolder.value.copy(uploadMbps = 0.0)
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("speed_test_gauge_value").assertTextEquals(failedLabel)
   }
 
   @Test
@@ -4536,7 +4551,7 @@ class ExampleRobolectricTest {
     assertFalse(fastLabel.contains("fast"))
     assertTrue(slowLabel.contains("медленный"))
     assertFalse(slowLabel.contains("slow"))
-    assertTrue(ruContext.getString(R.string.error_empty_ru_adlist_response).contains("RU AdList"))
+    assertFalse(ruContext.getString(R.string.error_empty_ru_adlist_response).contains("RU AdList"))
     assertTrue(ruContext.getString(R.string.error_empty_apk_response_body).contains("APK"))
   }
 
@@ -4546,10 +4561,15 @@ class ExampleRobolectricTest {
     com.example.data.AppLogStore.init(context)
     com.example.data.AppLogStore.clear()
     com.example.data.AppLogStore.info("SUB", "Загрузка ${com.example.data.SubscriptionRepository.SUBSCRIPTION_URL}")
+    com.example.data.AppLogStore.error("GEO", "Unable to resolve host \"raw.githubusercontent.com\": No address for Loyalsoldier/v2ray-rules-dat and xeno-ads.dat")
+    com.example.data.AppLogStore.warn("UPDATE", "HTTP 403 https://api.github.com/repos/A-N-D-R-404/V-Merge/releases/latest")
 
     val sanitizedLogs = com.example.data.AppLogStore.logs.value
     assertTrue(sanitizedLogs.any { it.contains("ссылка на источник") })
     assertFalse(sanitizedLogs.any { it.contains("sources.txt") })
+    assertFalse(sanitizedLogs.any { it.contains("github", ignoreCase = true) })
+    assertFalse(sanitizedLogs.any { it.contains("Loyalsoldier", ignoreCase = true) })
+    assertFalse(sanitizedLogs.any { it.contains("xeno-ads", ignoreCase = true) })
 
     val sourceUrl = "https://example.com/sanitized_sub.txt"
     val subBody = """

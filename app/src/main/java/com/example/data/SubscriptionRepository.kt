@@ -338,7 +338,7 @@ class SubscriptionRepository(
             .header("User-Agent", "VMergeVPN-Android/1.0")
             .build()
 
-        val logTarget = if (url == SUBSCRIPTION_URL) "ссылка на источник" else url
+        val logTarget = AppLogStore.sanitizeExternalSources(url)
         return client.newCall(request).execute().use { response ->
             AppLogStore.info("SUB", "HTTP ${response.code} ${response.message.orEmpty().trim()} ($logTarget)".trim())
             if (!response.isSuccessful) {
@@ -418,7 +418,7 @@ class SubscriptionRepository(
                                 runCatching {
                                     val srcResponse = fetchUrlBody(srcUrl, sourceClient)
                                     val parsedSource = if (srcResponse.body.isBlank()) {
-                                        AppLogStore.warn("SUB", "Empty body from source ($srcUrl)")
+                                        AppLogStore.warn("SUB", "Empty body from source (${AppLogStore.sanitizeExternalSources(srcUrl)})")
                                         SubscriptionParseResult(
                                             servers = emptyList(),
                                             errors = emptyList(),
@@ -436,7 +436,7 @@ class SubscriptionRepository(
                                         error = null
                                     )
                                 }.getOrElse { err ->
-                                    AppLogStore.warn("SUB", "Source failed ($srcUrl): ${err.message}")
+                                    AppLogStore.warn("SUB", "Source failed (${AppLogStore.sanitizeExternalSources(srcUrl)}): ${err.message}")
                                     SourceFetchOutcome(
                                         url = srcUrl,
                                         parsed = null,
