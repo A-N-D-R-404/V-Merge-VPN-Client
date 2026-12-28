@@ -198,6 +198,19 @@ class MainActivity : FragmentActivity() {
                         }
                     }
 
+                    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+                    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+                        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                                viewModel.refreshMockLocationStatus()
+                            }
+                        }
+                        lifecycleOwner.lifecycle.addObserver(observer)
+                        onDispose {
+                            lifecycleOwner.lifecycle.removeObserver(observer)
+                        }
+                    }
+
                     val startConnection: (ServerConfig?) -> Unit = { server ->
                         val targetServer = viewModel.resolveConnectionPair(server)
                         if (targetServer == null) {
@@ -316,6 +329,10 @@ class MainActivity : FragmentActivity() {
                             onToggleExcludedCountry = viewModel::toggleExcludedCountry,
                             onClearExcludedCountries = viewModel::clearExcludedCountries,
                             onToggleKillSwitch = viewModel::setKillSwitchEnabled,
+                            onToggleFakeGps = viewModel::setFakeGpsEnabled,
+                            onOpenDeveloperOptions = {
+                                com.example.vpn.FakeGpsController.openDeveloperOptions(baseContext)
+                            },
                             onSetPin = viewModel::setPinCode,
                             onChangePin = viewModel::changePinCode,
                             onRemovePin = viewModel::removePinCode,

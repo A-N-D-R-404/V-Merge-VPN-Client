@@ -54,6 +54,7 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal data class TrafficSample(
@@ -118,10 +119,12 @@ class VpnTunnelService : VpnService() {
         const val ACTION_DISCONNECT = "com.example.vpn.ACTION_DISCONNECT"
         const val ACTION_NEXT_SERVER = "com.example.vpn.ACTION_NEXT_SERVER"
         const val ACTION_PING = "com.example.vpn.ACTION_PING"
+        const val ACTION_SYNC_FAKE_GPS = "com.example.vpn.ACTION_SYNC_FAKE_GPS"
         const val EXTRA_RAW_URI = "extra_raw_uri"
         const val EXTRA_SERVER_NAME = "extra_server_name"
         const val EXTRA_DISCONNECT_REASON = "extra_disconnect_reason"
         const val CONNECTED_PING_INTERVAL_MS = 5_000L
+        private const val FAKE_GPS_REFRESH_INTERVAL_MS = 2_500L
 
         private const val NOTIFICATION_CHANNEL_ID = "vmerge_vpn_tunnel"
         private const val NOTIFICATION_ID = 4041
@@ -165,6 +168,12 @@ class VpnTunnelService : VpnService() {
         fun createPingIntent(context: Context): Intent {
             return Intent(context, VpnTunnelService::class.java).apply {
                 action = ACTION_PING
+            }
+        }
+
+        fun createSyncFakeGpsIntent(context: Context): Intent {
+            return Intent(context, VpnTunnelService::class.java).apply {
+                action = ACTION_SYNC_FAKE_GPS
             }
         }
 
@@ -216,6 +225,7 @@ class VpnTunnelService : VpnService() {
     private var tunnelLoopJob: Job? = null
     private var statsJob: Job? = null
     private var pingJob: Job? = null
+    private var fakeGpsJob: Job? = null
     private var tunInterface: ParcelFileDescriptor? = null
     private var activeRoutingSignature: String? = null
     private var activeServer: ServerConfig? = null
@@ -286,6 +296,16 @@ class VpnTunnelService : VpnService() {
                 val primary = activeServer
                 if (primary != null) {
                     startConnectedPingMonitor(primary, immediateTesting = true)
+                }
+                return START_STICKY
+            }
+            ACTION_SYNC_FAKE_GPS -> {
+                val primary = activeServer
+                val port = activeSocksPort
+                if (primary != null && port > 0 && isTunnelActive.get()) {
+                    startFakeGpsMonitor(primary, port)
+                } else {
+                    stopFakeGpsMonitor()
                 }
                 return START_STICKY
             }
@@ -795,6 +815,7 @@ class VpnTunnelService : VpnService() {
             VpnStateHolder.setConnected(server, connectedSince, socksPort)
             VpnQuickTileService.requestSync(applicationContext)
             VpnToggleWidgetProvider.updateAll(applicationContext)
+            startFakeGpsMonitor(server, socksPort)
 
             val (initialTitle, initialSubtitle, initialBigText) = formatConnectedNotificationContent(
                 localizedContext = localizedCtx(),
@@ -1350,6 +1371,7 @@ class VpnTunnelService : VpnService() {
         isTunnelActive.set(false)
         pingJob?.cancel()
         pingJob = null
+        stopFakeGpsMonitor()
         statsJob?.cancel()
         statsJob = null
 
@@ -1383,6 +1405,91 @@ class VpnTunnelService : VpnService() {
         latestRawHevRxBytes = 0L
         latestRawHevTxBytes = 0L
         lastNotificationSignature = null
+    }
+
+    private fun stopFakeGpsMonitor() {
+        fakeGpsJob?.cancel()
+        fakeGpsJob = null
+        FakeGpsController.clearMockLocation(applicationContext)
+        VpnStateHolder.updateFakeGpsStatus(FakeGpsStatus.Inactive)
+    }
+
+    private fun startFakeGpsMonitor(server: ServerConfig, socksPort: Int) {
+        fakeGpsJob?.cancel()
+        fakeGpsJob = serviceScope.launch {
+            val repo = SubscriptionRepository(applicationContext)
+            val enabled = runCatching { repo.fakeGpsEnabledFlow.first() }.getOrDefault(false)
+            if (!enabled) {
+                FakeGpsController.clearMockLocation(applicationContext)
+                VpnStateHolder.updateFakeGpsStatus(FakeGpsStatus.Inactive)
+                return@launch
+            }
+
+            val cachedCountries = runCatching { repo.cachedSubscriptionFlow.first().countryCache }.getOrDefault(emptyMap())
+            val fallbackCode = CountryResolver.resolveServerCountryCode(server, cachedCountries)
+            var currentPoint: GeoPoint? = FakeGpsController.coordinatesForCountry(fallbackCode)
+
+            if (currentPoint != null) {
+                val initialStatus = FakeGpsController.applyMockLocation(applicationContext, currentPoint)
+                VpnStateHolder.updateFakeGpsStatus(initialStatus)
+                if (initialStatus is FakeGpsStatus.Active) {
+                    AppLogStore.info(
+                        "FAKE_GPS",
+                        "Spoofing location (fallback): ${currentPoint.countryCode} ${currentPoint.city} (${"%.4f".format(Locale.US, currentPoint.latitude)}, ${"%.4f".format(Locale.US, currentPoint.longitude)})"
+                    )
+                } else if (initialStatus is FakeGpsStatus.PermissionRequired) {
+                    AppLogStore.warn("FAKE_GPS", "Mock location app is not selected in Developer Options")
+                }
+            }
+
+            val resolverJob = launch {
+                val exact = runCatching {
+                    CountryResolver().resolveExitGeoThroughSocks5(
+                        socksPort = socksPort,
+                        latencyTester = ServerLatencyTester(applicationContext),
+                        timeoutMs = CONNECTED_HEALTH_PROBE_TIMEOUT_MS
+                    )
+                }.getOrNull()
+                if (exact != null && isActive && isTunnelActive.get() && activeServer?.id == server.id) {
+                    currentPoint = exact
+                    val updated = FakeGpsController.applyMockLocation(applicationContext, exact)
+                    VpnStateHolder.updateFakeGpsStatus(updated)
+                    if (updated is FakeGpsStatus.Active) {
+                        AppLogStore.info(
+                            "FAKE_GPS",
+                            "Spoofing location (exit IP): ${exact.countryCode} ${exact.city} (${"%.4f".format(Locale.US, exact.latitude)}, ${"%.4f".format(Locale.US, exact.longitude)})"
+                        )
+                    }
+                }
+            }
+
+            var lastLoggedStatusClass: String? = null
+            try {
+                while (isActive && isTunnelActive.get() && activeServer?.id == server.id) {
+                    val stillEnabled = runCatching { repo.fakeGpsEnabledFlow.first() }.getOrDefault(false)
+                    if (!stillEnabled) {
+                        FakeGpsController.clearMockLocation(applicationContext)
+                        VpnStateHolder.updateFakeGpsStatus(FakeGpsStatus.Inactive)
+                        break
+                    }
+                    val target = currentPoint
+                    if (target != null) {
+                        val status = FakeGpsController.applyMockLocation(applicationContext, target)
+                        VpnStateHolder.updateFakeGpsStatus(status)
+                        val key = status.javaClass.simpleName
+                        if (status is FakeGpsStatus.PermissionRequired && lastLoggedStatusClass != key) {
+                            AppLogStore.warn("FAKE_GPS", "Mock location app is not selected in Developer Options")
+                        } else if (status is FakeGpsStatus.Error && lastLoggedStatusClass != key) {
+                            AppLogStore.warn("FAKE_GPS", "Mock location error: ${status.message}")
+                        }
+                        lastLoggedStatusClass = key
+                    }
+                    delay(FAKE_GPS_REFRESH_INTERVAL_MS)
+                }
+            } finally {
+                resolverJob.cancel()
+            }
+        }
     }
 
     private fun isActiveCoreRunning(): Boolean = when (activeCoreEngine) {

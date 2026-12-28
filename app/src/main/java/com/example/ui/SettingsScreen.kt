@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Article
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
@@ -133,6 +134,8 @@ fun SettingsScreen(
     onToggleExcludedCountry: (String) -> Unit = {},
     onClearExcludedCountries: () -> Unit = {},
     onToggleKillSwitch: (Boolean) -> Unit = {},
+    onToggleFakeGps: (Boolean) -> Unit = {},
+    onOpenDeveloperOptions: () -> Unit = {},
     onSetPin: (String) -> Boolean = { true },
     onChangePin: (String, String) -> Boolean = { _, _ -> true },
     onRemovePin: (String) -> Boolean = { true },
@@ -257,7 +260,12 @@ fun SettingsScreen(
         if (uiState.isPinEnabled) R.string.settings_pin_set_short
         else R.string.settings_pin_unset_short
     )
-    val securitySubtitle = "$killSwitchSubtitle • PIN: $pinSubtitle"
+    val fakeGpsShort = if (uiState.fakeGpsEnabled) {
+        " • " + stringResource(R.string.settings_fake_gps_on_short)
+    } else {
+        ""
+    }
+    val securitySubtitle = "$killSwitchSubtitle$fakeGpsShort • PIN: $pinSubtitle"
 
     val colors = GhTheme.colors
 
@@ -1167,6 +1175,155 @@ fun SettingsScreen(
                                         color = colors.red,
                                         modifier = Modifier.weight(1f)
                                     )
+                                }
+                            }
+                        }
+
+                        HyperOsSubSectionLabel(text = stringResource(R.string.settings_section_fake_gps))
+
+                        SwitchOptionCard(
+                            title = stringResource(R.string.settings_fake_gps_title),
+                            description = stringResource(R.string.settings_fake_gps_desc),
+                            checked = uiState.fakeGpsEnabled,
+                            onCheckedChange = onToggleFakeGps,
+                            modifier = Modifier.testTag("fake_gps_card"),
+                            switchTag = "fake_gps_switch"
+                        )
+
+                        if (uiState.fakeGpsEnabled) {
+                            val gpsStatus = uiState.fakeGpsStatus
+                            val needsMockApp = !uiState.isMockLocationGranted ||
+                                gpsStatus is com.example.vpn.FakeGpsStatus.PermissionRequired
+                            if (needsMockApp) {
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = colors.yellowSubtle,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("fake_gps_permission_banner")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.WarningAmber,
+                                                contentDescription = null,
+                                                tint = colors.yellow,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.settings_fake_gps_setup_hint),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = colors.textPrimary,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        OutlinedButton(
+                                            onClick = onOpenDeveloperOptions,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .testTag("fake_gps_open_dev_options_button")
+                                        ) {
+                                            Text(stringResource(R.string.settings_fake_gps_open_dev_options))
+                                        }
+                                    }
+                                }
+                            } else if (gpsStatus is com.example.vpn.FakeGpsStatus.Active) {
+                                val pt = gpsStatus.point
+                                val locationLabel = listOf(pt.countryCode, pt.city)
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" • ")
+                                val coords = "${"%.4f".format(java.util.Locale.US, pt.latitude)}, ${"%.4f".format(java.util.Locale.US, pt.longitude)}"
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = colors.greenSubtle.copy(alpha = 0.65f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("fake_gps_active_banner")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.MyLocation,
+                                            contentDescription = null,
+                                            tint = colors.greenPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = stringResource(
+                                                if (pt.isExactExitIp) R.string.settings_fake_gps_active_exact
+                                                else R.string.settings_fake_gps_active_country,
+                                                locationLabel,
+                                                coords
+                                            ),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = colors.textPrimary,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            } else if (gpsStatus is com.example.vpn.FakeGpsStatus.Error) {
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = colors.redSubtle,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("fake_gps_error_banner")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.WarningAmber,
+                                            contentDescription = null,
+                                            tint = colors.red,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.settings_fake_gps_error, gpsStatus.message),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = colors.red,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            } else {
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = colors.surface,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("fake_gps_waiting_banner")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.MyLocation,
+                                            contentDescription = null,
+                                            tint = colors.textSecondary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.settings_fake_gps_waiting_vpn),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = colors.textSecondary,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
                                 }
                             }
                         }

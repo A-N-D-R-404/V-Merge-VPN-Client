@@ -814,6 +814,44 @@ class CountryResolver(
             }
     }
 
+    suspend fun resolveExitGeoThroughSocks5(
+        socksPort: Int,
+        latencyTester: com.example.xray.ServerLatencyTester,
+        timeoutMs: Long = com.example.xray.ServerLatencyTester.TIMEOUT_MS
+    ): com.example.vpn.GeoPoint? = withContext(Dispatchers.IO) {
+        if (socksPort <= 0) return@withContext null
+        val client = latencyTester.buildSocks5Client(socksPort, timeoutMs = timeoutMs)
+        val cfBody = runCatching {
+            val req = Request.Builder()
+                .url("https://speed.cloudflare.com/meta")
+                .get()
+                .header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+                )
+                .header("Referer", "https://speed.cloudflare.com/")
+                .header("Connection", "close")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) null else resp.body?.string()
+            }
+        }.getOrNull().orEmpty()
+        com.example.vpn.FakeGpsController.parseExitGeoFromCloudflareMeta(cfBody)?.let { return@withContext it }
+
+        val ipWhoIsBody = runCatching {
+            val req = Request.Builder()
+                .url("${ipWhoIsBaseUrl.trimEnd('/')}/?fields=success,country_code,city,latitude,longitude")
+                .get()
+                .header("User-Agent", "VMergeVPN-Android/1.0")
+                .header("Connection", "close")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) null else resp.body?.string()
+            }
+        }.getOrNull().orEmpty()
+        com.example.vpn.FakeGpsController.parseExitGeoFromIpWhoIs(ipWhoIsBody)
+    }
+
     private fun fetchExitCountryFromCloudflareTrace(client: OkHttpClient): String? = runCatching {
         val req = Request.Builder()
             .url("https://cp.cloudflare.com/cdn-cgi/trace")

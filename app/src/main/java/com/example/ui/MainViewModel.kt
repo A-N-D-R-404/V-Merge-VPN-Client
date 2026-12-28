@@ -113,6 +113,9 @@ data class MainUiState(
     val appLanguage: AppLanguage = AppLanguage.systemDefault(),
     val killSwitchEnabled: Boolean = false,
     val killSwitchConflictMessage: String? = null,
+    val fakeGpsEnabled: Boolean = false,
+    val isMockLocationGranted: Boolean = false,
+    val fakeGpsStatus: com.example.vpn.FakeGpsStatus = com.example.vpn.FakeGpsStatus.Inactive,
     val connectivityIssue: ConnectivityIssue = ConnectivityIssue.NONE,
     val isPinEnabled: Boolean = false,
     val isBiometricEnabled: Boolean = false,
@@ -784,6 +787,28 @@ class MainViewModel(
         viewModelScope.launch {
             repository.killSwitchEnabledFlow.collect { enabled ->
                 _uiState.update { it.copy(killSwitchEnabled = enabled) }
+            }
+        }
+        viewModelScope.launch {
+            repository.fakeGpsEnabledFlow.collect { enabled ->
+                val granted = com.example.vpn.FakeGpsController.isMockLocationAppSelected(getApplication())
+                _uiState.update {
+                    it.copy(
+                        fakeGpsEnabled = enabled,
+                        isMockLocationGranted = granted
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            VpnStateHolder.fakeGpsStatus.collect { status ->
+                val granted = com.example.vpn.FakeGpsController.isMockLocationAppSelected(getApplication())
+                _uiState.update {
+                    it.copy(
+                        fakeGpsStatus = status,
+                        isMockLocationGranted = granted && status !is com.example.vpn.FakeGpsStatus.PermissionRequired
+                    )
+                }
             }
         }
         viewModelScope.launch {
@@ -3300,6 +3325,41 @@ class MainViewModel(
 
     fun clearKillSwitchConflictMessage() {
         _uiState.update { it.copy(killSwitchConflictMessage = null) }
+    }
+
+    fun refreshMockLocationStatus() {
+        val granted = com.example.vpn.FakeGpsController.isMockLocationAppSelected(getApplication())
+        _uiState.update { it.copy(isMockLocationGranted = granted) }
+        if (granted && _uiState.value.fakeGpsEnabled && _uiState.value.connectionState is VpnConnectionState.Connected) {
+            runCatching {
+                getApplication<Application>().startService(
+                    com.example.vpn.VpnTunnelService.createSyncFakeGpsIntent(getApplication())
+                )
+            }
+        }
+    }
+
+    fun setFakeGpsEnabled(enabled: Boolean) {
+        val granted = com.example.vpn.FakeGpsController.isMockLocationAppSelected(getApplication())
+        _uiState.update {
+            it.copy(
+                fakeGpsEnabled = enabled,
+                isMockLocationGranted = granted,
+                fakeGpsStatus = if (!enabled) com.example.vpn.FakeGpsStatus.Inactive else it.fakeGpsStatus
+            )
+        }
+        viewModelScope.launch {
+            repository.saveFakeGpsEnabled(enabled)
+            if (_uiState.value.connectionState is VpnConnectionState.Connected) {
+                runCatching {
+                    getApplication<Application>().startService(
+                        com.example.vpn.VpnTunnelService.createSyncFakeGpsIntent(getApplication())
+                    )
+                }
+            } else if (!enabled) {
+                com.example.vpn.FakeGpsController.clearMockLocation(getApplication())
+            }
+        }
     }
 
     fun setPinCode(newPin: String): Boolean {

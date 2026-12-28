@@ -162,6 +162,7 @@ class SubscriptionRepository(
         private val KEY_LATENCY_CACHE_JSON = stringPreferencesKey("server_latency_cache_json")
         private val KEY_RU_RESTRICTION_MONITOR_ENABLED = booleanPreferencesKey("ru_restriction_monitor_enabled")
         private val KEY_VPN_CORE_MODE = stringPreferencesKey("vpn_core_mode")
+        private val KEY_FAKE_GPS_ENABLED = booleanPreferencesKey("fake_gps_enabled")
 
         private fun defaultOkHttpClient(): OkHttpClient =
             OkHttpClient.Builder()
@@ -314,6 +315,11 @@ class SubscriptionRepository(
     val biometricUnlockEnabledFlow: Flow<Boolean> =
         context.vpnPrefsDataStore.data.map { prefs ->
             prefs[KEY_BIOMETRIC_UNLOCK_ENABLED] ?: false
+        }.distinctUntilChanged()
+
+    val fakeGpsEnabledFlow: Flow<Boolean> =
+        context.vpnPrefsDataStore.data.map { prefs ->
+            prefs[KEY_FAKE_GPS_ENABLED] ?: false
         }.distinctUntilChanged()
 
     val pingCheckUrlFlow: Flow<String> =
@@ -739,6 +745,12 @@ class SubscriptionRepository(
     suspend fun saveBiometricUnlockEnabled(enabled: Boolean) {
         context.vpnPrefsDataStore.edit { prefs ->
             prefs[KEY_BIOMETRIC_UNLOCK_ENABLED] = enabled
+        }
+    }
+
+    suspend fun saveFakeGpsEnabled(enabled: Boolean) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[KEY_FAKE_GPS_ENABLED] = enabled
         }
     }
 

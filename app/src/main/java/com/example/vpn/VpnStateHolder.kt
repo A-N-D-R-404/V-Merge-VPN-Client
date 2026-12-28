@@ -34,6 +34,13 @@ object VpnStateHolder {
     private val _deadConnectedServerEvents = MutableStateFlow<List<ServerConfig>>(emptyList())
     val deadConnectedServerEvents: StateFlow<List<ServerConfig>> = _deadConnectedServerEvents.asStateFlow()
 
+    private val _fakeGpsStatus = MutableStateFlow<FakeGpsStatus>(FakeGpsStatus.Inactive)
+    val fakeGpsStatus: StateFlow<FakeGpsStatus> = _fakeGpsStatus.asStateFlow()
+
+    fun updateFakeGpsStatus(status: FakeGpsStatus) {
+        _fakeGpsStatus.value = status
+    }
+
     fun setConnecting(server: ServerConfig) {
         _activeSocksPort.value = 0
         _connectedPing.value = null
@@ -74,6 +81,7 @@ object VpnStateHolder {
     ) {
         _activeSocksPort.value = 0
         _connectedPing.value = null
+        _fakeGpsStatus.value = FakeGpsStatus.Inactive
         _trafficSnapshot.value = VpnTrafficSnapshot()
         _connectionState.value = VpnConnectionState.KillSwitchActive(
             server = server,
@@ -130,6 +138,7 @@ object VpnStateHolder {
     fun setDisconnected() {
         _activeSocksPort.value = 0
         _connectedPing.value = null
+        _fakeGpsStatus.value = FakeGpsStatus.Inactive
         _trafficSnapshot.value = VpnTrafficSnapshot()
         _connectionState.value = VpnConnectionState.Disconnected
     }
@@ -137,6 +146,7 @@ object VpnStateHolder {
     fun setError(message: String, server: ServerConfig? = null) {
         _activeSocksPort.value = 0
         _connectedPing.value = null
+        _fakeGpsStatus.value = FakeGpsStatus.Inactive
         _trafficSnapshot.value = VpnTrafficSnapshot()
         _connectionState.value = VpnConnectionState.Error(message = message, server = server)
     }

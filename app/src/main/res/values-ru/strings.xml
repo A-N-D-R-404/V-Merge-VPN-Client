@@ -182,6 +182,16 @@
     <string name="settings_kill_switch_toggle_title">Блокировать интернет при обрыве VPN</string>
     <string name="settings_kill_switch_toggle_desc">Блокирует весь интернет на устройстве при обрыве VPN, чтобы не утекал ваш реальный IP-адрес.</string>
     <string name="settings_kill_switch_autoswitch_conflict">Отключите автопереключение конфигов, чтобы включить Kill Switch.</string>
+    <string name="settings_section_fake_gps">Fake GPS</string>
+    <string name="settings_fake_gps_title">Fake GPS (страна VPN)</string>
+    <string name="settings_fake_gps_desc">Подменяет системные координаты GPS и сети под страну и город активного VPN-сервера, чтобы сайты и приложения с геолокацией видели вас в стране VPN.</string>
+    <string name="settings_fake_gps_on_short">Fake GPS вкл.</string>
+    <string name="settings_fake_gps_setup_hint">Для работы Fake GPS откройте «Для разработчиков» и выберите V-Merge в пункте «Выбрать приложение для фиктивных местоположений».</string>
+    <string name="settings_fake_gps_open_dev_options">Открыть «Для разработчиков»</string>
+    <string name="settings_fake_gps_active_exact">Активно (IP выхода): %1$s (%2$s)</string>
+    <string name="settings_fake_gps_active_country">Активно (центр страны): %1$s (%2$s)</string>
+    <string name="settings_fake_gps_waiting_vpn">Включено. Координаты подставятся автоматически после подключения VPN.</string>
+    <string name="settings_fake_gps_error">Ошибка Fake GPS: %1$s</string>
     <string name="settings_autoswitch_disabled_for_killswitch">Включено автопереключение — Kill Switch был отключён.</string>
     <string name="status_kill_switch_active">Kill Switch активен</string>
     <string name="warning_kill_switch_title">Интернет заблокирован (Kill Switch)</string>

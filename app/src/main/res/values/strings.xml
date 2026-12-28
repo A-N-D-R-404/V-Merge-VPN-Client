@@ -182,6 +182,16 @@
     <string name="settings_kill_switch_toggle_title">Block internet on VPN drop</string>
     <string name="settings_kill_switch_toggle_desc">Blocks all device traffic if the tunnel drops unexpectedly so your real IP address cannot leak.</string>
     <string name="settings_kill_switch_autoswitch_conflict">Disable Auto-Switch first to turn on Kill Switch.</string>
+    <string name="settings_section_fake_gps">Fake GPS</string>
+    <string name="settings_fake_gps_title">Fake GPS (match VPN country)</string>
+    <string name="settings_fake_gps_desc">Uses Android mock location to align GPS and network coordinates with the active VPN exit country and city, so sites and apps using device geolocation match your VPN IP.</string>
+    <string name="settings_fake_gps_on_short">Fake GPS on</string>
+    <string name="settings_fake_gps_setup_hint">To enable Fake GPS, open Developer Options and select V-Merge under "Select mock location app".</string>
+    <string name="settings_fake_gps_open_dev_options">Open Developer Options</string>
+    <string name="settings_fake_gps_active_exact">Active (exit IP): %1$s (%2$s)</string>
+    <string name="settings_fake_gps_active_country">Active (country center): %1$s (%2$s)</string>
+    <string name="settings_fake_gps_waiting_vpn">Enabled. Coordinates will update automatically once VPN connects.</string>
+    <string name="settings_fake_gps_error">Fake GPS error: %1$s</string>
     <string name="settings_autoswitch_disabled_for_killswitch">Auto-Switch was enabled, so Kill Switch has been turned off.</string>
     <string name="status_kill_switch_active">Kill Switch Active</string>
     <string name="warning_kill_switch_title">Internet blocked by Kill Switch</string>

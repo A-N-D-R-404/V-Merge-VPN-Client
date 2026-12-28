@@ -5026,4 +5026,78 @@ class ExampleRobolectricTest {
       selected
     )
   }
+
+  @Test
+  fun `FakeGpsController resolves country coordinates and parses exit IP geo JSON`() {
+    val de = com.example.vpn.FakeGpsController.coordinatesForCountry("de")
+    assertNotNull(de)
+    assertEquals("DE", de!!.countryCode)
+    assertEquals("Frankfurt", de.city)
+    assertFalse(de.isExactExitIp)
+    assertNull(com.example.vpn.FakeGpsController.coordinatesForCountry("XX"))
+    assertNull(com.example.vpn.FakeGpsController.coordinatesForCountry(""))
+
+    val cfParsed = com.example.vpn.FakeGpsController.parseExitGeoFromCloudflareMeta(
+      """{"country":"NL","city":"Amsterdam","latitude":"52.3740","longitude":4.8897}"""
+    )
+    assertNotNull(cfParsed)
+    assertEquals("NL", cfParsed!!.countryCode)
+    assertEquals("Amsterdam", cfParsed.city)
+    assertTrue(cfParsed.isExactExitIp)
+    assertEquals(52.3740, cfParsed.latitude, 0.0001)
+    assertEquals(4.8897, cfParsed.longitude, 0.0001)
+
+    val ipWhoParsed = com.example.vpn.FakeGpsController.parseExitGeoFromIpWhoIs(
+      """{"success":true,"country_code":"US","city":"New York","latitude":40.7128,"longitude":-74.0060}"""
+    )
+    assertNotNull(ipWhoParsed)
+    assertEquals("US", ipWhoParsed!!.countryCode)
+    assertEquals("New York", ipWhoParsed.city)
+
+    assertNull(
+      com.example.vpn.FakeGpsController.parseExitGeoFromIpWhoIs(
+        """{"success":false,"country_code":"US","latitude":40.7128,"longitude":-74.0060}"""
+      )
+    )
+    assertNull(
+      com.example.vpn.FakeGpsController.parseExitGeoFromCloudflareMeta(
+        """{"country":"DE","latitude":0,"longitude":0}"""
+      )
+    )
+  }
+
+  @Test
+  fun `SettingsScreen renders Fake GPS toggle, permission prompt, and active location banner`() {
+    var toggledValue: Boolean? = null
+    var openedDevOptions = false
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        com.example.ui.SettingsScreen(
+          uiState = MainUiState(
+            fakeGpsEnabled = true,
+            isMockLocationGranted = false,
+            fakeGpsStatus = com.example.vpn.FakeGpsStatus.PermissionRequired
+          ),
+          onBack = {},
+          onLoadInstalledApps = {},
+          onSelectRoutingMode = {},
+          onToggleAppPackage = {},
+          onSelectAllApps = {},
+          onClearSelectedApps = {},
+          onAppSearchQueryChange = {},
+          onReconnectVpn = {},
+          onToggleFakeGps = { toggledValue = it },
+          onOpenDeveloperOptions = { openedDevOptions = true }
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("settings_section_security_header").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("fake_gps_permission_banner").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("fake_gps_open_dev_options_button").performScrollTo().performClick()
+    assertTrue(openedDevOptions)
+    composeTestRule.onNodeWithTag("fake_gps_switch").performScrollTo().performClick()
+    assertEquals(false, toggledValue)
+  }
 }
