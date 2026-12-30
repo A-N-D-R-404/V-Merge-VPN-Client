@@ -1,6 +1,8 @@
 package com.example.vpn
 
 import com.example.data.CountryResolver
+import com.example.model.AutoBestServerMetric
+import com.example.model.LatencyQualityScorer
 import com.example.model.LatencyResult
 import com.example.model.ServerConfig
 import com.example.model.VpnConnectionState
@@ -90,8 +92,18 @@ object VpnStateHolder {
     }
 
     fun updateConnectedPing(serverId: String, result: LatencyResult) {
-        _connectedPing.value = ConnectedPingUpdate(serverId = serverId, result = result)
-        _latenciesSnapshot.value = _latenciesSnapshot.value + (serverId to result)
+        val mergedResult = if (result is LatencyResult.Success && result.speedMbps == null) {
+            val prevSpeed = (_latenciesSnapshot.value[serverId] as? LatencyResult.Success)?.speedMbps
+            if (prevSpeed != null && prevSpeed.isFinite() && prevSpeed > 0.0) {
+                result.copy(speedMbps = prevSpeed)
+            } else {
+                result
+            }
+        } else {
+            result
+        }
+        _connectedPing.value = ConnectedPingUpdate(serverId = serverId, result = mergedResult)
+        _latenciesSnapshot.value = _latenciesSnapshot.value + (serverId to mergedResult)
     }
 
     fun updateLatenciesSnapshot(latencies: Map<String, LatencyResult>) {
@@ -184,6 +196,49 @@ object AutoSwitchSelector {
         return sortByLatency(candidates, latencies).firstOrNull()
     }
 
+    fun selectBestServerByQuality(
+        currentServerId: String,
+        currentResult: LatencyResult.Success?,
+        servers: List<ServerConfig>,
+        latencies: Map<String, LatencyResult>,
+        metric: AutoBestServerMetric = AutoBestServerMetric.PING_AND_SPEED,
+        hostCountryCache: Map<String, String> = emptyMap(),
+        excludedCountryCodes: Set<String> = emptySet(),
+        cooldownIds: Set<String> = emptySet(),
+        requireSignificantlyBetter: Boolean = true
+    ): ServerConfig? {
+        if (servers.isEmpty()) return null
+        val normalizedExcluded = excludedCountryCodes
+            .mapNotNull { raw ->
+                val clean = raw.trim().uppercase(Locale.ROOT)
+                when {
+                    clean == CountryResolver.UNKNOWN_COUNTRY_CODE -> CountryResolver.UNKNOWN_COUNTRY_CODE
+                    clean.length == 2 -> CountryResolver.normalizeIsoCode(clean) ?: clean
+                    else -> null
+                }
+            }
+            .toSet()
+
+        val scoreCmp = LatencyQualityScorer.comparator(metric)
+        val candidates = servers.mapNotNull { server ->
+            if (server.id == currentServerId || server.id in cooldownIds) return@mapNotNull null
+            val lat = latencies[server.id] as? LatencyResult.Success ?: return@mapNotNull null
+            val code = CountryResolver.resolveServerCountryCode(server, hostCountryCache)
+            if (code in normalizedExcluded) return@mapNotNull null
+            server to lat
+        }.sortedWith { a, b -> scoreCmp.compare(a.second, b.second) }
+
+        val best = candidates.firstOrNull() ?: return null
+        return if (!requireSignificantlyBetter) {
+            val curScore = currentResult?.let { LatencyQualityScorer.score(it, metric) } ?: Double.NEGATIVE_INFINITY
+            if (LatencyQualityScorer.score(best.second, metric) > curScore + 2.0) best.first else null
+        } else if (LatencyQualityScorer.isSignificantlyBetter(best.second, currentResult, metric)) {
+            best.first
+        } else {
+            null
+        }
+    }
+
     private fun sortByLatency(
         servers: List<ServerConfig>,
         latencies: Map<String, LatencyResult>
@@ -201,6 +256,128 @@ object AutoSwitchSelector {
                     (latencies[server.id] as? LatencyResult.Success)?.latencyMs ?: Long.MAX_VALUE
                 }
             )
+        )
+    }
+}
+
+data class QualityDegradationState(
+    val baselinePingMs: Long? = null,
+    val baselineSpeedMbps: Double? = null,
+    val consecutiveDegradedPingChecks: Int = 0,
+    val consecutiveDegradedSpeedChecks: Int = 0
+)
+
+data class QualityDegradationDecision(
+    val nextState: QualityDegradationState,
+    val pingDegraded: Boolean,
+    val speedDegraded: Boolean,
+    val shouldSwitch: Boolean,
+    val reason: String? = null
+)
+
+object QualityDegradationEvaluator {
+    const val DEGRADED_PING_ABSOLUTE_MS = 650L
+    const val DEGRADED_PING_RATIO = 2.2
+    const val DEGRADED_PING_MIN_DELTA_MS = 150L
+    const val DEGRADED_SPEED_ABSOLUTE_MBPS = 1.5
+    const val DEGRADED_SPEED_BASELINE_MIN_MBPS = 3.0
+    const val DEGRADED_SPEED_RATIO = 0.40
+    const val DEGRADED_SPEED_MIN_DROP_MBPS = 2.0
+    const val CONSECUTIVE_PING_THRESHOLD = 2
+    const val CONSECUTIVE_SPEED_THRESHOLD = 2
+    const val QUALITY_SWITCH_COOLDOWN_MS = 60_000L
+    const val DEGRADED_SERVER_COOLDOWN_MS = 5L * 60_000L
+    const val SPEED_PROBE_INTERVAL_MS = 45_000L
+
+    fun evaluate(
+        prevState: QualityDegradationState,
+        currentPingMs: Long?,
+        currentSpeedMbps: Double?,
+        metric: AutoBestServerMetric,
+        inStartupGrace: Boolean,
+        elapsedSinceLastSwitchMs: Long
+    ): QualityDegradationDecision {
+        val checkPing = metric == AutoBestServerMetric.PING || metric == AutoBestServerMetric.PING_AND_SPEED
+        val checkSpeed = metric == AutoBestServerMetric.SPEED || metric == AutoBestServerMetric.PING_AND_SPEED
+
+        var basePing = prevState.baselinePingMs
+        var nextPingCount = prevState.consecutiveDegradedPingChecks
+        var pingDegradedNow = false
+
+        if (currentPingMs != null && currentPingMs > 0L) {
+            val isBadPing = currentPingMs >= DEGRADED_PING_ABSOLUTE_MS || (
+                basePing != null &&
+                    basePing > 0L &&
+                    currentPingMs >= (basePing * DEGRADED_PING_RATIO).toLong() &&
+                    (currentPingMs - basePing) >= DEGRADED_PING_MIN_DELTA_MS
+                )
+            if (isBadPing && !inStartupGrace) {
+                nextPingCount = prevState.consecutiveDegradedPingChecks + 1
+                pingDegradedNow = true
+            } else {
+                nextPingCount = 0
+                if (!inStartupGrace && currentPingMs < DEGRADED_PING_ABSOLUTE_MS) {
+                    basePing = if (basePing == null) {
+                        currentPingMs
+                    } else if (currentPingMs < basePing) {
+                        currentPingMs
+                    } else {
+                        ((basePing * 0.85) + (currentPingMs * 0.15)).toLong()
+                    }
+                }
+            }
+        }
+
+        var baseSpeed = prevState.baselineSpeedMbps
+        var nextSpeedCount = prevState.consecutiveDegradedSpeedChecks
+        var speedDegradedNow = false
+
+        if (currentSpeedMbps != null && currentSpeedMbps.isFinite() && currentSpeedMbps > 0.0) {
+            val isBadSpeed = currentSpeedMbps < DEGRADED_SPEED_ABSOLUTE_MBPS || (
+                baseSpeed != null &&
+                    baseSpeed >= DEGRADED_SPEED_BASELINE_MIN_MBPS &&
+                    currentSpeedMbps < baseSpeed * DEGRADED_SPEED_RATIO &&
+                    (baseSpeed - currentSpeedMbps) >= DEGRADED_SPEED_MIN_DROP_MBPS
+                )
+            if (isBadSpeed && !inStartupGrace) {
+                nextSpeedCount = prevState.consecutiveDegradedSpeedChecks + 1
+                speedDegradedNow = true
+            } else {
+                nextSpeedCount = 0
+                if (!inStartupGrace && currentSpeedMbps >= DEGRADED_SPEED_ABSOLUTE_MBPS) {
+                    baseSpeed = if (baseSpeed == null) {
+                        currentSpeedMbps
+                    } else if (currentSpeedMbps > baseSpeed) {
+                        currentSpeedMbps
+                    } else {
+                        baseSpeed * 0.85 + currentSpeedMbps * 0.15
+                    }
+                }
+            }
+        }
+
+        val pingTriggered = checkPing && nextPingCount >= CONSECUTIVE_PING_THRESHOLD
+        val speedTriggered = checkSpeed && nextSpeedCount >= CONSECUTIVE_SPEED_THRESHOLD
+        val cooldownReady = elapsedSinceLastSwitchMs >= QUALITY_SWITCH_COOLDOWN_MS
+        val shouldSwitch = !inStartupGrace && cooldownReady && (pingTriggered || speedTriggered)
+        val reason = when {
+            !shouldSwitch -> null
+            pingTriggered && speedTriggered -> "ping_and_speed_degraded"
+            speedTriggered -> "speed_degraded"
+            else -> "ping_degraded"
+        }
+
+        return QualityDegradationDecision(
+            nextState = QualityDegradationState(
+                baselinePingMs = basePing,
+                baselineSpeedMbps = baseSpeed,
+                consecutiveDegradedPingChecks = nextPingCount,
+                consecutiveDegradedSpeedChecks = nextSpeedCount
+            ),
+            pingDegraded = pingDegradedNow,
+            speedDegraded = speedDegradedNow,
+            shouldSwitch = shouldSwitch,
+            reason = reason
         )
     }
 }

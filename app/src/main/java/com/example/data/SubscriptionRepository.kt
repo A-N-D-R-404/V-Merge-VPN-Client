@@ -53,7 +53,8 @@ data class CachedSubscription(
     val repoUpdatedAtText: String? = null,
     val countryCache: Map<String, String> = emptyMap(),
     val countryCacheVersion: Int = SubscriptionRepository.COUNTRY_CACHE_VERSION,
-    val latencyCache: Map<String, Long> = emptyMap()
+    val latencyCache: Map<String, Long> = emptyMap(),
+    val speedCache: Map<String, Double> = emptyMap()
 )
 
 data class VpnRoutingPreferences(
@@ -153,6 +154,8 @@ class SubscriptionRepository(
         private val KEY_CONCURRENT_TESTS_COUNT = intPreferencesKey("concurrent_tests_count")
         private val KEY_EXCLUDED_COUNTRIES = stringSetPreferencesKey("excluded_country_codes")
         private val KEY_AUTO_SWITCH_ON_FAILURE = booleanPreferencesKey("auto_switch_on_failure")
+        private val KEY_AUTO_BEST_SERVER_ENABLED = booleanPreferencesKey("auto_best_server_enabled")
+        private val KEY_AUTO_BEST_SERVER_METRIC = stringPreferencesKey("auto_best_server_metric")
         private val KEY_KILL_SWITCH_ENABLED = booleanPreferencesKey("kill_switch_enabled")
         private val KEY_PIN_SALT_HASH = stringPreferencesKey("app_pin_salt_hash")
         private val KEY_BIOMETRIC_UNLOCK_ENABLED = booleanPreferencesKey("biometric_unlock_enabled")
@@ -163,6 +166,7 @@ class SubscriptionRepository(
         private val KEY_RU_RESTRICTION_MONITOR_ENABLED = booleanPreferencesKey("ru_restriction_monitor_enabled")
         private val KEY_VPN_CORE_MODE = stringPreferencesKey("vpn_core_mode")
         private val KEY_FAKE_GPS_ENABLED = booleanPreferencesKey("fake_gps_enabled")
+        private val KEY_BYPASS_DOMAINS_JSON = stringPreferencesKey("vpn_bypass_domains_json")
 
         private fun defaultOkHttpClient(): OkHttpClient =
             OkHttpClient.Builder()
@@ -200,26 +204,65 @@ class SubscriptionRepository(
             }.getOrDefault(emptyMap())
         }
 
-        private fun decodeLatencyCache(rawJson: String?): Map<String, Long> {
-            if (rawJson.isNullOrBlank()) return emptyMap()
+        internal fun decodeLatencyCacheEntries(rawJson: String?): Pair<Map<String, Long>, Map<String, Double>> {
+            if (rawJson.isNullOrBlank()) return emptyMap<String, Long>() to emptyMap()
             return runCatching {
                 val obj = JSONObject(rawJson)
-                buildMap {
-                    val keys = obj.keys()
-                    while (keys.hasNext()) {
-                        val key = keys.next()
+                val latencies = LinkedHashMap<String, Long>()
+                val speeds = LinkedHashMap<String, Double>()
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    if (key.isBlank()) continue
+                    val nested = obj.optJSONObject(key)
+                    if (nested != null) {
+                        val ms = nested.optLong("ms", -1L)
+                        if (ms > 0L) {
+                            latencies[key] = ms
+                            val mbps = nested.optDouble("mbps", Double.NaN)
+                            if (mbps.isFinite() && mbps > 0.0) {
+                                speeds[key] = mbps
+                            }
+                        }
+                    } else {
                         val value = obj.optLong(key, -1L)
-                        if (key.isNotBlank() && value > 0L) {
-                            put(key, value)
+                        if (value > 0L) {
+                            latencies[key] = value
                         }
                     }
                 }
-            }.getOrDefault(emptyMap())
+                latencies to speeds
+            }.getOrDefault(emptyMap<String, Long>() to emptyMap())
+        }
+
+        private fun decodeLatencyCache(rawJson: String?): Map<String, Long> =
+            decodeLatencyCacheEntries(rawJson).first
+
+        internal fun encodeLatencyCacheEntries(
+            latencies: Map<String, Long>,
+            speeds: Map<String, Double>
+        ): String? {
+            val obj = JSONObject()
+            latencies.forEach { (id, ms) ->
+                if (id.isNotBlank() && ms > 0L) {
+                    val speed = speeds[id]?.takeIf { it.isFinite() && it > 0.0 }
+                    if (speed != null) {
+                        obj.put(id, JSONObject().apply {
+                            put("ms", ms)
+                            put("mbps", kotlin.math.round(speed * 10.0) / 10.0)
+                        })
+                    } else {
+                        obj.put(id, ms)
+                    }
+                }
+            }
+            return if (obj.length() == 0) null else obj.toString()
         }
     }
 
     val cachedSubscriptionFlow: Flow<CachedSubscription> =
         context.vpnPrefsDataStore.data.map { prefs ->
+            val (latCache, spdCache) = decodeLatencyCacheEntries(prefs[KEY_LATENCY_CACHE_JSON])
             CachedSubscription(
                 rawText = prefs[KEY_CACHED_RAW_TEXT].orEmpty(),
                 lastUpdatedMs = prefs[KEY_LAST_UPDATED_MS] ?: 0L,
@@ -229,7 +272,8 @@ class SubscriptionRepository(
                 repoUpdatedAtText = prefs[KEY_REPO_UPDATED_AT],
                 countryCache = decodeCountryCache(prefs[KEY_COUNTRY_CACHE_JSON]),
                 countryCacheVersion = prefs[KEY_COUNTRY_CACHE_VERSION] ?: 1,
-                latencyCache = decodeLatencyCache(prefs[KEY_LATENCY_CACHE_JSON])
+                latencyCache = latCache,
+                speedCache = spdCache
             )
         }
 
@@ -302,6 +346,16 @@ class SubscriptionRepository(
             prefs[KEY_AUTO_SWITCH_ON_FAILURE] ?: false
         }.distinctUntilChanged()
 
+    val autoBestServerEnabledFlow: Flow<Boolean> =
+        context.vpnPrefsDataStore.data.map { prefs ->
+            prefs[KEY_AUTO_BEST_SERVER_ENABLED] ?: false
+        }.distinctUntilChanged()
+
+    val autoBestServerMetricFlow: Flow<com.example.model.AutoBestServerMetric> =
+        context.vpnPrefsDataStore.data.map { prefs ->
+            com.example.model.AutoBestServerMetric.fromStorageKey(prefs[KEY_AUTO_BEST_SERVER_METRIC])
+        }.distinctUntilChanged()
+
     val killSwitchEnabledFlow: Flow<Boolean> =
         context.vpnPrefsDataStore.data.map { prefs ->
             prefs[KEY_KILL_SWITCH_ENABLED] ?: false
@@ -320,6 +374,26 @@ class SubscriptionRepository(
     val fakeGpsEnabledFlow: Flow<Boolean> =
         context.vpnPrefsDataStore.data.map { prefs ->
             prefs[KEY_FAKE_GPS_ENABLED] ?: false
+        }.distinctUntilChanged()
+
+    val bypassDomainsFlow: Flow<List<String>> =
+        context.vpnPrefsDataStore.data.map { prefs ->
+            val raw = prefs[KEY_BYPASS_DOMAINS_JSON].orEmpty()
+            if (raw.isBlank()) {
+                emptyList()
+            } else {
+                runCatching {
+                    val arr = org.json.JSONArray(raw)
+                    buildList(arr.length()) {
+                        for (i in 0 until arr.length()) {
+                            val normalized = com.example.model.DomainBypassHelper.normalizeDomain(arr.optString(i, ""))
+                            if (normalized != null && normalized !in this) {
+                                add(normalized)
+                            }
+                        }
+                    }
+                }.getOrDefault(emptyList())
+            }
         }.distinctUntilChanged()
 
     val pingCheckUrlFlow: Flow<String> =
@@ -687,18 +761,21 @@ class SubscriptionRepository(
     suspend fun saveLatencyCache(latencies: Map<String, LatencyResult>) {
         runCatching {
             val numericEntries = LinkedHashMap<String, Long>()
+            val speedEntries = LinkedHashMap<String, Double>()
             latencies.forEach { (serverId, result) ->
                 if (serverId.isNotBlank() && result is LatencyResult.Success && result.latencyMs > 0L) {
                     numericEntries[serverId] = result.latencyMs
+                    result.speedMbps?.takeIf { it.isFinite() && it > 0.0 }?.let {
+                        speedEntries[serverId] = it
+                    }
                 }
             }
+            val encoded = encodeLatencyCacheEntries(numericEntries, speedEntries)
             context.vpnPrefsDataStore.edit { prefs ->
-                if (numericEntries.isEmpty()) {
+                if (encoded == null) {
                     prefs.remove(KEY_LATENCY_CACHE_JSON)
                 } else {
-                    val obj = JSONObject()
-                    numericEntries.forEach { (id, ms) -> obj.put(id, ms) }
-                    prefs[KEY_LATENCY_CACHE_JSON] = obj.toString()
+                    prefs[KEY_LATENCY_CACHE_JSON] = encoded
                 }
             }
         }
@@ -730,6 +807,18 @@ class SubscriptionRepository(
         }
     }
 
+    suspend fun saveAutoBestServerEnabled(enabled: Boolean) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[KEY_AUTO_BEST_SERVER_ENABLED] = enabled
+        }
+    }
+
+    suspend fun saveAutoBestServerMetric(metric: com.example.model.AutoBestServerMetric) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[KEY_AUTO_BEST_SERVER_METRIC] = metric.storageKey
+        }
+    }
+
     suspend fun saveKillSwitchEnabled(enabled: Boolean) {
         context.vpnPrefsDataStore.edit { prefs ->
             prefs[KEY_KILL_SWITCH_ENABLED] = enabled
@@ -751,6 +840,19 @@ class SubscriptionRepository(
     suspend fun saveFakeGpsEnabled(enabled: Boolean) {
         context.vpnPrefsDataStore.edit { prefs ->
             prefs[KEY_FAKE_GPS_ENABLED] = enabled
+        }
+    }
+
+    suspend fun saveBypassDomains(domains: List<String>) {
+        val cleaned = domains
+            .mapNotNull(com.example.model.DomainBypassHelper::normalizeDomain)
+            .distinct()
+        context.vpnPrefsDataStore.edit { prefs ->
+            if (cleaned.isEmpty()) {
+                prefs.remove(KEY_BYPASS_DOMAINS_JSON)
+            } else {
+                prefs[KEY_BYPASS_DOMAINS_JSON] = org.json.JSONArray(cleaned).toString()
+            }
         }
     }
 
@@ -811,13 +913,14 @@ class SubscriptionRepository(
             }
             val currentLatencyJson = prefs[KEY_LATENCY_CACHE_JSON]
             if (!currentLatencyJson.isNullOrBlank()) {
-                val kept = decodeLatencyCache(currentLatencyJson).filterKeys { it !in targetIds }
-                if (kept.isEmpty()) {
+                val (latEntries, spdEntries) = decodeLatencyCacheEntries(currentLatencyJson)
+                val keptLat = latEntries.filterKeys { it !in targetIds }
+                val keptSpd = spdEntries.filterKeys { it !in targetIds }
+                val encoded = encodeLatencyCacheEntries(keptLat, keptSpd)
+                if (encoded == null) {
                     prefs.remove(KEY_LATENCY_CACHE_JSON)
                 } else {
-                    val obj = JSONObject()
-                    kept.forEach { (id, ms) -> obj.put(id, ms) }
-                    prefs[KEY_LATENCY_CACHE_JSON] = obj.toString()
+                    prefs[KEY_LATENCY_CACHE_JSON] = encoded
                 }
             }
         }

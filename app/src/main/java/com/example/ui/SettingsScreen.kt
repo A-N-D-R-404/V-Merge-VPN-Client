@@ -37,6 +37,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AltRoute
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Article
 import androidx.compose.material.icons.filled.Close
@@ -118,6 +120,7 @@ fun SettingsScreen(
     onLoadInstalledApps: () -> Unit,
     onSelectRoutingMode: (VpnAppRoutingMode) -> Unit,
     onSelectCoreMode: (com.example.model.VpnCoreMode) -> Unit = {},
+    onOpenBypassDomains: () -> Unit = {},
     onToggleAppPackage: (String) -> Unit,
     onSelectAllApps: () -> Unit,
     onClearSelectedApps: () -> Unit,
@@ -131,6 +134,8 @@ fun SettingsScreen(
     onSelectThemeMode: (AppThemeMode) -> Unit = {},
     onSelectAppLanguage: (AppLanguage) -> Unit = {},
     onToggleAutoSwitchOnFailure: (Boolean) -> Unit = {},
+    onToggleAutoBestServer: (Boolean) -> Unit = {},
+    onSelectAutoBestServerMetric: (com.example.model.AutoBestServerMetric) -> Unit = {},
     onToggleExcludedCountry: (String) -> Unit = {},
     onClearExcludedCountries: () -> Unit = {},
     onToggleKillSwitch: (Boolean) -> Unit = {},
@@ -232,6 +237,10 @@ fun SettingsScreen(
         append(routingSubtitle)
         append(" • ")
         append(autoSwitchStatus)
+        if (uiState.autoBestServerEnabled) {
+            append(" • ")
+            append(stringResource(R.string.settings_auto_best_on_short))
+        }
         if (uiState.excludedCountryCodes.isNotEmpty()) {
             append(" • ")
             append(stringResource(R.string.settings_autoswitch_excluded_short, uiState.excludedCountryCodes.size))
@@ -758,6 +767,57 @@ fun SettingsScreen(
                             switchTag = "auto_switch_switch"
                         )
 
+                        SwitchOptionCard(
+                            title = stringResource(R.string.settings_auto_best_title),
+                            description = stringResource(R.string.settings_auto_best_desc),
+                            checked = uiState.autoBestServerEnabled,
+                            onCheckedChange = onToggleAutoBestServer,
+                            modifier = Modifier.testTag("auto_best_server_card"),
+                            switchTag = "auto_best_server_switch"
+                        )
+
+                        if (uiState.autoBestServerEnabled) {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = colors.surface,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("auto_best_metric_card")
+                            ) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.settings_auto_best_metric_label),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = colors.textEmphasis
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        val metricOptions = listOf(
+                                            com.example.model.AutoBestServerMetric.PING_AND_SPEED to R.string.settings_auto_best_metric_both,
+                                            com.example.model.AutoBestServerMetric.SPEED to R.string.settings_auto_best_metric_speed,
+                                            com.example.model.AutoBestServerMetric.PING to R.string.settings_auto_best_metric_ping
+                                        )
+                                        metricOptions.forEach { (metric, labelRes) ->
+                                            val selected = uiState.autoBestServerMetric == metric
+                                            androidx.compose.material3.FilterChip(
+                                                selected = selected,
+                                                onClick = { onSelectAutoBestServerMetric(metric) },
+                                                label = { Text(text = stringResource(labelRes), maxLines = 1) },
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .testTag("auto_best_metric_${metric.storageKey}")
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -834,6 +894,86 @@ fun SettingsScreen(
                             checked = code in uiState.excludedCountryCodes,
                             onToggle = { onToggleExcludedCountry(code) }
                         )
+                    }
+                }
+            }
+
+            item(key = "bypass_domains_entry") {
+                val bypassCount = uiState.bypassDomains.size
+                val bypassSubtitle = if (bypassCount == 0) {
+                    stringResource(R.string.settings_bypass_domains_empty_short)
+                } else {
+                    stringResource(R.string.settings_bypass_domains_count_short, bypassCount)
+                }
+                val cardShape = RoundedCornerShape(22.dp)
+                Surface(
+                    onClick = onOpenBypassDomains,
+                    shape = cardShape,
+                    color = colors.surface,
+                    border = BorderStroke(1.dp, colors.border),
+                    tonalElevation = 0.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("settings_bypass_domains_entry")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (bypassCount > 0) colors.greenPrimary.copy(alpha = 0.18f)
+                                    else colors.surfaceElevated
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AltRoute,
+                                contentDescription = null,
+                                tint = if (bypassCount > 0) colors.greenPrimary else colors.textSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_bypass_domains_title),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.textEmphasis,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = bypassSubtitle,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.textSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(colors.surfaceElevated),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }

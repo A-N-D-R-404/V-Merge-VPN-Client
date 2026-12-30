@@ -1027,10 +1027,24 @@ internal fun LatencyBadge(latencyResult: LatencyResult) {
                 ms < 500L -> colors.greenSubtle
                 else -> colors.yellowSubtle
             }
-            val badgeText = when {
-                isFast -> stringResource(R.string.label_latency_ms_fast, ms)
-                isSlow -> stringResource(R.string.label_latency_ms_slow, ms)
-                else -> stringResource(R.string.label_latency_ms, ms)
+            val speed = latencyResult.speedMbps?.takeIf { it.isFinite() && it > 0.0 }
+            val badgeText = if (speed != null) {
+                val formattedSpeed = if (speed >= 100.0) {
+                    String.format(java.util.Locale.getDefault(), "%.0f", speed)
+                } else {
+                    String.format(java.util.Locale.getDefault(), "%.1f", speed)
+                }
+                stringResource(
+                    R.string.label_latency_with_speed,
+                    ms,
+                    stringResource(R.string.label_speed_mbps, formattedSpeed)
+                )
+            } else {
+                when {
+                    isFast -> stringResource(R.string.label_latency_ms_fast, ms)
+                    isSlow -> stringResource(R.string.label_latency_ms_slow, ms)
+                    else -> stringResource(R.string.label_latency_ms, ms)
+                }
             }
             Surface(
                 shape = CircleShape,
@@ -1042,6 +1056,7 @@ internal fun LatencyBadge(latencyResult: LatencyResult) {
                     text = badgeText,
                     style = MaterialTheme.typography.labelSmall,
                     color = fg,
+                    maxLines = 1,
                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                 )
             }

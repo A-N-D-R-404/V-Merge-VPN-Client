@@ -96,6 +96,7 @@ data class MainUiState(
     val isSortedByLatency: Boolean = false,
     val routingMode: VpnAppRoutingMode = VpnAppRoutingMode.ALL_APPS,
     val vpnCoreMode: com.example.model.VpnCoreMode = com.example.model.VpnCoreMode.AUTO,
+    val bypassDomains: List<String> = emptyList(),
     val allowedPackages: Set<String> = emptySet(),
     val installedApps: List<InstalledAppInfo> = emptyList(),
     val isLoadingApps: Boolean = false,
@@ -107,6 +108,8 @@ data class MainUiState(
     val removeDeadConnectedConfig: Boolean = true,
     val pingCheckUrl: String = ServerLatencyTester.DEFAULT_TEST_URL,
     val autoSwitchOnFailure: Boolean = false,
+    val autoBestServerEnabled: Boolean = false,
+    val autoBestServerMetric: com.example.model.AutoBestServerMetric = com.example.model.AutoBestServerMetric.PING_AND_SPEED,
     val excludedCountryCodes: Set<String> = emptySet(),
     val availableExclusionCountries: List<Pair<String, String>> = emptyList(),
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
@@ -395,28 +398,32 @@ class MainViewModel(
             servers: List<ServerConfig>,
             pinnedServerId: String?,
             latencies: Map<String, LatencyResult>,
-            sortByLatency: Boolean
+            sortByLatency: Boolean,
+            metric: com.example.model.AutoBestServerMetric = com.example.model.AutoBestServerMetric.PING_AND_SPEED
         ): List<ServerConfig> {
             if (servers.isEmpty()) return emptyList()
             val pinned = pinnedServerId?.let { id -> servers.firstOrNull { it.id == id } }
             val others = if (pinned != null) servers.filter { it.id != pinned.id } else servers
 
             val sortedOthers = if (sortByLatency) {
-                others.sortedWith(
-                    compareBy<ServerConfig>(
-                        { server ->
-                            when (latencies[server.id]) {
-                                is LatencyResult.Success -> 0
-                                is LatencyResult.Testing -> 1
-                                is LatencyResult.Idle, null -> 2
-                                is LatencyResult.Timeout -> 3
-                            }
-                        },
-                        { server ->
-                            (latencies[server.id] as? LatencyResult.Success)?.latencyMs ?: Long.MAX_VALUE
-                        }
-                    )
-                )
+                val successCmp = com.example.model.LatencyQualityScorer.comparator(metric)
+                others.sortedWith(Comparator { a, b ->
+                    val ra = latencies[a.id]
+                    val rb = latencies[b.id]
+                    fun rank(r: LatencyResult?): Int = when (r) {
+                        is LatencyResult.Success -> 0
+                        is LatencyResult.Testing -> 1
+                        is LatencyResult.Idle, null -> 2
+                        is LatencyResult.Timeout -> 3
+                    }
+                    val rankCmp = rank(ra).compareTo(rank(rb))
+                    if (rankCmp != 0) return@Comparator rankCmp
+                    if (ra is LatencyResult.Success && rb is LatencyResult.Success) {
+                        successCmp.compare(ra, rb)
+                    } else {
+                        0
+                    }
+                })
             } else {
                 others
             }
@@ -694,6 +701,16 @@ class MainViewModel(
             }
         }
         viewModelScope.launch {
+            repository.autoBestServerEnabledFlow.collect { enabled ->
+                _uiState.update { it.copy(autoBestServerEnabled = enabled) }
+            }
+        }
+        viewModelScope.launch {
+            repository.autoBestServerMetricFlow.collect { metric ->
+                _uiState.update { it.copy(autoBestServerMetric = metric) }
+            }
+        }
+        viewModelScope.launch {
             repository.excludedCountriesFlow.collect { excluded ->
                 _uiState.update { state ->
                     applyExclusionFilterToState(state, excluded)
@@ -782,6 +799,11 @@ class MainViewModel(
         viewModelScope.launch {
             repository.vpnCoreModeFlow.collect { mode ->
                 _uiState.update { it.copy(vpnCoreMode = mode) }
+            }
+        }
+        viewModelScope.launch {
+            repository.bypassDomainsFlow.collect { domains ->
+                _uiState.update { it.copy(bypassDomains = domains) }
             }
         }
         viewModelScope.launch {
@@ -1165,11 +1187,22 @@ class MainViewModel(
                 if (pingUpdate != null) {
                     var changed = false
                     _uiState.update { state ->
-                        if (state.latencies[pingUpdate.serverId] == pingUpdate.result) {
+                        val prev = state.latencies[pingUpdate.serverId]
+                        val incoming = if (pingUpdate.result is LatencyResult.Success && pingUpdate.result.speedMbps == null) {
+                            val prevSpeed = (prev as? LatencyResult.Success)?.speedMbps
+                            if (prevSpeed != null && prevSpeed.isFinite() && prevSpeed > 0.0) {
+                                pingUpdate.result.copy(speedMbps = prevSpeed)
+                            } else {
+                                pingUpdate.result
+                            }
+                        } else {
+                            pingUpdate.result
+                        }
+                        if (prev == incoming) {
                             state
                         } else {
                             changed = true
-                            state.copy(latencies = state.latencies + (pingUpdate.serverId to pingUpdate.result))
+                            state.copy(latencies = state.latencies + (pingUpdate.serverId to incoming))
                         }
                     }
                     if (changed && pingUpdate.result is LatencyResult.Success) {
@@ -1250,7 +1283,9 @@ class MainViewModel(
             lastConnectedRawUri = cached.lastConnectedRawUri
             val savedLastId = cached.lastConnectedServerId
 
-            val restoredFromCache = cached.latencyCache.mapValues { (_, ms) -> LatencyResult.Success(ms) }
+            val restoredFromCache = cached.latencyCache.mapValues { (id, ms) ->
+                LatencyResult.Success(ms, speedMbps = cached.speedCache[id])
+            }
 
             if (cached.rawText.isNotBlank()) {
                 val (parsed, allArranged, visibleArranged, resolvedLastId, initialSelected) =
@@ -1945,7 +1980,13 @@ class MainViewModel(
                                         hadPreviousWorking = streamedWorking.isNotEmpty()
                                         streamedCache = streamedCache + resolvedCacheDelta
                                         streamedWorking.add(resolvedSrv)
-                                        streamedLatencies[resolvedSrv.id] = latency
+                                        val prevLat = streamedLatencies[resolvedSrv.id] as? LatencyResult.Success
+                                        val mergedLat = if (latency.speedMbps == null && prevLat?.speedMbps != null) {
+                                            latency.copy(speedMbps = prevLat.speedMbps)
+                                        } else {
+                                            latency
+                                        }
+                                        streamedLatencies[resolvedSrv.id] = mergedLat
                                     }
                                     processedCounter.incrementAndGet()
                                     emitLiveHealthProgress(force = !hadPreviousWorking)
@@ -2031,6 +2072,14 @@ class MainViewModel(
                                     }
                                 }
                             }
+                        },
+                        onServerSpeedUpdated = { serverId, updatedLat ->
+                            synchronized(streamLock) {
+                                val existing = streamedLatencies[serverId]
+                                if (existing == null || existing is LatencyResult.Success) {
+                                    streamedLatencies[serverId] = updatedLat
+                                }
+                            }
                         }
                     )
                 } finally {
@@ -2049,7 +2098,8 @@ class MainViewModel(
                 servers = workingWithVerifiedExit,
                 pinnedServerId = activeServerInList?.id,
                 latencies = streamedLatencies,
-                sortByLatency = streamedLatencies.isNotEmpty()
+                sortByLatency = streamedLatencies.isNotEmpty(),
+                metric = _uiState.value.autoBestServerMetric
             )
             val finalLatencies = streamedLatencies.toMap()
             hostCountryCache = finalCache
@@ -2694,7 +2744,36 @@ class MainViewModel(
                             _uiState.update { it.copy(latencies = latenciesCopy) }
                         }
                     },
-                    onServerFinished = finishHandler
+                    onServerFinished = finishHandler,
+                    onServerSpeedUpdated = { serverId, updatedLat ->
+                        var updatedMap: Map<String, LatencyResult>? = null
+                        var updatedServers: List<ServerConfig>? = null
+                        synchronized(stateLock) {
+                            if (mutableLatencies[serverId] is LatencyResult.Success) {
+                                mutableLatencies[serverId] = updatedLat
+                                mutableServers = arrangeServers(
+                                    servers = mutableServers,
+                                    pinnedServerId = activeConnectionServer()?.id ?: mutableSelectedId,
+                                    latencies = mutableLatencies,
+                                    sortByLatency = true,
+                                    metric = _uiState.value.autoBestServerMetric
+                                )
+                                updatedMap = mutableLatencies.toMap()
+                                updatedServers = mutableServers
+                            }
+                        }
+                        if (updatedMap != null && updatedServers != null) {
+                            _uiState.update { state ->
+                                sanitizeFilters(
+                                    state.copy(
+                                        servers = updatedServers!!,
+                                        latencies = updatedMap!!,
+                                        isSortedByLatency = true
+                                    )
+                                )
+                            }
+                        }
+                    }
                 )
                 completedNormally = true
             } finally {
@@ -3293,10 +3372,89 @@ class MainViewModel(
         }
     }
 
+    fun setAutoBestServerEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(autoBestServerEnabled = enabled) }
+        viewModelScope.launch {
+            repository.saveAutoBestServerEnabled(enabled)
+        }
+    }
+
+    fun setAutoBestServerMetric(metric: com.example.model.AutoBestServerMetric) {
+        _uiState.update { state ->
+            val sorted = arrangeServers(
+                servers = state.servers,
+                pinnedServerId = activeConnectionServer()?.id ?: state.selectedServerId,
+                latencies = state.latencies,
+                sortByLatency = state.isSortedByLatency,
+                metric = metric
+            )
+            sanitizeFilters(
+                state.copy(
+                    autoBestServerMetric = metric,
+                    servers = sorted
+                )
+            )
+        }
+        viewModelScope.launch {
+            repository.saveAutoBestServerMetric(metric)
+        }
+    }
+
     fun setVpnCoreMode(mode: com.example.model.VpnCoreMode) {
         _uiState.update { it.copy(vpnCoreMode = mode) }
         viewModelScope.launch {
             repository.saveVpnCoreMode(mode)
+        }
+    }
+
+    private var bypassDomainsReconnectJob: Job? = null
+
+    fun addBypassDomains(domains: List<String>) {
+        val cleaned = domains
+            .mapNotNull(com.example.model.DomainBypassHelper::normalizeDomain)
+            .distinct()
+        if (cleaned.isEmpty()) return
+        val updated = (_uiState.value.bypassDomains + cleaned).distinct()
+        if (updated == _uiState.value.bypassDomains) return
+        applyBypassDomainsUpdate(updated)
+    }
+
+    fun removeBypassDomain(domain: String) {
+        val updated = _uiState.value.bypassDomains.filterNot { it.equals(domain, ignoreCase = true) }
+        if (updated == _uiState.value.bypassDomains) return
+        applyBypassDomainsUpdate(updated)
+    }
+
+    fun clearBypassDomains() {
+        if (_uiState.value.bypassDomains.isEmpty()) return
+        applyBypassDomainsUpdate(emptyList())
+    }
+
+    private fun applyBypassDomainsUpdate(updated: List<String>) {
+        _uiState.update { it.copy(bypassDomains = updated) }
+        viewModelScope.launch {
+            repository.saveBypassDomains(updated)
+            scheduleBypassDomainsReconnectIfConnected()
+        }
+    }
+
+    private fun scheduleBypassDomainsReconnectIfConnected() {
+        val connected = _uiState.value.connectionState as? VpnConnectionState.Connected ?: return
+        val server = connected.server
+        bypassDomainsReconnectJob?.cancel()
+        bypassDomainsReconnectJob = viewModelScope.launch {
+            delay(600L)
+            val stillConnected = _uiState.value.connectionState as? VpnConnectionState.Connected ?: return@launch
+            if (stillConnected.server.id != server.id) return@launch
+            runCatching {
+                androidx.core.content.ContextCompat.startForegroundService(
+                    getApplication(),
+                    com.example.vpn.VpnTunnelService.createConnectIntent(
+                        context = getApplication(),
+                        server = server
+                    )
+                )
+            }
         }
     }
 

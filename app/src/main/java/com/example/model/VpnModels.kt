@@ -267,11 +267,100 @@ data class GeoInstalledTags(
     val ruAdsDomains: Set<String> = emptySet()
 )
 
+enum class AutoBestServerMetric(val storageKey: String) {
+    PING_AND_SPEED("ping_and_speed"),
+    SPEED("speed"),
+    PING("ping");
+
+    companion object {
+        fun fromStorageKey(raw: String?): AutoBestServerMetric =
+            entries.firstOrNull { it.storageKey.equals(raw, ignoreCase = true) } ?: PING_AND_SPEED
+    }
+}
+
 sealed interface LatencyResult {
     data object Idle : LatencyResult
     data object Testing : LatencyResult
-    data class Success(val latencyMs: Long) : LatencyResult
+    data class Success(
+        val latencyMs: Long,
+        val speedMbps: Double? = null
+    ) : LatencyResult
     data object Timeout : LatencyResult
+}
+
+object LatencyQualityScorer {
+    private val RUSSIAN_LOCALE = Locale("ru")
+    private val ENGLISH_LOCALE = Locale.US
+
+    /**
+     * Returns a normalized higher-is-better quality score in `[0.0, 100.0]`.
+     */
+    fun score(
+        result: LatencyResult.Success,
+        metric: AutoBestServerMetric = AutoBestServerMetric.PING_AND_SPEED
+    ): Double {
+        val ping = result.latencyMs.coerceAtLeast(1L).toDouble()
+        // 50ms -> ~94, 200ms -> ~79, 500ms -> ~58, 1000ms -> ~36, 2000ms -> ~15
+        val pingScore = (100.0 * kotlin.math.exp(-ping / 900.0)).coerceIn(0.0, 100.0)
+        val speed = result.speedMbps?.takeIf { it.isFinite() && it > 0.0 }
+        // Saturating speed curve: 2 Mbps -> ~22, 10 Mbps -> ~60, 25 Mbps -> ~82, 50+ Mbps -> ~95+
+        val speedScore = speed?.let {
+            (100.0 * (1.0 - kotlin.math.exp(-it / 12.0))).coerceIn(0.0, 100.0)
+        }
+        return when (metric) {
+            AutoBestServerMetric.PING -> pingScore
+            AutoBestServerMetric.SPEED -> speedScore ?: (pingScore * 0.45)
+            AutoBestServerMetric.PING_AND_SPEED -> {
+                if (speedScore != null) {
+                    speedScore * 0.6 + pingScore * 0.4
+                } else {
+                    pingScore * 0.72
+                }
+            }
+        }
+    }
+
+    fun comparator(metric: AutoBestServerMetric = AutoBestServerMetric.PING_AND_SPEED): Comparator<LatencyResult.Success> =
+        Comparator { a, b ->
+            val scoreCmp = score(b, metric).compareTo(score(a, metric))
+            if (scoreCmp != 0) scoreCmp else a.latencyMs.compareTo(b.latencyMs)
+        }
+
+    fun isSignificantlyBetter(
+        candidate: LatencyResult.Success,
+        current: LatencyResult.Success?,
+        metric: AutoBestServerMetric = AutoBestServerMetric.PING_AND_SPEED
+    ): Boolean {
+        if (current == null) return true
+        val candScore = score(candidate, metric)
+        val curScore = score(current, metric)
+        return when (metric) {
+            AutoBestServerMetric.PING -> {
+                candidate.latencyMs + 80L <= current.latencyMs ||
+                    (current.latencyMs > 0L && candidate.latencyMs <= current.latencyMs * 0.72)
+            }
+            AutoBestServerMetric.SPEED -> {
+                val candSpeed = candidate.speedMbps ?: return false
+                val curSpeed = current.speedMbps ?: return candSpeed >= 2.0
+                candSpeed >= curSpeed + 2.0 && candSpeed >= curSpeed * 1.25
+            }
+            AutoBestServerMetric.PING_AND_SPEED -> {
+                (candScore - curScore) >= 12.0
+            }
+        }
+    }
+
+    fun formatSpeedMbps(speedMbps: Double, language: AppLanguage = AppLanguage.RUSSIAN): String {
+        val safe = speedMbps.coerceAtLeast(0.0)
+        val locale = if (language == AppLanguage.RUSSIAN) RUSSIAN_LOCALE else ENGLISH_LOCALE
+        val formatted = if (safe >= 100.0) {
+            String.format(locale, "%.0f", safe)
+        } else {
+            String.format(locale, "%.1f", safe)
+        }
+        val unit = if (language == AppLanguage.RUSSIAN) "Мбит/с" else "Mbps"
+        return "$formatted $unit"
+    }
 }
 
 data class VpnTrafficSnapshot(

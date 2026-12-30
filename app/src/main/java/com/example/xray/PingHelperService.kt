@@ -55,8 +55,12 @@ class PingHelperService : Service() {
         const val KEY_SERVER_IDS = "server_ids"
         const val KEY_OUTBOUND_JSONS = "outbound_jsons"
         const val KEY_TIMEOUT_MS = "timeout_ms"
+        const val KEY_RESOLVE_EXIT = "resolve_exit"
+        const val KEY_MEASURE_SPEED = "measure_speed"
         const val KEY_EXIT_IDS = "exit_ids"
         const val KEY_EXIT_CODES = "exit_codes"
+        const val KEY_SPEED_IDS = "speed_ids"
+        const val KEY_SPEED_MBPS = "speed_mbps"
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -142,8 +146,13 @@ class PingHelperService : Service() {
         val serverIds = data.getStringArrayList(KEY_SERVER_IDS) ?: arrayListOf()
         val outboundJsons = data.getStringArrayList(KEY_OUTBOUND_JSONS) ?: arrayListOf()
         val timeoutMs = data.getLong(KEY_TIMEOUT_MS, 2_500L).coerceIn(1_000L, 6_000L)
+        val resolveExit = data.getBoolean(KEY_RESOLVE_EXIT, true)
+        val measureSpeed = data.getBoolean(KEY_MEASURE_SPEED, false)
 
         if (serverIds.isEmpty() || serverIds.size != outboundJsons.size) {
+            return@withLock Bundle()
+        }
+        if (!resolveExit && !measureSpeed) {
             return@withLock Bundle()
         }
 
@@ -163,6 +172,8 @@ class PingHelperService : Service() {
 
         val exitIds = ArrayList<String>()
         val exitCodes = ArrayList<String>()
+        val speedIds = ArrayList<String>()
+        val speedValues = ArrayList<Double>()
         try {
             if (LibXrayBridge.isRunning()) LibXrayBridge.stopXrayAndWait()
             registerBypassProtector()
@@ -174,14 +185,21 @@ class PingHelperService : Service() {
                             val port = ports[idx]
                             val ready = idx == 0 || waitForPort(port, 1_000L)
                             if (!ready) return@async null
-                            val code = fetchExitCountryCode(port, timeoutMs)
-                            if (code != null) serverIds[idx] to code else null
+                            val code = if (resolveExit) fetchExitCountryCode(port, timeoutMs) else null
+                            val mbps = if (measureSpeed) measureQuickSpeedMbps(port, maxOf(timeoutMs, 3_500L)) else null
+                            Triple(serverIds[idx], code, mbps)
                         }
                     }.awaitAll()
                 }
-                results.filterNotNull().forEach { (id, code) ->
-                    exitIds.add(id)
-                    exitCodes.add(code)
+                results.filterNotNull().forEach { (id, code, mbps) ->
+                    if (code != null) {
+                        exitIds.add(id)
+                        exitCodes.add(code)
+                    }
+                    if (mbps != null && mbps.isFinite() && mbps > 0.0) {
+                        speedIds.add(id)
+                        speedValues.add(mbps)
+                    }
                 }
             }
         } finally {
@@ -194,6 +212,8 @@ class PingHelperService : Service() {
         Bundle().apply {
             putStringArrayList(KEY_EXIT_IDS, exitIds)
             putStringArrayList(KEY_EXIT_CODES, exitCodes)
+            putStringArrayList(KEY_SPEED_IDS, speedIds)
+            putDoubleArray(KEY_SPEED_MBPS, speedValues.toDoubleArray())
         }
     }
 
@@ -237,6 +257,27 @@ class PingHelperService : Service() {
             ?.removePrefix("loc=")?.trim()?.uppercase(java.util.Locale.ROOT)
         loc?.takeIf { it.length == 2 && it != "XX" && it != "T1" }
     }.getOrNull()
+
+    private fun measureQuickSpeedMbps(socksPort: Int, timeoutMs: Long): Double? {
+        val client = OkHttpClient.Builder()
+            .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
+            .dns(object : okhttp3.Dns {
+                override fun lookup(hostname: String): List<InetAddress> =
+                    listOf(InetAddress.getByAddress(hostname, byteArrayOf(127, 0, 0, 1)))
+            })
+            .socketFactory(LocalSocks5SocketFactory(socksPort, timeoutMs.toInt()))
+            .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            .writeTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            .callTimeout(timeoutMs + 1_500L, TimeUnit.MILLISECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
+        for (url in ServerLatencyTester.QUICK_SPEED_PROBE_URLS) {
+            val mbps = ServerLatencyTester.executeQuickSpeedProbe(client, url, timeoutMs)
+            if (mbps != null && mbps.isFinite() && mbps > 0.0) return mbps
+        }
+        return null
+    }
 
     private fun sendReply(replyTo: Messenger, what: Int, requestId: Int, bundle: Bundle) {
         runCatching {

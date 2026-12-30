@@ -31,7 +31,8 @@ object XrayConfigBuilder {
         geoRoutingRules: GeoRoutingRules = GeoRoutingRules(),
         installedGeoTags: GeoInstalledTags? = null,
         assetDir: String? = null,
-        accessLogPath: String? = null
+        accessLogPath: String? = null,
+        bypassDomains: List<String> = emptyList()
     ): String {
         val proxyOutbound = buildOutbound(server).apply {
             put("tag", TAG_PROXY)
@@ -115,6 +116,17 @@ object XrayConfigBuilder {
                         put("outboundTag", TAG_PROXY)
                     })
                     put(privateIpDirectRule(TAG_SOCKS_IN))
+                    val normalizedBypass = bypassDomains
+                        .mapNotNull(com.example.model.DomainBypassHelper::normalizeDomain)
+                        .distinct()
+                    if (normalizedBypass.isNotEmpty()) {
+                        put(JSONObject().apply {
+                            put("type", "field")
+                            put("inboundTag", JSONArray().apply { put(TAG_SOCKS_IN) })
+                            put("domain", JSONArray(normalizedBypass.map { "domain:$it" }))
+                            put("outboundTag", TAG_DIRECT)
+                        })
+                    }
                     geoRules.forEach { put(it) }
                     put(JSONObject().apply {
                         put("type", "field")
@@ -303,9 +315,11 @@ object XrayConfigBuilder {
             if (enableSniffing) {
                 put("sniffing", JSONObject().apply {
                     put("enabled", true)
+                    put("routeOnly", true)
                     put("destOverride", JSONArray().apply {
                         put("http")
                         put("tls")
+                        put("quic")
                     })
                 })
             }

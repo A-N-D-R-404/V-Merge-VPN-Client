@@ -133,15 +133,21 @@ fun VpnScreen(
     val brokenServerCount = remember(uiState.servers, uiState.excludedCountryCodes, uiState.latencies) {
         uiState.brokenServerCount
     }
-    val fastestServerId = remember(filteredServers, uiState.latencies, uiState.isSortedByLatency) {
+    val fastestServerId = remember(
+        filteredServers,
+        uiState.latencies,
+        uiState.isSortedByLatency,
+        uiState.autoBestServerMetric
+    ) {
         if (!uiState.isSortedByLatency) {
             null
         } else {
+            val scoreCmp = com.example.model.LatencyQualityScorer.comparator(uiState.autoBestServerMetric)
             filteredServers
                 .mapNotNull { srv ->
-                    (uiState.latencies[srv.id] as? LatencyResult.Success)?.let { srv.id to it.latencyMs }
+                    (uiState.latencies[srv.id] as? LatencyResult.Success)?.let { srv.id to it }
                 }
-                .minByOrNull { it.second }
+                .minWithOrNull { a, b -> scoreCmp.compare(a.second, b.second) }
                 ?.first
         }
     }

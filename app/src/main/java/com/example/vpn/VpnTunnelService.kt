@@ -257,6 +257,8 @@ class VpnTunnelService : VpnService() {
     private var currentLanguage: AppLanguage = AppLanguage.systemDefault()
 
     private val autoSwitchTriedIds = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+    private val degradedServerCooldowns = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val lastQualitySwitchAtMs = java.util.concurrent.atomic.AtomicLong(0L)
 
     private fun localizedCtx(): Context =
         SubscriptionRepository.createLocalizedContext(this, currentLanguage)
@@ -522,6 +524,10 @@ class VpnTunnelService : VpnService() {
             runCatching { accessLogFile.writeText("", Charsets.UTF_8) }
 
             val coreMode = runCatching { repo.vpnCoreModeFlow.first() }.getOrDefault(VpnCoreMode.AUTO)
+            val bypassDomains = runCatching { repo.bypassDomainsFlow.first() }.getOrDefault(emptyList())
+            if (bypassDomains.isNotEmpty()) {
+                AppLogStore.info("RULES", "Bypass domains active (${bypassDomains.size}): ${bypassDomains.take(8).joinToString(", ")}")
+            }
             val hasXrayGeoRules = requestedGeoRules.blockAds ||
                 requestedGeoRules.bypassRu ||
                 requestedGeoRules.bypassIr ||
@@ -564,7 +570,8 @@ class VpnTunnelService : VpnService() {
                                 geoRoutingRules = if (installedGeoTags != null) requestedGeoRules else GeoRoutingRules(),
                                 installedGeoTags = installedGeoTags,
                                 assetDir = datDir,
-                                accessLogPath = accessLogFile.absolutePath
+                                accessLogPath = accessLogFile.absolutePath,
+                                bypassDomains = bypassDomains
                             )
                         }.getOrElse { e ->
                             val rawErr = e.message.orEmpty()
@@ -607,7 +614,8 @@ class VpnTunnelService : VpnService() {
                                 server = server,
                                 socksPort = socksPort,
                                 geoRoutingRules = if (installedGeoTags != null) requestedGeoRules else GeoRoutingRules(),
-                                installedGeoTags = installedGeoTags
+                                installedGeoTags = installedGeoTags,
+                                bypassDomains = bypassDomains
                             )
                         }.getOrElse { e ->
                             val rawErr = e.message.orEmpty()
@@ -1050,6 +1058,12 @@ class VpnTunnelService : VpnService() {
             var consecutiveDeadChecks = 0
             var prevHevRxBytes = latestRawHevRxBytes
             val monitorStartedAtMs = SystemClock.elapsedRealtime()
+            val prevCachedSuccess = VpnStateHolder.latenciesSnapshot.value[server.id] as? LatencyResult.Success
+            var qualityState = QualityDegradationState(
+                baselinePingMs = prevCachedSuccess?.latencyMs,
+                baselineSpeedMbps = prevCachedSuccess?.speedMbps
+            )
+            var lastSpeedProbeAtMs = 0L
             val fallbackCheckUrls = listOf(
                 "https://www.gstatic.com/generate_204",
                 ServerLatencyTester.DEFAULT_TEST_URL
@@ -1142,6 +1156,50 @@ class VpnTunnelService : VpnService() {
 
                 if (decision.isCycleHealthy) {
                     autoSwitchTriedIds.clear()
+                    val autoBestEnabled = runCatching { repo.autoBestServerEnabledFlow.first() }.getOrDefault(false)
+                    if (autoBestEnabled && effectiveResult is LatencyResult.Success) {
+                        val metric = runCatching { repo.autoBestServerMetricFlow.first() }
+                            .getOrDefault(com.example.model.AutoBestServerMetric.PING_AND_SPEED)
+                        val nowElapsed = SystemClock.elapsedRealtime()
+                        val shouldProbeSpeed = !inStartupGrace &&
+                            (metric == com.example.model.AutoBestServerMetric.SPEED ||
+                                metric == com.example.model.AutoBestServerMetric.PING_AND_SPEED) &&
+                            (lastSpeedProbeAtMs == 0L ||
+                                (nowElapsed - lastSpeedProbeAtMs) >= QualityDegradationEvaluator.SPEED_PROBE_INTERVAL_MS)
+                        var measuredSpeedMbps: Double? = null
+                        if (shouldProbeSpeed) {
+                            lastSpeedProbeAtMs = nowElapsed
+                            measuredSpeedMbps = tester.measureQuickDownloadSpeedMbpsThroughSocks5(socksPort)
+                            if (!isActive || !isTunnelActive.get() || activeServer?.id != server.id) break
+                            if (measuredSpeedMbps != null && measuredSpeedMbps.isFinite() && measuredSpeedMbps > 0.0) {
+                                val enriched = effectiveResult.copy(speedMbps = measuredSpeedMbps)
+                                latestConnectedPing = enriched
+                                VpnStateHolder.updateConnectedPing(server.id, enriched)
+                            }
+                        }
+                        val lastSwitch = lastQualitySwitchAtMs.get()
+                        val elapsedSinceSwitch = if (lastSwitch <= 0L) Long.MAX_VALUE else (nowElapsed - lastSwitch)
+                        val qualityDecision = QualityDegradationEvaluator.evaluate(
+                            prevState = qualityState,
+                            currentPingMs = effectiveResult.latencyMs,
+                            currentSpeedMbps = measuredSpeedMbps,
+                            metric = metric,
+                            inStartupGrace = inStartupGrace,
+                            elapsedSinceLastSwitchMs = elapsedSinceSwitch
+                        )
+                        qualityState = qualityDecision.nextState
+                        if (qualityDecision.shouldSwitch) {
+                            val currentMerged = (latestConnectedPing as? LatencyResult.Success) ?: effectiveResult
+                            val switched = tryAutoSwitchToBetterServer(
+                                repo = repo,
+                                currentServer = server,
+                                currentResult = currentMerged,
+                                metric = metric,
+                                reason = qualityDecision.reason ?: "quality_degraded"
+                            )
+                            if (switched) return@launch
+                        }
+                    }
                     delay(CONNECTED_PING_INTERVAL_MS)
                 } else {
                     val autoSwitch = runCatching { repo.autoSwitchOnFailureFlow.first() }.getOrDefault(false)
@@ -1231,6 +1289,66 @@ class VpnTunnelService : VpnService() {
         AppLogStore.info(
             "VPN",
             "Auto-switching ($reason): ${failedServer.name} -> ${nextServer.name} (${nextServer.protocol.displayName})"
+        )
+        val preserveTun = tunInterface != null && !isKillSwitchLockdown.get()
+        updateNotification(
+            title = localizedCtx().getString(R.string.notification_switching_title, nextServer.name),
+            subtitle = nextServer.protocol.displayName,
+            bigText = null
+        )
+        startTunnel(
+            server = nextServer,
+            resetAutoSwitchHistory = false,
+            preserveExistingTun = preserveTun
+        )
+        return true
+    }
+
+    private suspend fun tryAutoSwitchToBetterServer(
+        repo: SubscriptionRepository,
+        currentServer: ServerConfig,
+        currentResult: LatencyResult.Success,
+        metric: com.example.model.AutoBestServerMetric,
+        reason: String
+    ): Boolean {
+        if (userInitiatedStop.get() || activeServer?.id != currentServer.id) return false
+        val nowMs = SystemClock.elapsedRealtime()
+        // Prune expired cooldowns
+        degradedServerCooldowns.entries.removeIf { (_, untilMs) -> untilMs <= nowMs }
+        val activeCooldowns = degradedServerCooldowns.keys.toSet()
+
+        val nextServer = runCatching {
+            val cached = repo.cachedSubscriptionFlow.first()
+            if (cached.rawText.isBlank()) return@runCatching null
+            val excludedCountries = repo.excludedCountriesFlow.first()
+            val parsedServers = ShareLinkParser.parseSubscriptionText(cached.rawText).servers
+            val namedServers = CountryResolver.applyCachedCountries(
+                servers = parsedServers,
+                hostCountryCache = cached.countryCache,
+                language = currentLanguage
+            )
+            val latenciesMap = VpnStateHolder.latenciesSnapshot.value
+            AutoSwitchSelector.selectBestServerByQuality(
+                currentServerId = currentServer.id,
+                currentResult = currentResult,
+                servers = namedServers,
+                latencies = latenciesMap,
+                metric = metric,
+                hostCountryCache = cached.countryCache,
+                excludedCountryCodes = excludedCountries,
+                cooldownIds = activeCooldowns,
+                requireSignificantlyBetter = false
+            )
+        }.onFailure { err ->
+            AppLogStore.warn("VPN", "Auto-best selector error: ${err.message ?: err.javaClass.simpleName}")
+        }.getOrNull() ?: return false
+
+        if (userInitiatedStop.get() || activeServer?.id != currentServer.id) return false
+        degradedServerCooldowns[currentServer.id] = nowMs + QualityDegradationEvaluator.DEGRADED_SERVER_COOLDOWN_MS
+        lastQualitySwitchAtMs.set(nowMs)
+        AppLogStore.info(
+            "VPN",
+            "Auto-best switch ($reason, metric=${metric.storageKey}): ${currentServer.name} -> ${nextServer.name}"
         )
         val preserveTun = tunInterface != null && !isKillSwitchLockdown.get()
         updateNotification(
@@ -1352,6 +1470,7 @@ class VpnTunnelService : VpnService() {
 
     private fun stopTunnel(preserveError: Boolean, reason: String = "stop") {
         autoSwitchTriedIds.clear()
+        degradedServerCooldowns.clear()
         wasConnectedInSession.set(false)
         isKillSwitchLockdown.set(false)
         connectJob?.cancel()

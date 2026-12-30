@@ -76,7 +76,56 @@ class ServerLatencyTester(
         private const val TCP_PRECHECK_CONCURRENCY = 32
         private const val STREAM_FLUSH_WAIT_MS = 180L
         private const val EXIT_CHECK_CHUNK_SIZE = 12
+        const val QUICK_SPEED_PROBE_TIMEOUT_MS = 3_500L
+        val QUICK_SPEED_PROBE_URLS = listOf(
+            "https://speed.cloudflare.com/__down?bytes=393216",
+            "https://cachefly.cachefly.net/100kb.test"
+        )
         private val UDP_TRANSPORTS = setOf("kcp", "mkcp", "quic")
+
+        internal fun executeQuickSpeedProbe(
+            client: OkHttpClient,
+            url: String,
+            timeoutMs: Long = QUICK_SPEED_PROBE_TIMEOUT_MS
+        ): Double? = runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .get()
+                .header("Accept-Encoding", "identity")
+                .header("Cache-Control", "no-store")
+                .header("Connection", "close")
+                .build()
+            val callStartNs = System.nanoTime()
+            val deadlineNs = callStartNs + (timeoutMs + 1_000L) * 1_000_000L
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching null
+                val body = resp.body ?: return@runCatching null
+                val bodyStartNs = System.nanoTime()
+                val buf = ByteArray(16 * 1024)
+                var totalBytes = 0L
+                val stream = body.byteStream()
+                while (System.nanoTime() < deadlineNs) {
+                    val read = stream.read(buf)
+                    if (read == -1) break
+                    totalBytes += read
+                }
+                if (totalBytes < 16_384L) return@runCatching null
+                val endNs = System.nanoTime()
+                val bodyElapsedMs = (endNs - bodyStartNs) / 1_000_000.0
+                val totalElapsedMs = (endNs - callStartNs) / 1_000_000.0
+                val effectiveMs = when {
+                    bodyElapsedMs >= 15.0 && totalBytes >= 32_768L -> bodyElapsedMs
+                    totalElapsedMs > 0.0 -> totalElapsedMs
+                    else -> return@runCatching null
+                }.coerceAtLeast(20.0)
+                val mbps = (totalBytes * 8.0) / ((effectiveMs / 1000.0) * 1_000_000.0)
+                if (mbps.isFinite() && mbps > 0.0) {
+                    (kotlin.math.round(mbps.coerceAtMost(1_000.0) * 10.0) / 10.0)
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
 
         internal fun isTcpPrecheckEligible(server: ServerConfig): Boolean {
             if (server.host.isBlank() || server.port !in 1..65535) return false
@@ -199,6 +248,7 @@ class ServerLatencyTester(
     suspend fun testServer(
         server: ServerConfig,
         testUrl: String = DEFAULT_TEST_URL,
+        measureSpeed: Boolean = true,
         onExitTunnelReady: (suspend (ServerConfig, Int) -> Unit)? = null,
         onExitCountryResolved: (suspend (ServerConfig, String) -> Unit)? = null
     ): LatencyResult = withContext(Dispatchers.IO) {
@@ -211,6 +261,7 @@ class ServerLatencyTester(
                 testSingleServerIsolatedLocked(
                     server = server,
                     testUrl = testUrl,
+                    measureSpeed = measureSpeed,
                     onExitCountryResolved = onExitCountryResolved
                 )
             }
@@ -219,6 +270,7 @@ class ServerLatencyTester(
             testSingleServerLocked(
                 server = server,
                 testUrl = testUrl,
+                measureSpeed = measureSpeed,
                 onExitTunnelReady = onExitTunnelReady
             )
         }
@@ -227,6 +279,7 @@ class ServerLatencyTester(
     private suspend fun testSingleServerIsolatedLocked(
         server: ServerConfig,
         testUrl: String,
+        measureSpeed: Boolean,
         onExitCountryResolved: (suspend (ServerConfig, String) -> Unit)?
     ): LatencyResult {
         if (XrayConfigBuilder.isInsecureVlessDisallowed(server)) {
@@ -252,20 +305,24 @@ class ServerLatencyTester(
             )
             val item = items.firstOrNull()
             if (callRes.success && item?.success == true) {
-                if (onExitCountryResolved != null) {
-                    val codes = runCatching {
-                        pingHelperClient.resolveExitCountries(
+                var measuredSpeed: Double? = null
+                if (onExitCountryResolved != null || measureSpeed) {
+                    val extras = runCatching {
+                        pingHelperClient.resolveExitAndSpeeds(
                             datDir = datDir,
                             serverIds = listOf(server.id),
                             outboundJsons = listOf(outboundRaw.toString()),
+                            resolveExit = onExitCountryResolved != null,
+                            measureSpeed = measureSpeed,
                             timeoutMs = 2_500L
                         )
-                    }.getOrDefault(emptyMap())
-                    codes[server.id]?.let { code ->
-                        runCatching { onExitCountryResolved(server, code) }
+                    }.getOrNull()
+                    extras?.exitCountries?.get(server.id)?.let { code ->
+                        runCatching { onExitCountryResolved?.invoke(server, code) }
                     }
+                    measuredSpeed = extras?.speedsMbps?.get(server.id)
                 }
-                LatencyResult.Success(item.delayMs.coerceAtLeast(1L))
+                LatencyResult.Success(item.delayMs.coerceAtLeast(1L), speedMbps = measuredSpeed)
             } else {
                 LatencyResult.Timeout
             }
@@ -319,11 +376,13 @@ class ServerLatencyTester(
         testUrl: String = DEFAULT_TEST_URL,
         maxConcurrentEngines: Int = DEFAULT_CONCURRENT_ENGINES,
         suppressRawNameInLogs: Boolean = false,
+        measureSpeed: Boolean = true,
         needsExitCheck: ((ServerConfig) -> Boolean)? = null,
         onExitTunnelReady: (suspend (ServerConfig, Int) -> Unit)? = null,
         onExitCountryResolved: (suspend (ServerConfig, String) -> Unit)? = null,
         onServerStarted: (String) -> Unit,
-        onServerFinished: (String, LatencyResult) -> Unit
+        onServerFinished: (String, LatencyResult) -> Unit,
+        onServerSpeedUpdated: ((String, LatencyResult.Success) -> Unit)? = null
     ) = withContext(Dispatchers.IO) {
         if (servers.isEmpty()) return@withContext
 
@@ -334,7 +393,7 @@ class ServerLatencyTester(
         val useIsolatedHelper = UnderlyingNetworkHelper.isAnyVpnActive(context)
         AppLogStore.info(
             "PING",
-            "Effective limits: maxConcurrentChecks=$maxConcurrentChecks, maxConcurrentEngines=$initialEngines (cap=$engineCap, vpnBypass=$useIsolatedHelper, timeout=${PING_BATCH_TIMEOUT_SEC}s)"
+            "Effective limits: maxConcurrentChecks=$maxConcurrentChecks, maxConcurrentEngines=$initialEngines (cap=$engineCap, vpnBypass=$useIsolatedHelper, timeout=${PING_BATCH_TIMEOUT_SEC}s, speedProbe=$measureSpeed)"
         )
 
         if (probeOverride != null) {
@@ -372,6 +431,7 @@ class ServerLatencyTester(
             val deferredExitChecks = java.util.Collections.synchronizedList(
                 mutableListOf<Triple<ServerConfig, String, LatencyResult.Success>>()
             )
+            val deferredNeedsExit = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
             var totalOk = 0
             var totalFailed = 0
             val tcpRejectedCount = java.util.concurrent.atomic.AtomicInteger(0)
@@ -529,7 +589,8 @@ class ServerLatencyTester(
                                 }
                                 val wantsExit = (onExitCountryResolved != null || onExitTunnelReady != null) &&
                                     (needsExitCheck?.invoke(srv) != false)
-                                if (wantsExit) {
+                                if (wantsExit || measureSpeed) {
+                                    deferredNeedsExit[srv.id] = wantsExit
                                     deferredExitChecks.add(Triple(srv, rawOutbound, lat))
                                 }
                                 onServerFinished(srv.id, lat)
@@ -548,30 +609,52 @@ class ServerLatencyTester(
                     producerJob.join()
                 }
 
-                // Deferred exit-country checks in larger batches after all pingBatch probes complete.
+                // Deferred exit-country & quick speed probes in chunks after all pingBatch probes complete.
                 if (deferredExitChecks.isNotEmpty()) {
                     val chunks = deferredExitChecks.chunked(EXIT_CHECK_CHUNK_SIZE)
                     for (chunk in chunks) {
                         currentCoroutineContext().ensureActive()
-                        if (useIsolatedHelper && onExitCountryResolved != null) {
-                            val codes = runCatching {
-                                pingHelperClient.resolveExitCountries(
+                        if (useIsolatedHelper && (onExitCountryResolved != null || measureSpeed)) {
+                            val wantsExitInChunk = onExitCountryResolved != null &&
+                                chunk.any { deferredNeedsExit[it.first.id] == true }
+                            val extras = runCatching {
+                                pingHelperClient.resolveExitAndSpeeds(
                                     datDir = datDir,
                                     serverIds = chunk.map { it.first.id },
                                     outboundJsons = chunk.map { it.second },
+                                    resolveExit = wantsExitInChunk,
+                                    measureSpeed = measureSpeed,
                                     timeoutMs = 2_500L
                                 )
-                            }.getOrDefault(emptyMap())
-                            chunk.forEach { (srv, _, _) ->
-                                val code = codes[srv.id] ?: return@forEach
-                                runCatching { onExitCountryResolved(srv, code) }
+                            }.getOrNull()
+                            if (extras != null) {
+                                chunk.forEach { (srv, _, lat) ->
+                                    if (wantsExitInChunk) {
+                                        extras.exitCountries[srv.id]?.let { code ->
+                                            runCatching { onExitCountryResolved?.invoke(srv, code) }
+                                        }
+                                    }
+                                    val speedMbps = extras.speedsMbps[srv.id]
+                                    if (speedMbps != null && speedMbps.isFinite() && speedMbps > 0.0) {
+                                        onServerSpeedUpdated?.invoke(srv.id, lat.copy(speedMbps = speedMbps))
+                                    }
+                                }
                             }
-                        } else if (!useIsolatedHelper && onExitTunnelReady != null) {
+                        } else if (!useIsolatedHelper && (onExitTunnelReady != null || measureSpeed)) {
                             resolveExitCountriesForWorkingChunk(
                                 working = chunk.map { it.first to it.third },
                                 datDir = datDir,
-                                onExitTunnelReady = onExitTunnelReady,
-                                onServerFinished = { _, _ -> }
+                                measureSpeed = measureSpeed,
+                                onExitTunnelReady = { srv, port ->
+                                    if (onExitTunnelReady != null && deferredNeedsExit[srv.id] == true) {
+                                        onExitTunnelReady(srv, port)
+                                    }
+                                },
+                                onServerFinished = { id, updated ->
+                                    if (updated is LatencyResult.Success && updated.speedMbps != null) {
+                                        onServerSpeedUpdated?.invoke(id, updated)
+                                    }
+                                }
                             )
                         }
                     }
@@ -606,6 +689,7 @@ class ServerLatencyTester(
                         budget = budget,
                         testUrl = testUrl,
                         suppressRawNameInLogs = suppressRawNameInLogs,
+                        measureSpeed = measureSpeed,
                         onExitTunnelReady = onExitTunnelReady,
                         onServerStarted = onServerStarted,
                         onServerFinished = onServerFinished
@@ -643,6 +727,7 @@ class ServerLatencyTester(
     private suspend fun resolveExitCountriesForWorkingChunk(
         working: List<Pair<ServerConfig, LatencyResult.Success>>,
         datDir: String,
+        measureSpeed: Boolean,
         onExitTunnelReady: suspend (ServerConfig, Int) -> Unit,
         onServerFinished: (String, LatencyResult) -> Unit
     ) {
@@ -670,14 +755,23 @@ class ServerLatencyTester(
                         val (srv, port) = entry
                         val (_, lat) = pair
                         async {
+                            var updatedLat = lat
                             try {
                                 val ready = port == ports.first() || waitForLocalPort(port, maxWaitMs = 1_000L)
-                                if (ready) onExitTunnelReady(srv, port)
+                                if (ready) {
+                                    onExitTunnelReady(srv, port)
+                                    if (measureSpeed) {
+                                        val speed = measureQuickDownloadSpeedMbpsThroughSocks5(port)
+                                        if (speed != null && speed.isFinite() && speed > 0.0) {
+                                            updatedLat = lat.copy(speedMbps = speed)
+                                        }
+                                    }
+                                }
                             } catch (ce: CancellationException) {
                                 throw ce
                             } catch (_: Exception) {
                             }
-                            onServerFinished(srv.id, lat)
+                            onServerFinished(srv.id, updatedLat)
                         }
                     }.awaitAll()
                 }
@@ -707,6 +801,7 @@ class ServerLatencyTester(
         budget: AdaptiveEngineBudget,
         testUrl: String,
         suppressRawNameInLogs: Boolean,
+        measureSpeed: Boolean,
         onExitTunnelReady: (suspend (ServerConfig, Int) -> Unit)?,
         onServerStarted: (String) -> Unit,
         onServerFinished: (String, LatencyResult) -> Unit
@@ -750,6 +845,7 @@ class ServerLatencyTester(
                 testUrl = testUrl,
                 budget = budget,
                 suppressRawNameInLogs = suppressRawNameInLogs,
+                measureSpeed = measureSpeed,
                 onExitTunnelReady = onExitTunnelReady
             )
             onServerFinished(server.id, res)
@@ -762,8 +858,8 @@ class ServerLatencyTester(
             budget.recordInfraFailure("unable to allocate ${validServers.size} free ports")
             if (validServers.size > 2) {
                 val mid = validServers.size / 2
-                runBatchWithBisect(validServers.take(mid), datDir, semaphore, budget, testUrl, suppressRawNameInLogs, onExitTunnelReady, onServerStarted, onServerFinished)
-                runBatchWithBisect(validServers.drop(mid), datDir, semaphore, budget, testUrl, suppressRawNameInLogs, onExitTunnelReady, onServerStarted, onServerFinished)
+                runBatchWithBisect(validServers.take(mid), datDir, semaphore, budget, testUrl, suppressRawNameInLogs, measureSpeed, onExitTunnelReady, onServerStarted, onServerFinished)
+                runBatchWithBisect(validServers.drop(mid), datDir, semaphore, budget, testUrl, suppressRawNameInLogs, measureSpeed, onExitTunnelReady, onServerStarted, onServerFinished)
             } else {
                 for (server in validServers) {
                     onServerStarted(server.id)
@@ -788,8 +884,8 @@ class ServerLatencyTester(
         if (batchJson == null) {
             LibXrayBridge.releasePorts(ports)
             val mid = validServers.size / 2
-            runBatchWithBisect(validServers.take(mid), datDir, semaphore, budget, testUrl, suppressRawNameInLogs, onExitTunnelReady, onServerStarted, onServerFinished)
-            runBatchWithBisect(validServers.drop(mid), datDir, semaphore, budget, testUrl, suppressRawNameInLogs, onExitTunnelReady, onServerStarted, onServerFinished)
+            runBatchWithBisect(validServers.take(mid), datDir, semaphore, budget, testUrl, suppressRawNameInLogs, measureSpeed, onExitTunnelReady, onServerStarted, onServerFinished)
+            runBatchWithBisect(validServers.drop(mid), datDir, semaphore, budget, testUrl, suppressRawNameInLogs, measureSpeed, onExitTunnelReady, onServerStarted, onServerFinished)
             return
         }
 
@@ -850,6 +946,7 @@ class ServerLatencyTester(
                                         }.incrementAndGet()
                                         LatencyResult.Timeout
                                     }
+                                    var finalResult = result
                                     if (result is LatencyResult.Success) {
                                         okCounter.incrementAndGet()
                                         if (onExitTunnelReady != null) {
@@ -860,8 +957,14 @@ class ServerLatencyTester(
                                             } catch (_: Exception) {
                                             }
                                         }
+                                        if (measureSpeed) {
+                                            val speed = measureQuickDownloadSpeedMbpsThroughSocks5(port)
+                                            if (speed != null && speed.isFinite() && speed > 0.0) {
+                                                finalResult = result.copy(speedMbps = speed)
+                                            }
+                                        }
                                     }
-                                    onServerFinished(server.id, result)
+                                    onServerFinished(server.id, finalResult)
                                 }
                             }
                         }.awaitAll()
@@ -887,8 +990,8 @@ class ServerLatencyTester(
 
         if (shouldBisect) {
             val mid = validServers.size / 2
-            runBatchWithBisect(validServers.take(mid), datDir, semaphore, budget, testUrl, suppressRawNameInLogs, onExitTunnelReady, onServerStarted, onServerFinished)
-            runBatchWithBisect(validServers.drop(mid), datDir, semaphore, budget, testUrl, suppressRawNameInLogs, onExitTunnelReady, onServerStarted, onServerFinished)
+            runBatchWithBisect(validServers.take(mid), datDir, semaphore, budget, testUrl, suppressRawNameInLogs, measureSpeed, onExitTunnelReady, onServerStarted, onServerFinished)
+            runBatchWithBisect(validServers.drop(mid), datDir, semaphore, budget, testUrl, suppressRawNameInLogs, measureSpeed, onExitTunnelReady, onServerStarted, onServerFinished)
         }
     }
 
@@ -923,11 +1026,28 @@ class ServerLatencyTester(
         )
     }
 
+    suspend fun measureQuickDownloadSpeedMbpsThroughSocks5(
+        socksPort: Int,
+        timeoutMs: Long = QUICK_SPEED_PROBE_TIMEOUT_MS
+    ): Double? = withContext(Dispatchers.IO) {
+        if (socksPort <= 0) return@withContext null
+        val client = buildSpeedTestSocks5Client(socksPort, timeoutMs = timeoutMs)
+        for (url in QUICK_SPEED_PROBE_URLS) {
+            currentCoroutineContext().ensureActive()
+            val mbps = executeQuickSpeedProbe(client, url, timeoutMs)
+            if (mbps != null && mbps.isFinite() && mbps > 0.0) {
+                return@withContext mbps
+            }
+        }
+        null
+    }
+
     private suspend fun testSingleServerLocked(
         server: ServerConfig,
         testUrl: String = DEFAULT_TEST_URL,
         budget: AdaptiveEngineBudget? = null,
         suppressRawNameInLogs: Boolean = false,
+        measureSpeed: Boolean = true,
         onExitTunnelReady: (suspend (ServerConfig, Int) -> Unit)? = null
     ): LatencyResult {
         val safeLabel = safeServerLogLabel(server, suppressRawNameInLogs)
@@ -969,19 +1089,27 @@ class ServerLatencyTester(
                 }
                 return LatencyResult.Timeout
             }
-            val result = measureHttpThroughSocks5(
+            var result = measureHttpThroughSocks5(
                 socksPort = socksPort,
                 serverName = safeLabel,
                 testUrl = testUrl,
                 budget = budget,
                 suppressPingSuccessLog = suppressRawNameInLogs
             )
-            if (result is LatencyResult.Success && onExitTunnelReady != null) {
-                try {
-                    onExitTunnelReady(server, socksPort)
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (_: Exception) {
+            if (result is LatencyResult.Success) {
+                if (onExitTunnelReady != null) {
+                    try {
+                        onExitTunnelReady(server, socksPort)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Exception) {
+                    }
+                }
+                if (measureSpeed) {
+                    val speed = measureQuickDownloadSpeedMbpsThroughSocks5(socksPort)
+                    if (speed != null && speed.isFinite() && speed > 0.0) {
+                        result = result.copy(speedMbps = speed)
+                    }
                 }
             }
             result

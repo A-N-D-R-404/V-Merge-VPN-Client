@@ -5100,4 +5100,329 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("fake_gps_switch").performScrollTo().performClick()
     assertEquals(false, toggledValue)
   }
+
+  @Test
+  fun `DomainBypassHelper normalizes URLs, rejects invalid hosts, and suggests related domains`() {
+    assertEquals("youtube.com", com.example.model.DomainBypassHelper.normalizeDomain("https://www.youtube.com/watch?v=dQw4w9WgXcQ#t=10"))
+    assertEquals("youtube.com", com.example.model.DomainBypassHelper.normalizeDomain("http://WWW.youtube.com:8443/feed"))
+    assertEquals("youtube.com", com.example.model.DomainBypassHelper.normalizeDomain("domain:*.youtube.com."))
+    assertEquals("sub.example.org", com.example.model.DomainBypassHelper.normalizeDomain("//www.sub.example.org:443/path?a=1"))
+    assertNull(com.example.model.DomainBypassHelper.normalizeDomain("192.168.1.1"))
+    assertNull(com.example.model.DomainBypassHelper.normalizeDomain("localhost"))
+    assertNull(com.example.model.DomainBypassHelper.normalizeDomain("not a domain"))
+    assertNull(com.example.model.DomainBypassHelper.normalizeDomain("https://com/"))
+
+    val ytMatches = com.example.model.DomainBypassHelper.findSuggestions(
+      rawQuery = "https://www.youtube.com/watch?v=123",
+      existingDomains = setOf("youtube.com")
+    )
+    assertTrue(ytMatches.isNotEmpty())
+    val ytMissing = ytMatches.first().missingDomains
+    assertTrue("googlevideo.com" in ytMissing)
+    assertTrue("ytimg.com" in ytMissing)
+    assertTrue("youtubei.googleapis.com" in ytMissing)
+    assertFalse("youtube.com" in ytMissing)
+
+    val ruAliasMatches = com.example.model.DomainBypassHelper.findSuggestions("ютуб", emptySet())
+    assertEquals("youtube", ruAliasMatches.firstOrNull()?.preset?.id)
+
+    val companions = com.example.model.DomainBypassHelper.findMissingRelatedForExisting(listOf("youtube.com"))
+    assertTrue(companions.any { it.preset.id == "youtube" && "googlevideo.com" in it.missingDomains })
+  }
+
+  @Test
+  fun `Xray and sing-box config builders emit direct bypass rules and Xray enables QUIC sniffing`() {
+    val server = ServerConfig(
+      id = "vl", name = "VL", protocol = VpnProtocol.VLESS,
+      host = "v.example.com", port = 443, rawUri = "vless://u@v.example.com:443",
+      credential = "11111111-1111-1111-1111-111111111111", network = "tcp",
+      security = "reality", sni = "www.google.com", realityPublicKey = "pk123"
+    )
+    val bypass = listOf("https://www.youtube.com/watch?v=1", "googlevideo.com", "youtube.com")
+
+    val xrayJson = org.json.JSONObject(
+      com.example.xray.XrayConfigBuilder.buildFullXrayJson(
+        server = server,
+        socksPort = 10808,
+        bypassDomains = bypass
+      )
+    )
+    val sniffing = xrayJson.getJSONArray("inbounds").getJSONObject(0).getJSONObject("sniffing")
+    assertTrue(sniffing.getBoolean("routeOnly"))
+    val destOverride = sniffing.getJSONArray("destOverride")
+    assertTrue((0 until destOverride.length()).any { destOverride.getString(it) == "quic" })
+    val xrayRules = xrayJson.getJSONObject("routing").getJSONArray("rules")
+    val xrayBypassRule = (0 until xrayRules.length())
+      .map { xrayRules.getJSONObject(it) }
+      .firstOrNull { it.has("domain") && it.optString("outboundTag") == "direct" }
+    assertNotNull(xrayBypassRule)
+    val xrayDomains = xrayBypassRule!!.getJSONArray("domain")
+    assertEquals(listOf("domain:youtube.com", "domain:googlevideo.com"), (0 until xrayDomains.length()).map { xrayDomains.getString(it) })
+
+    val sbJson = org.json.JSONObject(
+      com.example.xray.SingBoxConfigBuilder.buildConfigJson(
+        server = server,
+        socksPort = 10809,
+        bypassDomains = bypass
+      )
+    )
+    val sbRules = sbJson.getJSONObject("route").getJSONArray("rules")
+    val sbBypassRule = (0 until sbRules.length())
+      .map { sbRules.getJSONObject(it) }
+      .firstOrNull { it.has("domain_suffix") && it.optString("outbound") == "direct" }
+    assertNotNull(sbBypassRule)
+    val sbDomains = sbBypassRule!!.getJSONArray("domain_suffix")
+    assertEquals(listOf("youtube.com", "googlevideo.com"), (0 until sbDomains.length()).map { sbDomains.getString(it) })
+  }
+
+  @Test
+  fun `DomainBypassScreen shows warning, normalizes URL suggestions, and triggers add remove clear callbacks`() {
+    val added = mutableListOf<List<String>>()
+    var removed: String? = null
+    var cleared = false
+
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        com.example.ui.DomainBypassScreen(
+          bypassDomains = listOf("example.com"),
+          connectionState = com.example.model.VpnConnectionState.Disconnected,
+          onBack = {},
+          onAddDomains = { added.add(it) },
+          onRemoveDomain = { removed = it },
+          onClearAll = { cleared = true }
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("bypass_domains_warning_banner").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("bypass_domains_input").performTextReplacement("https://www.youtube.com/watch?v=abc")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("bypass_domains_normalized_preview").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("bypass_suggestion_add_all_youtube").performScrollTo().performClick()
+    assertTrue(added.flatten().containsAll(listOf("youtube.com", "googlevideo.com", "ytimg.com")))
+
+    composeTestRule.onNodeWithTag("bypass_domains_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("bypass_domain_remove_example.com"))
+    composeTestRule.onNodeWithTag("bypass_domain_remove_example.com").performClick()
+    assertEquals("example.com", removed)
+
+    composeTestRule.onNodeWithTag("bypass_domains_clear_all_button").performClick()
+    composeTestRule.onNodeWithTag("bypass_domains_clear_confirm_button").performClick()
+    assertTrue(cleared)
+  }
+
+  @Test
+  fun `latency cache supports both legacy numeric entries and objects with speedMbps`() {
+    val legacyJson = """{"s1":120,"s2":{"ms":85,"mbps":24.6},"bad":-5}"""
+    val (latencies, speeds) = com.example.data.SubscriptionRepository.decodeLatencyCacheEntries(legacyJson)
+    assertEquals(mapOf("s1" to 120L, "s2" to 85L), latencies)
+    assertEquals(24.6, speeds["s2"] ?: 0.0, 0.01)
+    assertTrue("s1" !in speeds)
+
+    val encoded = com.example.data.SubscriptionRepository.encodeLatencyCacheEntries(latencies, speeds)
+    assertNotNull(encoded)
+    val (roundLat, roundSpd) = com.example.data.SubscriptionRepository.decodeLatencyCacheEntries(encoded)
+    assertEquals(latencies, roundLat)
+    assertEquals(24.6, roundSpd["s2"] ?: 0.0, 0.01)
+  }
+
+  @Test
+  fun `QualityDegradationEvaluator triggers on consecutive ping or speed drops and respects grace and cooldown`() {
+    val baseline = com.example.vpn.QualityDegradationState(
+      baselinePingMs = 90L,
+      baselineSpeedMbps = 30.0
+    )
+
+    // Startup grace suppresses switch even on bad ping
+    val grace = com.example.vpn.QualityDegradationEvaluator.evaluate(
+      prevState = baseline,
+      currentPingMs = 900L,
+      currentSpeedMbps = 0.5,
+      metric = com.example.model.AutoBestServerMetric.PING_AND_SPEED,
+      inStartupGrace = true,
+      elapsedSinceLastSwitchMs = 120_000L
+    )
+    assertFalse(grace.shouldSwitch)
+
+    // 1st degraded ping doesn't switch yet
+    val ping1 = com.example.vpn.QualityDegradationEvaluator.evaluate(
+      prevState = baseline,
+      currentPingMs = 780L,
+      currentSpeedMbps = null,
+      metric = com.example.model.AutoBestServerMetric.PING_AND_SPEED,
+      inStartupGrace = false,
+      elapsedSinceLastSwitchMs = 120_000L
+    )
+    assertTrue(ping1.pingDegraded)
+    assertFalse(ping1.shouldSwitch)
+
+    // 2nd degraded ping triggers switch
+    val ping2 = com.example.vpn.QualityDegradationEvaluator.evaluate(
+      prevState = ping1.nextState,
+      currentPingMs = 820L,
+      currentSpeedMbps = null,
+      metric = com.example.model.AutoBestServerMetric.PING_AND_SPEED,
+      inStartupGrace = false,
+      elapsedSinceLastSwitchMs = 120_000L
+    )
+    assertTrue(ping2.shouldSwitch)
+    assertEquals("ping_degraded", ping2.reason)
+
+    // Cooldown suppresses switch
+    val cooled = com.example.vpn.QualityDegradationEvaluator.evaluate(
+      prevState = ping1.nextState,
+      currentPingMs = 820L,
+      currentSpeedMbps = null,
+      metric = com.example.model.AutoBestServerMetric.PING_AND_SPEED,
+      inStartupGrace = false,
+      elapsedSinceLastSwitchMs = 10_000L
+    )
+    assertFalse(cooled.shouldSwitch)
+
+    // Consecutive speed drop triggers speed_degraded
+    val spd1 = com.example.vpn.QualityDegradationEvaluator.evaluate(
+      prevState = baseline,
+      currentPingMs = 95L,
+      currentSpeedMbps = 1.0,
+      metric = com.example.model.AutoBestServerMetric.SPEED,
+      inStartupGrace = false,
+      elapsedSinceLastSwitchMs = 120_000L
+    )
+    assertTrue(spd1.speedDegraded)
+    assertFalse(spd1.shouldSwitch)
+    val spd2 = com.example.vpn.QualityDegradationEvaluator.evaluate(
+      prevState = spd1.nextState,
+      currentPingMs = 98L,
+      currentSpeedMbps = 0.8,
+      metric = com.example.model.AutoBestServerMetric.SPEED,
+      inStartupGrace = false,
+      elapsedSinceLastSwitchMs = 120_000L
+    )
+    assertTrue(spd2.shouldSwitch)
+    assertEquals("speed_degraded", spd2.reason)
+  }
+
+  @Test
+  fun `AutoSwitchSelector selectBestServerByQuality respects metric, cooldowns, and excluded countries`() {
+    fun mkServer(id: String, name: String, host: String) = ServerConfig(
+      id = id,
+      name = name,
+      protocol = VpnProtocol.VLESS,
+      host = host,
+      port = 443,
+      rawUri = "vless://00000000-0000-0000-0000-000000000001@$host:443#$name",
+      credential = "00000000-0000-0000-0000-000000000001"
+    )
+    val cur = mkServer("cur", "Germany", "de.example.com")
+    val fastLowSpeed = mkServer("lowspd", "Finland", "fi.example.com")
+    val highSpeed = mkServer("hispd", "Netherlands", "nl.example.com")
+    val excluded = mkServer("excl", "Russia", "ru.example.com")
+    val servers = listOf(cur, fastLowSpeed, highSpeed, excluded)
+    val latencies = mapOf(
+      "cur" to LatencyResult.Success(450L, speedMbps = 2.0),
+      "lowspd" to LatencyResult.Success(60L, speedMbps = 3.0),
+      "hispd" to LatencyResult.Success(140L, speedMbps = 45.0),
+      "excl" to LatencyResult.Success(40L, speedMbps = 80.0)
+    )
+    val countryCache = mapOf(
+      "cur" to "DE",
+      "de.example.com" to "DE",
+      "fi.example.com" to "FI",
+      "nl.example.com" to "NL",
+      "ru.example.com" to "RU"
+    )
+
+    val byCombined = com.example.vpn.AutoSwitchSelector.selectBestServerByQuality(
+      currentServerId = "cur",
+      currentResult = latencies["cur"] as LatencyResult.Success,
+      servers = servers,
+      latencies = latencies,
+      metric = com.example.model.AutoBestServerMetric.PING_AND_SPEED,
+      hostCountryCache = countryCache,
+      excludedCountryCodes = setOf("RU"),
+      cooldownIds = emptySet()
+    )
+    assertEquals("hispd", byCombined?.id)
+
+    val byPing = com.example.vpn.AutoSwitchSelector.selectBestServerByQuality(
+      currentServerId = "cur",
+      currentResult = latencies["cur"] as LatencyResult.Success,
+      servers = servers,
+      latencies = latencies,
+      metric = com.example.model.AutoBestServerMetric.PING,
+      hostCountryCache = countryCache,
+      excludedCountryCodes = setOf("RU"),
+      cooldownIds = emptySet()
+    )
+    assertEquals("lowspd", byPing?.id)
+
+    val withCooldown = com.example.vpn.AutoSwitchSelector.selectBestServerByQuality(
+      currentServerId = "cur",
+      currentResult = latencies["cur"] as LatencyResult.Success,
+      servers = servers,
+      latencies = latencies,
+      metric = com.example.model.AutoBestServerMetric.PING_AND_SPEED,
+      hostCountryCache = countryCache,
+      excludedCountryCodes = setOf("RU"),
+      cooldownIds = setOf("hispd")
+    )
+    assertEquals("lowspd", withCooldown?.id)
+  }
+
+  @Test
+  fun `VpnStateHolder updateConnectedPing preserves speedMbps on ping-only updates`() {
+    com.example.vpn.VpnStateHolder.updateConnectedPing("srv1", LatencyResult.Success(100L, speedMbps = 28.4))
+    com.example.vpn.VpnStateHolder.updateConnectedPing("srv1", LatencyResult.Success(135L, speedMbps = null))
+    val stored = com.example.vpn.VpnStateHolder.latenciesSnapshot.value["srv1"] as? LatencyResult.Success
+    assertEquals(135L, stored?.latencyMs)
+    assertEquals(28.4, stored?.speedMbps ?: 0.0, 0.01)
+  }
+
+  @Test
+  fun `SettingsScreen renders auto best server toggle and metric selector chips`() {
+    var toggled: Boolean? = null
+    var selectedMetric: com.example.model.AutoBestServerMetric? = null
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        com.example.ui.SettingsScreen(
+          uiState = MainUiState(
+            autoBestServerEnabled = true,
+            autoBestServerMetric = com.example.model.AutoBestServerMetric.PING_AND_SPEED
+          ),
+          onBack = {},
+          onLoadInstalledApps = {},
+          onSelectRoutingMode = {},
+          onToggleAppPackage = {},
+          onSelectAllApps = {},
+          onClearSelectedApps = {},
+          onAppSearchQueryChange = {},
+          onReconnectVpn = {},
+          initialExpandRouting = true,
+          onToggleAutoBestServer = { toggled = it },
+          onSelectAutoBestServerMetric = { selectedMetric = it }
+        )
+      }
+    }
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("auto_best_server_switch"))
+    composeTestRule.onNodeWithTag("auto_best_server_switch").performClick()
+    assertEquals(false, toggled)
+
+    composeTestRule.onNodeWithTag("settings_list")
+      .performScrollToNode(androidx.compose.ui.test.hasTestTag("auto_best_metric_speed"))
+    composeTestRule.onNodeWithTag("auto_best_metric_speed").performClick()
+    assertEquals(com.example.model.AutoBestServerMetric.SPEED, selectedMetric)
+  }
+
+  @Test
+  fun `LatencyBadge renders measured speed alongside ping`() {
+    composeTestRule.setContent {
+      VMergeVpnTheme {
+        com.example.ui.LatencyBadge(LatencyResult.Success(latencyMs = 112L, speedMbps = 27.5))
+      }
+    }
+    composeTestRule.onNodeWithTag("latency_badge").assertIsDisplayed()
+    composeTestRule.onNodeWithText("112", substring = true).assertIsDisplayed()
+    composeTestRule.onNodeWithText("27", substring = true).assertIsDisplayed()
+  }
 }

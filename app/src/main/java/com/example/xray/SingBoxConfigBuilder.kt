@@ -27,7 +27,8 @@ object SingBoxConfigBuilder {
         socksPort: Int,
         geoRoutingRules: GeoRoutingRules = GeoRoutingRules(),
         installedGeoTags: GeoInstalledTags? = null,
-        logLevel: String = "warn"
+        logLevel: String = "warn",
+        bypassDomains: List<String> = emptyList()
     ): String {
         val network = server.network.trim().lowercase(Locale.ROOT).ifEmpty { "tcp" }
         require(network !in setOf("xhttp", "splithttp", "kcp", "mkcp", "quic")) {
@@ -60,6 +61,15 @@ object SingBoxConfigBuilder {
                 put("ip_is_private", true)
                 put("outbound", TAG_DIRECT)
             })
+            val normalizedBypass = bypassDomains
+                .mapNotNull(com.example.model.DomainBypassHelper::normalizeDomain)
+                .distinct()
+            if (normalizedBypass.isNotEmpty()) {
+                put(JSONObject().apply {
+                    put("domain_suffix", JSONArray(normalizedBypass))
+                    put("outbound", TAG_DIRECT)
+                })
+            }
             if (geoRoutingRules.blockAdsRu && installedGeoTags != null && installedGeoTags.ruAdsDomains.isNotEmpty()) {
                 val cleaned = installedGeoTags.ruAdsDomains
                     .map { it.trim().lowercase(Locale.ROOT) }

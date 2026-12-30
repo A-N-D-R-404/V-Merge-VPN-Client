@@ -183,14 +183,40 @@ class PingHelperClient(private val context: Context) {
         return LibXrayCallResult(success = ok, error = err) to items
     }
 
+    data class ExitAndSpeedBatchResult(
+        val exitCountries: Map<String, String> = emptyMap(),
+        val speedsMbps: Map<String, Double> = emptyMap()
+    )
+
     suspend fun resolveExitCountries(
         datDir: String,
         serverIds: List<String>,
         outboundJsons: List<String>,
         timeoutMs: Long = 2_500L
-    ): Map<String, String> {
-        if (serverIds.isEmpty() || serverIds.size != outboundJsons.size) return emptyMap()
-        val messenger = ensureConnected() ?: return emptyMap()
+    ): Map<String, String> = resolveExitAndSpeeds(
+        datDir = datDir,
+        serverIds = serverIds,
+        outboundJsons = outboundJsons,
+        resolveExit = true,
+        measureSpeed = false,
+        timeoutMs = timeoutMs
+    ).exitCountries
+
+    suspend fun resolveExitAndSpeeds(
+        datDir: String,
+        serverIds: List<String>,
+        outboundJsons: List<String>,
+        resolveExit: Boolean,
+        measureSpeed: Boolean,
+        timeoutMs: Long = 2_500L
+    ): ExitAndSpeedBatchResult {
+        if (serverIds.isEmpty() || serverIds.size != outboundJsons.size) {
+            return ExitAndSpeedBatchResult()
+        }
+        if (!resolveExit && !measureSpeed) {
+            return ExitAndSpeedBatchResult()
+        }
+        val messenger = ensureConnected() ?: return ExitAndSpeedBatchResult()
 
         val reqId = requestIdGen.getAndIncrement()
         val deferred = CompletableDeferred<Bundle>()
@@ -203,22 +229,37 @@ class PingHelperClient(private val context: Context) {
                 putStringArrayList(PingHelperService.KEY_SERVER_IDS, ArrayList(serverIds))
                 putStringArrayList(PingHelperService.KEY_OUTBOUND_JSONS, ArrayList(outboundJsons))
                 putLong(PingHelperService.KEY_TIMEOUT_MS, timeoutMs)
+                putBoolean(PingHelperService.KEY_RESOLVE_EXIT, resolveExit)
+                putBoolean(PingHelperService.KEY_MEASURE_SPEED, measureSpeed)
             }
         }
         if (runCatching { messenger.send(msg) }.isFailure) {
             pending.remove(reqId)
-            return emptyMap()
+            return ExitAndSpeedBatchResult()
         }
 
-        val reply = withTimeoutOrNull(timeoutMs + 8_000L) { deferred.await() }
+        val waitBudgetMs = timeoutMs + if (measureSpeed) 14_000L else 8_000L
+        val reply = withTimeoutOrNull(waitBudgetMs) { deferred.await() }
         pending.remove(reqId)
-        reply ?: return emptyMap()
-        val ids = reply.getStringArrayList(PingHelperService.KEY_EXIT_IDS) ?: return emptyMap()
-        val codes = reply.getStringArrayList(PingHelperService.KEY_EXIT_CODES) ?: return emptyMap()
-        val out = LinkedHashMap<String, String>()
+        reply ?: return ExitAndSpeedBatchResult()
+        val ids = reply.getStringArrayList(PingHelperService.KEY_EXIT_IDS) ?: arrayListOf()
+        val codes = reply.getStringArrayList(PingHelperService.KEY_EXIT_CODES) ?: arrayListOf()
+        val exitOut = LinkedHashMap<String, String>()
         for (i in 0 until minOf(ids.size, codes.size)) {
-            out[ids[i]] = codes[i]
+            exitOut[ids[i]] = codes[i]
         }
-        return out
+        val speedIds = reply.getStringArrayList(PingHelperService.KEY_SPEED_IDS) ?: arrayListOf()
+        val speedArr = reply.getDoubleArray(PingHelperService.KEY_SPEED_MBPS) ?: DoubleArray(0)
+        val speedOut = LinkedHashMap<String, Double>()
+        for (i in 0 until minOf(speedIds.size, speedArr.size)) {
+            val v = speedArr[i]
+            if (v.isFinite() && v > 0.0) {
+                speedOut[speedIds[i]] = v
+            }
+        }
+        return ExitAndSpeedBatchResult(
+            exitCountries = exitOut,
+            speedsMbps = speedOut
+        )
     }
 }

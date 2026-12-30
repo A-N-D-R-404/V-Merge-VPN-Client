@@ -128,6 +128,7 @@ class MainActivity : FragmentActivity() {
                     themeMode = uiState.themeMode
                 ) {
                     var showSettings by rememberSaveable { mutableStateOf(false) }
+                    var showBypassDomains by rememberSaveable { mutableStateOf(false) }
                     var openSettingsWithRoutingExpanded by rememberSaveable { mutableStateOf(false) }
 
                     LifecycleEventEffect(Lifecycle.Event.ON_START) {
@@ -298,6 +299,15 @@ class MainActivity : FragmentActivity() {
                             },
                             onSubmitPin = viewModel::verifyAndUnlockPin
                         )
+                    } else if (showBypassDomains) {
+                        com.example.ui.DomainBypassScreen(
+                            bypassDomains = uiState.bypassDomains,
+                            connectionState = uiState.connectionState,
+                            onBack = { showBypassDomains = false },
+                            onAddDomains = viewModel::addBypassDomains,
+                            onRemoveDomain = viewModel::removeBypassDomain,
+                            onClearAll = viewModel::clearBypassDomains
+                        )
                     } else if (showSettings) {
                         SettingsScreen(
                             uiState = uiState,
@@ -305,6 +315,7 @@ class MainActivity : FragmentActivity() {
                                 showSettings = false
                                 openSettingsWithRoutingExpanded = false
                             },
+                            onOpenBypassDomains = { showBypassDomains = true },
                             initialExpandRouting = openSettingsWithRoutingExpanded,
                             onLoadInstalledApps = { viewModel.loadInstalledApps() },
                             onSelectRoutingMode = viewModel::setVpnRoutingMode,
@@ -326,6 +337,8 @@ class MainActivity : FragmentActivity() {
                             onSelectThemeMode = viewModel::setThemeMode,
                             onSelectAppLanguage = viewModel::setAppLanguage,
                             onToggleAutoSwitchOnFailure = viewModel::setAutoSwitchOnFailure,
+                            onToggleAutoBestServer = viewModel::setAutoBestServerEnabled,
+                            onSelectAutoBestServerMetric = viewModel::setAutoBestServerMetric,
                             onToggleExcludedCountry = viewModel::toggleExcludedCountry,
                             onClearExcludedCountries = viewModel::clearExcludedCountries,
                             onToggleKillSwitch = viewModel::setKillSwitchEnabled,
