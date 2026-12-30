@@ -224,8 +224,8 @@ fun DomainBypassScreen(
                 item(key = "warning_banner") {
                     Surface(
                         shape = RoundedCornerShape(18.dp),
-                        color = colors.yellowSubtle,
-                        border = BorderStroke(1.dp, colors.yellow.copy(alpha = 0.28f)),
+                        color = colors.surface,
+                        border = BorderStroke(1.dp, colors.yellow.copy(alpha = 0.45f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("bypass_domains_warning_banner")

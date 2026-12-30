@@ -138,7 +138,7 @@ fun materialYouPaletteFromScheme(
         onAccent = colorScheme.onPrimary,
         onError = colorScheme.onError,
         yellow = if (isDark) colorScheme.tertiary else colorScheme.onTertiaryContainer,
-        yellowSubtle = colorScheme.tertiaryContainer.copy(alpha = if (isDark) 0.77f else 0.86f),
+        yellowSubtle = colorScheme.tertiary.copy(alpha = if (isDark) 0.16f else 0.14f),
         red = colorScheme.error,
         redButton = colorScheme.error,
         redSubtle = colorScheme.errorContainer.copy(alpha = if (isDark) 0.78f else 0.86f),
