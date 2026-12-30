@@ -2446,8 +2446,9 @@ class MainViewModel(
                         it.copy(latencies = it.latencies + (connected.id to LatencyResult.Testing))
                     }
                     val result = latencyTester.testConnectedTunnel(
-                        VpnStateHolder.activeSocksPort.value,
-                        _uiState.value.pingCheckUrl
+                        socksPort = VpnStateHolder.activeSocksPort.value,
+                        testUrl = _uiState.value.pingCheckUrl,
+                        measureSpeed = true
                     )
                     VpnStateHolder.updateConnectedPing(connected.id, result)
                     _uiState.update {

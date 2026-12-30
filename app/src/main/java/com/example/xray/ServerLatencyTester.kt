@@ -261,7 +261,7 @@ class ServerLatencyTester(
     suspend fun testServer(
         server: ServerConfig,
         testUrl: String = DEFAULT_TEST_URL,
-        measureSpeed: Boolean = true,
+        measureSpeed: Boolean = false,
         onExitTunnelReady: (suspend (ServerConfig, Int) -> Unit)? = null,
         onExitCountryResolved: (suspend (ServerConfig, String) -> Unit)? = null
     ): LatencyResult = withContext(Dispatchers.IO) {
@@ -335,15 +335,11 @@ class ServerLatencyTester(
                     }
                     measuredSpeed = extras?.speedsMbps?.get(server.id)
                 }
-                val finalRes = finalizeResultWithSpeed(
+                finalizeResultWithSpeed(
                     latency = LatencyResult.Success(item.delayMs.coerceAtLeast(1L)),
                     measuredSpeedMbps = measuredSpeed,
-                    requireNonZeroSpeed = measureSpeed
+                    requireNonZeroSpeed = false
                 )
-                if (finalRes is LatencyResult.Timeout) {
-                    AppLogStore.info("PING", "FAIL (speed=0): ${safeServerLogLabel(server, false)}")
-                }
-                finalRes
             } else {
                 LatencyResult.Timeout
             }
@@ -397,7 +393,7 @@ class ServerLatencyTester(
         testUrl: String = DEFAULT_TEST_URL,
         maxConcurrentEngines: Int = DEFAULT_CONCURRENT_ENGINES,
         suppressRawNameInLogs: Boolean = false,
-        measureSpeed: Boolean = true,
+        measureSpeed: Boolean = false,
         needsExitCheck: ((ServerConfig) -> Boolean)? = null,
         onExitTunnelReady: (suspend (ServerConfig, Int) -> Unit)? = null,
         onExitCountryResolved: (suspend (ServerConfig, String) -> Unit)? = null,
@@ -660,32 +656,15 @@ class ServerLatencyTester(
                                 }
                                 val measuredSpeed = extras?.speedsMbps?.get(srv.id)
                                 if (measureSpeed) {
-                                    val finalRes = if (extras != null && !extras.speedsMbps.containsKey(srv.id)) {
-                                        // Helper responded but server's local port wasn't ready -> treat as failed
-                                        LatencyResult.Timeout
-                                    } else if (extras == null) {
-                                        // Entire IPC timed out/failed -> don't leave progress stuck
-                                        LatencyResult.Timeout
-                                    } else {
-                                        finalizeResultWithSpeed(
-                                            latency = lat,
-                                            measuredSpeedMbps = measuredSpeed,
-                                            requireNonZeroSpeed = true
-                                        )
-                                    }
-                                    if (finalRes is LatencyResult.Success) {
-                                        totalOk++
-                                        onServerFinished(srv.id, finalRes)
+                                    val finalRes = finalizeResultWithSpeed(
+                                        latency = lat,
+                                        measuredSpeedMbps = measuredSpeed,
+                                        requireNonZeroSpeed = false
+                                    )
+                                    totalOk++
+                                    onServerFinished(srv.id, finalRes)
+                                    if (finalRes is LatencyResult.Success && finalRes.speedMbps != null) {
                                         onServerSpeedUpdated?.invoke(srv.id, finalRes)
-                                    } else {
-                                        totalFailed++
-                                        failReasons.computeIfAbsent("speed_zero") {
-                                            java.util.concurrent.atomic.AtomicInteger(0)
-                                        }.incrementAndGet()
-                                        if (!suppressRawNameInLogs) {
-                                            AppLogStore.info("PING", "FAIL (speed=0): ${safeServerLogLabel(srv, false)}")
-                                        }
-                                        onServerFinished(srv.id, LatencyResult.Timeout)
                                     }
                                 } else if (measuredSpeed != null && measuredSpeed.isFinite() && measuredSpeed > 0.0) {
                                     onServerSpeedUpdated?.invoke(srv.id, lat.copy(speedMbps = measuredSpeed))
@@ -706,12 +685,11 @@ class ServerLatencyTester(
                                         if (updated is LatencyResult.Success) {
                                             totalOk++
                                             onServerFinished(id, updated)
-                                            onServerSpeedUpdated?.invoke(id, updated)
+                                            if (updated.speedMbps != null) {
+                                                onServerSpeedUpdated?.invoke(id, updated)
+                                            }
                                         } else {
                                             totalFailed++
-                                            failReasons.computeIfAbsent("speed_zero") {
-                                                java.util.concurrent.atomic.AtomicInteger(0)
-                                            }.incrementAndGet()
                                             onServerFinished(id, LatencyResult.Timeout)
                                         }
                                     } else if (updated is LatencyResult.Success && updated.speedMbps != null) {
@@ -720,9 +698,9 @@ class ServerLatencyTester(
                                 }
                             )
                         } else if (measureSpeed) {
-                            chunk.forEach { (srv, _, _) ->
-                                totalFailed++
-                                onServerFinished(srv.id, LatencyResult.Timeout)
+                            chunk.forEach { (srv, _, lat) ->
+                                totalOk++
+                                onServerFinished(srv.id, lat)
                             }
                         }
                     }
@@ -804,11 +782,9 @@ class ServerLatencyTester(
         if (ports.size < servers.size) {
             LibXrayBridge.releasePorts(ports)
             if (measureSpeed) {
-                AppLogStore.warn("PING", "Exit/speed check skipped: unable to allocate ${servers.size} ports (marking Timeout)")
+                AppLogStore.warn("PING", "Exit/speed check skipped: unable to allocate ${servers.size} ports")
             }
-            working.forEach { (srv, lat) ->
-                onServerFinished(srv.id, if (measureSpeed) LatencyResult.Timeout else lat)
-            }
+            working.forEach { (srv, lat) -> onServerFinished(srv.id, lat) }
             return
         }
         val entries = servers.zip(ports)
@@ -816,11 +792,9 @@ class ServerLatencyTester(
         if (batchJson == null) {
             LibXrayBridge.releasePorts(ports)
             if (measureSpeed) {
-                AppLogStore.warn("PING", "Exit/speed check skipped: batch config build failed (marking Timeout)")
+                AppLogStore.warn("PING", "Exit/speed check skipped: batch config build failed")
             }
-            working.forEach { (srv, lat) ->
-                onServerFinished(srv.id, if (measureSpeed) LatencyResult.Timeout else lat)
-            }
+            working.forEach { (srv, lat) -> onServerFinished(srv.id, lat) }
             return
         }
         try {
@@ -833,7 +807,7 @@ class ServerLatencyTester(
                         val (srv, port) = entry
                         val (_, lat) = pair
                         async {
-                            var updatedLat: LatencyResult = if (measureSpeed) LatencyResult.Timeout else lat
+                            var updatedLat: LatencyResult = lat
                             try {
                                 val ready = port == ports.first() || waitForLocalPort(port, maxWaitMs = 1_000L)
                                 if (ready) {
@@ -843,10 +817,8 @@ class ServerLatencyTester(
                                         updatedLat = finalizeResultWithSpeed(
                                             latency = lat,
                                             measuredSpeedMbps = speed,
-                                            requireNonZeroSpeed = true
+                                            requireNonZeroSpeed = false
                                         )
-                                    } else {
-                                        updatedLat = lat
                                     }
                                 }
                             } catch (ce: CancellationException) {
@@ -859,11 +831,9 @@ class ServerLatencyTester(
                 }
             } else {
                 if (measureSpeed) {
-                    AppLogStore.warn("PING", "Exit/speed check skipped: Xray failed to start or port not ready (marking Timeout)")
+                    AppLogStore.warn("PING", "Exit/speed check skipped: Xray failed to start or port not ready")
                 }
-                working.forEach { (srv, lat) ->
-                    onServerFinished(srv.id, if (measureSpeed) LatencyResult.Timeout else lat)
-                }
+                working.forEach { (srv, lat) -> onServerFinished(srv.id, lat) }
             }
         } finally {
             withContext(NonCancellable) {
@@ -1049,16 +1019,10 @@ class ServerLatencyTester(
                                             finalResult = finalizeResultWithSpeed(
                                                 latency = result,
                                                 measuredSpeedMbps = speed,
-                                                requireNonZeroSpeed = true
+                                                requireNonZeroSpeed = false
                                             )
                                         }
-                                        if (finalResult is LatencyResult.Success) {
-                                            okCounter.incrementAndGet()
-                                        } else {
-                                            failReasons.computeIfAbsent("speed_zero") {
-                                                java.util.concurrent.atomic.AtomicInteger(0)
-                                            }.incrementAndGet()
-                                        }
+                                        okCounter.incrementAndGet()
                                     }
                                     onServerFinished(server.id, finalResult)
                                 }
@@ -1124,7 +1088,7 @@ class ServerLatencyTester(
             return@withContext finalizeResultWithSpeed(
                 latency = pingResult,
                 measuredSpeedMbps = speed,
-                requireNonZeroSpeed = true
+                requireNonZeroSpeed = false
             )
         }
         pingResult
@@ -1167,7 +1131,7 @@ class ServerLatencyTester(
         testUrl: String = DEFAULT_TEST_URL,
         budget: AdaptiveEngineBudget? = null,
         suppressRawNameInLogs: Boolean = false,
-        measureSpeed: Boolean = true,
+        measureSpeed: Boolean = false,
         onExitTunnelReady: (suspend (ServerConfig, Int) -> Unit)? = null
     ): LatencyResult {
         val safeLabel = safeServerLogLabel(server, suppressRawNameInLogs)
@@ -1227,15 +1191,11 @@ class ServerLatencyTester(
                 }
                 if (measureSpeed) {
                     val speed = measureQuickDownloadSpeedMbpsThroughSocks5(socksPort)
-                    val finalized = finalizeResultWithSpeed(
+                    result = finalizeResultWithSpeed(
                         latency = result,
                         measuredSpeedMbps = speed,
-                        requireNonZeroSpeed = true
+                        requireNonZeroSpeed = false
                     )
-                    if (finalized is LatencyResult.Timeout && !suppressRawNameInLogs) {
-                        AppLogStore.info("PING", "FAIL (speed=0): $safeLabel")
-                    }
-                    result = finalized
                 }
             }
             result
