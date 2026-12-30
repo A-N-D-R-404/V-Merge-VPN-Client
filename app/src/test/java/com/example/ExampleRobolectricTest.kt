@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -5424,5 +5425,88 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("latency_badge").assertIsDisplayed()
     composeTestRule.onNodeWithText("112", substring = true).assertIsDisplayed()
     composeTestRule.onNodeWithText("27", substring = true).assertIsDisplayed()
+  }
+
+  @Test
+  fun `finalizeResultWithSpeed treats zero missing or invalid speed as Timeout when required`() {
+    val base = LatencyResult.Success(latencyMs = 95L)
+    assertEquals(
+      LatencyResult.Success(latencyMs = 95L, speedMbps = 18.5),
+      com.example.xray.ServerLatencyTester.finalizeResultWithSpeed(base, 18.5, requireNonZeroSpeed = true)
+    )
+    assertEquals(
+      LatencyResult.Timeout,
+      com.example.xray.ServerLatencyTester.finalizeResultWithSpeed(base, 0.0, requireNonZeroSpeed = true)
+    )
+    assertEquals(
+      LatencyResult.Timeout,
+      com.example.xray.ServerLatencyTester.finalizeResultWithSpeed(base, null, requireNonZeroSpeed = true)
+    )
+    assertEquals(
+      LatencyResult.Timeout,
+      com.example.xray.ServerLatencyTester.finalizeResultWithSpeed(base, Double.NaN, requireNonZeroSpeed = true)
+    )
+    assertEquals(
+      LatencyResult.Timeout,
+      com.example.xray.ServerLatencyTester.finalizeResultWithSpeed(base, -1.0, requireNonZeroSpeed = true)
+    )
+    assertEquals(
+      base,
+      com.example.xray.ServerLatencyTester.finalizeResultWithSpeed(base, null, requireNonZeroSpeed = false)
+    )
+  }
+
+  @Test
+  fun `materialYouPaletteFromScheme switches between transparent and opaque backgrounds`() {
+    val transparentDark = com.example.ui.theme.materialYouPaletteFromScheme(
+      colorScheme = com.example.ui.theme.MaterialYouDarkColorScheme,
+      isDark = true,
+      transparentBackground = true
+    )
+    assertEquals(0f, transparentDark.background.alpha, 0.001f)
+    assertTrue(transparentDark.surface.alpha < 1f)
+
+    val solidDark = com.example.ui.theme.materialYouPaletteFromScheme(
+      colorScheme = com.example.ui.theme.MaterialYouDarkColorScheme,
+      isDark = true,
+      transparentBackground = false
+    )
+    assertEquals(1f, solidDark.background.alpha, 0.001f)
+    assertEquals(1f, solidDark.surface.alpha, 0.001f)
+    assertEquals(1f, solidDark.surfaceElevated.alpha, 0.001f)
+
+    val solidLight = com.example.ui.theme.materialYouPaletteFromScheme(
+      colorScheme = com.example.ui.theme.MaterialYouLightColorScheme,
+      isDark = false,
+      transparentBackground = false
+    )
+    assertEquals(1f, solidLight.background.alpha, 0.001f)
+    assertEquals(1f, solidLight.surface.alpha, 0.001f)
+  }
+
+  @Test
+  fun `SettingsScreen renders transparent background switch and invokes callback`() {
+    var toggledValue: Boolean? = null
+    composeTestRule.setContent {
+      VMergeVpnTheme(transparentBackground = true) {
+        com.example.ui.SettingsScreen(
+          uiState = com.example.ui.MainUiState(transparentBackground = true),
+          onBack = {},
+          onLoadInstalledApps = {},
+          onSelectRoutingMode = {},
+          onToggleAppPackage = {},
+          onSelectAllApps = {},
+          onClearSelectedApps = {},
+          onAppSearchQueryChange = {},
+          onReconnectVpn = {},
+          onToggleTransparentBackground = { toggledValue = it }
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("settings_section_appearance_header").performClick()
+    composeTestRule.onNodeWithTag("transparent_bg_card").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("transparent_bg_switch").assertIsOn().performClick()
+    assertEquals(false, toggledValue)
   }
 }

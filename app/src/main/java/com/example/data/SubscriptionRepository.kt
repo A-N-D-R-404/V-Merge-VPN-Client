@@ -148,6 +148,7 @@ class SubscriptionRepository(
         private val KEY_UPDATE_WIFI_ONLY = booleanPreferencesKey("auto_update_wifi_only")
         private val KEY_AUTO_TEST_AFTER_UPDATE = booleanPreferencesKey("auto_test_after_update")
         private val KEY_THEME_MODE = stringPreferencesKey("app_theme_mode")
+        private val KEY_TRANSPARENT_BACKGROUND = booleanPreferencesKey("transparent_background")
         private val KEY_APP_LANGUAGE = stringPreferencesKey("app_language")
         private val KEY_COUNTRY_CACHE_JSON = stringPreferencesKey("host_country_cache_json")
         private val KEY_COUNTRY_CACHE_VERSION = intPreferencesKey("host_country_cache_version")
@@ -313,6 +314,11 @@ class SubscriptionRepository(
                 AppThemeMode.DARK.name -> AppThemeMode.DARK
                 else -> AppThemeMode.SYSTEM
             }
+        }.distinctUntilChanged()
+
+    val transparentBackgroundFlow: Flow<Boolean> =
+        context.vpnPrefsDataStore.data.map { prefs ->
+            prefs[KEY_TRANSPARENT_BACKGROUND] ?: true
         }.distinctUntilChanged()
 
     val appLanguageFlow: Flow<AppLanguage> =
@@ -733,6 +739,12 @@ class SubscriptionRepository(
     suspend fun saveThemeMode(mode: AppThemeMode) {
         context.vpnPrefsDataStore.edit { prefs ->
             prefs[KEY_THEME_MODE] = mode.name
+        }
+    }
+
+    suspend fun saveTransparentBackground(enabled: Boolean) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[KEY_TRANSPARENT_BACKGROUND] = enabled
         }
     }
 

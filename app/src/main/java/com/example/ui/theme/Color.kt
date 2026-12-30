@@ -106,20 +106,39 @@ val MaterialYouLightColorScheme: ColorScheme = lightColorScheme(
 
 fun materialYouPaletteFromScheme(
     colorScheme: ColorScheme,
-    isDark: Boolean
+    isDark: Boolean,
+    transparentBackground: Boolean = true
 ): GhColorPalette {
-    val canvasBackground = Color.Transparent
-    val cardSurface = if (isDark) {
-        colorScheme.surfaceContainerLowest.copy(alpha = 0.76f)
+    val fallbackSolidBackground = if (isDark) Color(0xFF10141A) else Color(0xFFF7F9FE)
+    val solidBackground = if (colorScheme.background.alpha >= 0.99f) {
+        colorScheme.background
     } else {
-        colorScheme.surfaceContainerLowest.copy(alpha = 0.81f)
+        fallbackSolidBackground
     }
-    val innerWell = if (isDark) {
-        colorScheme.surfaceContainer.copy(alpha = 0.76f)
+    val canvasBackground = if (transparentBackground) Color.Transparent else solidBackground
+    val cardSurface = if (transparentBackground) {
+        if (isDark) {
+            colorScheme.surfaceContainerLowest.copy(alpha = 0.76f)
+        } else {
+            colorScheme.surfaceContainerLowest.copy(alpha = 0.81f)
+        }
     } else {
-        colorScheme.surfaceContainerHigh.copy(alpha = 0.78f)
+        colorScheme.surfaceContainerLow
     }
-    val selectedSurface = colorScheme.primaryContainer.copy(alpha = if (isDark) 0.85f else 0.86f)
+    val innerWell = if (transparentBackground) {
+        if (isDark) {
+            colorScheme.surfaceContainer.copy(alpha = 0.76f)
+        } else {
+            colorScheme.surfaceContainerHigh.copy(alpha = 0.78f)
+        }
+    } else {
+        colorScheme.surfaceContainer
+    }
+    val selectedSurface = if (transparentBackground) {
+        colorScheme.primaryContainer.copy(alpha = if (isDark) 0.85f else 0.86f)
+    } else {
+        colorScheme.primaryContainer
+    }
 
     return GhColorPalette(
         isDark = isDark,
@@ -131,7 +150,11 @@ fun materialYouPaletteFromScheme(
         greenPrimary = colorScheme.primary,
         greenActive = colorScheme.primary,
         greenText = if (isDark) colorScheme.primary else colorScheme.onPrimaryContainer,
-        greenSubtle = colorScheme.primaryContainer.copy(alpha = 0.86f),
+        greenSubtle = if (transparentBackground) {
+            colorScheme.primaryContainer.copy(alpha = 0.86f)
+        } else {
+            colorScheme.primaryContainer
+        },
         textPrimary = colorScheme.onSurface,
         textSecondary = colorScheme.onSurfaceVariant,
         textEmphasis = colorScheme.onSurface,
@@ -141,7 +164,11 @@ fun materialYouPaletteFromScheme(
         yellowSubtle = colorScheme.tertiary.copy(alpha = if (isDark) 0.16f else 0.14f),
         red = colorScheme.error,
         redButton = colorScheme.error,
-        redSubtle = colorScheme.errorContainer.copy(alpha = if (isDark) 0.78f else 0.86f),
+        redSubtle = if (transparentBackground) {
+            colorScheme.errorContainer.copy(alpha = if (isDark) 0.78f else 0.86f)
+        } else {
+            colorScheme.errorContainer
+        },
         blueAccent = colorScheme.secondary,
         protoVless = colorScheme.primary,
         protoVmess = colorScheme.secondary,

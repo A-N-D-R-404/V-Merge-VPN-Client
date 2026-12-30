@@ -253,7 +253,7 @@ class PingHelperClient(private val context: Context) {
         val speedOut = LinkedHashMap<String, Double>()
         for (i in 0 until minOf(speedIds.size, speedArr.size)) {
             val v = speedArr[i]
-            if (v.isFinite() && v > 0.0) {
+            if (v.isFinite() && v >= 0.0) {
                 speedOut[speedIds[i]] = v
             }
         }

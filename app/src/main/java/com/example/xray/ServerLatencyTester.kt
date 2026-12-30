@@ -78,10 +78,23 @@ class ServerLatencyTester(
         private const val EXIT_CHECK_CHUNK_SIZE = 12
         const val QUICK_SPEED_PROBE_TIMEOUT_MS = 3_500L
         val QUICK_SPEED_PROBE_URLS = listOf(
-            "https://speed.cloudflare.com/__down?bytes=393216",
+            "https://speed.cloudflare.com/__down?bytes=262144",
             "https://cachefly.cachefly.net/100kb.test"
         )
         private val UDP_TRANSPORTS = setOf("kcp", "mkcp", "quic")
+
+        internal fun finalizeResultWithSpeed(
+            latency: LatencyResult.Success,
+            measuredSpeedMbps: Double?,
+            requireNonZeroSpeed: Boolean
+        ): LatencyResult {
+            val validSpeed = measuredSpeedMbps?.takeIf { it.isFinite() && it > 0.0 }
+            return when {
+                validSpeed != null -> latency.copy(speedMbps = validSpeed)
+                requireNonZeroSpeed -> LatencyResult.Timeout
+                else -> latency
+            }
+        }
 
         internal fun executeQuickSpeedProbe(
             client: OkHttpClient,
@@ -109,7 +122,7 @@ class ServerLatencyTester(
                     if (read == -1) break
                     totalBytes += read
                 }
-                if (totalBytes < 16_384L) return@runCatching null
+                if (totalBytes < 8_192L) return@runCatching null
                 val endNs = System.nanoTime()
                 val bodyElapsedMs = (endNs - bodyStartNs) / 1_000_000.0
                 val totalElapsedMs = (endNs - callStartNs) / 1_000_000.0
@@ -322,7 +335,15 @@ class ServerLatencyTester(
                     }
                     measuredSpeed = extras?.speedsMbps?.get(server.id)
                 }
-                LatencyResult.Success(item.delayMs.coerceAtLeast(1L), speedMbps = measuredSpeed)
+                val finalRes = finalizeResultWithSpeed(
+                    latency = LatencyResult.Success(item.delayMs.coerceAtLeast(1L)),
+                    measuredSpeedMbps = measuredSpeed,
+                    requireNonZeroSpeed = measureSpeed
+                )
+                if (finalRes is LatencyResult.Timeout) {
+                    AppLogStore.info("PING", "FAIL (speed=0): ${safeServerLogLabel(server, false)}")
+                }
+                finalRes
             } else {
                 LatencyResult.Timeout
             }
@@ -581,7 +602,6 @@ class ServerLatencyTester(
                             val item = itemResults[idx]
                             val safeLabel = safeServerLogLabel(srv, suppressRawNameInLogs)
                             if (item.success) {
-                                totalOk++
                                 val lat = LatencyResult.Success(item.delayMs.coerceAtLeast(1L))
                                 val labelClass = classifyLatency(lat.latencyMs)
                                 if (labelClass != "OK" && !suppressRawNameInLogs) {
@@ -593,7 +613,12 @@ class ServerLatencyTester(
                                     deferredNeedsExit[srv.id] = wantsExit
                                     deferredExitChecks.add(Triple(srv, rawOutbound, lat))
                                 }
-                                onServerFinished(srv.id, lat)
+                                // When speed verification is required, wait until speed probe completes
+                                // before emitting onServerFinished so speed=0 is counted as non-working.
+                                if (!measureSpeed) {
+                                    totalOk++
+                                    onServerFinished(srv.id, lat)
+                                }
                             } else {
                                 totalFailed++
                                 val reason = summarizeFailureReason(
@@ -627,17 +652,43 @@ class ServerLatencyTester(
                                     timeoutMs = 2_500L
                                 )
                             }.getOrNull()
-                            if (extras != null) {
-                                chunk.forEach { (srv, _, lat) ->
-                                    if (wantsExitInChunk) {
-                                        extras.exitCountries[srv.id]?.let { code ->
-                                            runCatching { onExitCountryResolved?.invoke(srv, code) }
+                            chunk.forEach { (srv, _, lat) ->
+                                if (extras != null && wantsExitInChunk) {
+                                    extras.exitCountries[srv.id]?.let { code ->
+                                        runCatching { onExitCountryResolved?.invoke(srv, code) }
+                                    }
+                                }
+                                val measuredSpeed = extras?.speedsMbps?.get(srv.id)
+                                if (measureSpeed) {
+                                    val finalRes = if (extras != null && !extras.speedsMbps.containsKey(srv.id)) {
+                                        // Helper responded but server's local port wasn't ready -> treat as failed
+                                        LatencyResult.Timeout
+                                    } else if (extras == null) {
+                                        // Entire IPC timed out/failed -> don't leave progress stuck
+                                        LatencyResult.Timeout
+                                    } else {
+                                        finalizeResultWithSpeed(
+                                            latency = lat,
+                                            measuredSpeedMbps = measuredSpeed,
+                                            requireNonZeroSpeed = true
+                                        )
+                                    }
+                                    if (finalRes is LatencyResult.Success) {
+                                        totalOk++
+                                        onServerFinished(srv.id, finalRes)
+                                        onServerSpeedUpdated?.invoke(srv.id, finalRes)
+                                    } else {
+                                        totalFailed++
+                                        failReasons.computeIfAbsent("speed_zero") {
+                                            java.util.concurrent.atomic.AtomicInteger(0)
+                                        }.incrementAndGet()
+                                        if (!suppressRawNameInLogs) {
+                                            AppLogStore.info("PING", "FAIL (speed=0): ${safeServerLogLabel(srv, false)}")
                                         }
+                                        onServerFinished(srv.id, LatencyResult.Timeout)
                                     }
-                                    val speedMbps = extras.speedsMbps[srv.id]
-                                    if (speedMbps != null && speedMbps.isFinite() && speedMbps > 0.0) {
-                                        onServerSpeedUpdated?.invoke(srv.id, lat.copy(speedMbps = speedMbps))
-                                    }
+                                } else if (measuredSpeed != null && measuredSpeed.isFinite() && measuredSpeed > 0.0) {
+                                    onServerSpeedUpdated?.invoke(srv.id, lat.copy(speedMbps = measuredSpeed))
                                 }
                             }
                         } else if (!useIsolatedHelper && (onExitTunnelReady != null || measureSpeed)) {
@@ -651,11 +702,28 @@ class ServerLatencyTester(
                                     }
                                 },
                                 onServerFinished = { id, updated ->
-                                    if (updated is LatencyResult.Success && updated.speedMbps != null) {
+                                    if (measureSpeed) {
+                                        if (updated is LatencyResult.Success) {
+                                            totalOk++
+                                            onServerFinished(id, updated)
+                                            onServerSpeedUpdated?.invoke(id, updated)
+                                        } else {
+                                            totalFailed++
+                                            failReasons.computeIfAbsent("speed_zero") {
+                                                java.util.concurrent.atomic.AtomicInteger(0)
+                                            }.incrementAndGet()
+                                            onServerFinished(id, LatencyResult.Timeout)
+                                        }
+                                    } else if (updated is LatencyResult.Success && updated.speedMbps != null) {
                                         onServerSpeedUpdated?.invoke(id, updated)
                                     }
                                 }
                             )
+                        } else if (measureSpeed) {
+                            chunk.forEach { (srv, _, _) ->
+                                totalFailed++
+                                onServerFinished(srv.id, LatencyResult.Timeout)
+                            }
                         }
                     }
                 }
@@ -735,14 +803,24 @@ class ServerLatencyTester(
         val ports = LibXrayBridge.allocateFreePorts(servers.size)
         if (ports.size < servers.size) {
             LibXrayBridge.releasePorts(ports)
-            working.forEach { (srv, lat) -> onServerFinished(srv.id, lat) }
+            if (measureSpeed) {
+                AppLogStore.warn("PING", "Exit/speed check skipped: unable to allocate ${servers.size} ports (marking Timeout)")
+            }
+            working.forEach { (srv, lat) ->
+                onServerFinished(srv.id, if (measureSpeed) LatencyResult.Timeout else lat)
+            }
             return
         }
         val entries = servers.zip(ports)
         val batchJson = runCatching { XrayConfigBuilder.buildBatchUrlTestXrayJson(entries) }.getOrNull()
         if (batchJson == null) {
             LibXrayBridge.releasePorts(ports)
-            working.forEach { (srv, lat) -> onServerFinished(srv.id, lat) }
+            if (measureSpeed) {
+                AppLogStore.warn("PING", "Exit/speed check skipped: batch config build failed (marking Timeout)")
+            }
+            working.forEach { (srv, lat) ->
+                onServerFinished(srv.id, if (measureSpeed) LatencyResult.Timeout else lat)
+            }
             return
         }
         try {
@@ -755,16 +833,20 @@ class ServerLatencyTester(
                         val (srv, port) = entry
                         val (_, lat) = pair
                         async {
-                            var updatedLat = lat
+                            var updatedLat: LatencyResult = if (measureSpeed) LatencyResult.Timeout else lat
                             try {
                                 val ready = port == ports.first() || waitForLocalPort(port, maxWaitMs = 1_000L)
                                 if (ready) {
                                     onExitTunnelReady(srv, port)
                                     if (measureSpeed) {
                                         val speed = measureQuickDownloadSpeedMbpsThroughSocks5(port)
-                                        if (speed != null && speed.isFinite() && speed > 0.0) {
-                                            updatedLat = lat.copy(speedMbps = speed)
-                                        }
+                                        updatedLat = finalizeResultWithSpeed(
+                                            latency = lat,
+                                            measuredSpeedMbps = speed,
+                                            requireNonZeroSpeed = true
+                                        )
+                                    } else {
+                                        updatedLat = lat
                                     }
                                 }
                             } catch (ce: CancellationException) {
@@ -776,7 +858,12 @@ class ServerLatencyTester(
                     }.awaitAll()
                 }
             } else {
-                working.forEach { (srv, lat) -> onServerFinished(srv.id, lat) }
+                if (measureSpeed) {
+                    AppLogStore.warn("PING", "Exit/speed check skipped: Xray failed to start or port not ready (marking Timeout)")
+                }
+                working.forEach { (srv, lat) ->
+                    onServerFinished(srv.id, if (measureSpeed) LatencyResult.Timeout else lat)
+                }
             }
         } finally {
             withContext(NonCancellable) {
@@ -868,6 +955,7 @@ class ServerLatencyTester(
                         testUrl = testUrl,
                         budget = budget,
                         suppressRawNameInLogs = suppressRawNameInLogs,
+                        measureSpeed = measureSpeed,
                         onExitTunnelReady = onExitTunnelReady
                     )
                     onServerFinished(server.id, res)
@@ -948,7 +1036,6 @@ class ServerLatencyTester(
                                     }
                                     var finalResult = result
                                     if (result is LatencyResult.Success) {
-                                        okCounter.incrementAndGet()
                                         if (onExitTunnelReady != null) {
                                             try {
                                                 onExitTunnelReady(server, port)
@@ -959,9 +1046,18 @@ class ServerLatencyTester(
                                         }
                                         if (measureSpeed) {
                                             val speed = measureQuickDownloadSpeedMbpsThroughSocks5(port)
-                                            if (speed != null && speed.isFinite() && speed > 0.0) {
-                                                finalResult = result.copy(speedMbps = speed)
-                                            }
+                                            finalResult = finalizeResultWithSpeed(
+                                                latency = result,
+                                                measuredSpeedMbps = speed,
+                                                requireNonZeroSpeed = true
+                                            )
+                                        }
+                                        if (finalResult is LatencyResult.Success) {
+                                            okCounter.incrementAndGet()
+                                        } else {
+                                            failReasons.computeIfAbsent("speed_zero") {
+                                                java.util.concurrent.atomic.AtomicInteger(0)
+                                            }.incrementAndGet()
                                         }
                                     }
                                     onServerFinished(server.id, finalResult)
@@ -997,17 +1093,41 @@ class ServerLatencyTester(
 
     suspend fun testConnectedTunnel(
         socksPort: Int = 0,
-        testUrl: String = DEFAULT_TEST_URL
+        testUrl: String = DEFAULT_TEST_URL,
+        measureSpeed: Boolean = false
     ): LatencyResult = withContext(Dispatchers.IO) {
-        if (socksPort > 0) {
-            return@withContext measureHttpThroughSocks5(
+        val pingResult = if (socksPort > 0) {
+            measureHttpThroughSocks5(
                 socksPort = socksPort,
                 serverName = "connected-tunnel",
                 testUrl = testUrl,
                 recheckFast = false
             )
+        } else {
+            probeSingleUrl(baseHttpClient, testUrl, label = "connected-tunnel", recheckFast = false)
         }
-        probeSingleUrl(baseHttpClient, testUrl, label = "connected-tunnel", recheckFast = false)
+        if (pingResult is LatencyResult.Success && measureSpeed) {
+            val speed = if (socksPort > 0) {
+                measureQuickDownloadSpeedMbpsThroughSocks5(socksPort)
+            } else {
+                var measured: Double? = null
+                for (url in QUICK_SPEED_PROBE_URLS) {
+                    currentCoroutineContext().ensureActive()
+                    val mbps = executeQuickSpeedProbe(baseHttpClient, url, QUICK_SPEED_PROBE_TIMEOUT_MS)
+                    if (mbps != null && mbps.isFinite() && mbps > 0.0) {
+                        measured = mbps
+                        break
+                    }
+                }
+                measured
+            }
+            return@withContext finalizeResultWithSpeed(
+                latency = pingResult,
+                measuredSpeedMbps = speed,
+                requireNonZeroSpeed = true
+            )
+        }
+        pingResult
     }
 
     suspend fun testThroughSocks5Port(
@@ -1107,9 +1227,15 @@ class ServerLatencyTester(
                 }
                 if (measureSpeed) {
                     val speed = measureQuickDownloadSpeedMbpsThroughSocks5(socksPort)
-                    if (speed != null && speed.isFinite() && speed > 0.0) {
-                        result = result.copy(speedMbps = speed)
+                    val finalized = finalizeResultWithSpeed(
+                        latency = result,
+                        measuredSpeedMbps = speed,
+                        requireNonZeroSpeed = true
+                    )
+                    if (finalized is LatencyResult.Timeout && !suppressRawNameInLogs) {
+                        AppLogStore.info("PING", "FAIL (speed=0): $safeLabel")
                     }
+                    result = finalized
                 }
             }
             result

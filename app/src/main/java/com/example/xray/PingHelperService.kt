@@ -186,7 +186,11 @@ class PingHelperService : Service() {
                             val ready = idx == 0 || waitForPort(port, 1_000L)
                             if (!ready) return@async null
                             val code = if (resolveExit) fetchExitCountryCode(port, timeoutMs) else null
-                            val mbps = if (measureSpeed) measureQuickSpeedMbps(port, maxOf(timeoutMs, 3_500L)) else null
+                            val mbps = if (measureSpeed) {
+                                measureQuickSpeedMbps(port, maxOf(timeoutMs, 3_500L)) ?: 0.0
+                            } else {
+                                null
+                            }
                             Triple(serverIds[idx], code, mbps)
                         }
                     }.awaitAll()
@@ -196,7 +200,7 @@ class PingHelperService : Service() {
                         exitIds.add(id)
                         exitCodes.add(code)
                     }
-                    if (mbps != null && mbps.isFinite() && mbps > 0.0) {
+                    if (mbps != null && mbps.isFinite() && mbps >= 0.0) {
                         speedIds.add(id)
                         speedValues.add(mbps)
                     }

@@ -88,6 +88,10 @@
     <string name="settings_theme_dark_title">Тёмная</string>
     <string name="settings_theme_dark_desc">Тёмное оформление интерфейса.</string>
     <string name="settings_theme_system_colors_hint">Акцентные цвета зависят от системной палитры Material You.</string>
+    <string name="settings_transparent_bg_title">Прозрачный фон</string>
+    <string name="settings_transparent_bg_desc">Показывать системные обои через полупрозрачные карточки. Выключите для сплошного фона темы.</string>
+    <string name="settings_transparent_bg_on_short">Прозрачный фон</string>
+    <string name="settings_transparent_bg_off_short">Сплошной фон</string>
     <string name="settings_section_language">Язык приложения</string>
     <string name="settings_lang_russian_title">Русский</string>
     <string name="settings_lang_russian_desc">Русский интерфейс и названия стран.</string>

@@ -132,6 +132,7 @@ fun SettingsScreen(
     onSelectConcurrentTestsCount: (Int) -> Unit = {},
     onToggleRemoveDeadConnected: (Boolean) -> Unit = {},
     onSelectThemeMode: (AppThemeMode) -> Unit = {},
+    onToggleTransparentBackground: (Boolean) -> Unit = {},
     onSelectAppLanguage: (AppLanguage) -> Unit = {},
     onToggleAutoSwitchOnFailure: (Boolean) -> Unit = {},
     onToggleAutoBestServer: (Boolean) -> Unit = {},
@@ -214,7 +215,11 @@ fun SettingsScreen(
         AppLanguage.RUSSIAN -> stringResource(R.string.settings_lang_russian_title)
         AppLanguage.ENGLISH -> stringResource(R.string.settings_lang_english_title)
     }
-    val appearanceSubtitle = "$themeModeName • $languageSubtitle"
+    val backgroundShort = stringResource(
+        if (uiState.transparentBackground) R.string.settings_transparent_bg_on_short
+        else R.string.settings_transparent_bg_off_short
+    )
+    val appearanceSubtitle = "$themeModeName • $backgroundShort • $languageSubtitle"
 
     val routingSubtitle = if (uiState.routingMode == VpnAppRoutingMode.ALL_APPS) {
         stringResource(R.string.settings_routing_all_title)
@@ -390,6 +395,15 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.textSecondary,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+
+                            SwitchOptionCard(
+                                title = stringResource(R.string.settings_transparent_bg_title),
+                                description = stringResource(R.string.settings_transparent_bg_desc),
+                                checked = uiState.transparentBackground,
+                                onCheckedChange = onToggleTransparentBackground,
+                                switchTag = "transparent_bg_switch",
+                                modifier = Modifier.testTag("transparent_bg_card")
                             )
 
                             HyperOsSubSectionLabel(text = stringResource(R.string.settings_section_language))

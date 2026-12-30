@@ -88,6 +88,10 @@
     <string name="settings_theme_dark_title">Dark</string>
     <string name="settings_theme_dark_desc">Dark interface appearance.</string>
     <string name="settings_theme_system_colors_hint">Accent colors follow your system Material You palette.</string>
+    <string name="settings_transparent_bg_title">Transparent background</string>
+    <string name="settings_transparent_bg_desc">Show system wallpaper through translucent cards. Turn off for a solid theme background.</string>
+    <string name="settings_transparent_bg_on_short">Transparent bg</string>
+    <string name="settings_transparent_bg_off_short">Solid bg</string>
     <string name="settings_section_language">Language</string>
     <string name="settings_lang_russian_title">Русский</string>
     <string name="settings_lang_russian_desc">Russian interface and country names.</string>

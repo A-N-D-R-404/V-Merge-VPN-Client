@@ -60,6 +60,7 @@ fun resolveMaterialYouColorScheme(
 fun VMergeVpnTheme(
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     dynamicColor: Boolean = true,
+    transparentBackground: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val isDark = resolveIsDarkTheme(themeMode)
@@ -67,8 +68,12 @@ fun VMergeVpnTheme(
         isDark = isDark,
         dynamicColor = dynamicColor
     )
-    val palette = remember(colorScheme, isDark) {
-        materialYouPaletteFromScheme(colorScheme = colorScheme, isDark = isDark)
+    val palette = remember(colorScheme, isDark, transparentBackground) {
+        materialYouPaletteFromScheme(
+            colorScheme = colorScheme,
+            isDark = isDark,
+            transparentBackground = transparentBackground
+        )
     }
 
     CompositionLocalProvider(LocalGhColors provides palette) {

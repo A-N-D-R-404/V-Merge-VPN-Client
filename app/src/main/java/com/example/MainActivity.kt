@@ -6,9 +6,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.drawable.ColorDrawable
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.fragment.app.FragmentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.LocalActivityResultRegistryOwner
@@ -31,6 +33,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
@@ -125,8 +128,19 @@ class MainActivity : FragmentActivity() {
                 LocalOnBackPressedDispatcherOwner provides this@MainActivity
             ) {
                 VMergeVpnTheme(
-                    themeMode = uiState.themeMode
+                    themeMode = uiState.themeMode,
+                    transparentBackground = uiState.transparentBackground
                 ) {
+                    val windowBgColor = GhTheme.colors.background
+                    SideEffect {
+                        if (uiState.transparentBackground) {
+                            window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+                            window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+                        } else {
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+                            window.setBackgroundDrawable(ColorDrawable(windowBgColor.toArgb()))
+                        }
+                    }
                     var showSettings by rememberSaveable { mutableStateOf(false) }
                     var showBypassDomains by rememberSaveable { mutableStateOf(false) }
                     var openSettingsWithRoutingExpanded by rememberSaveable { mutableStateOf(false) }
@@ -268,13 +282,16 @@ class MainActivity : FragmentActivity() {
                         }
                     }
 
+                    val backdropColor = if (uiState.transparentBackground) {
+                        if (isDark) Color.Black.copy(alpha = 0.61f)
+                        else Color.White.copy(alpha = 0.58f)
+                    } else {
+                        windowBgColor
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(
-                                if (isDark) Color.Black.copy(alpha = 0.61f)
-                                else Color.White.copy(alpha = 0.58f)
-                            )
+                            .background(backdropColor)
                     ) {
                     if (!uiState.isPinStateResolved || !uiState.isUserAgreementResolved) {
                         Surface(
@@ -335,6 +352,7 @@ class MainActivity : FragmentActivity() {
                             onSelectConcurrentTestsCount = viewModel::setConcurrentTestsCount,
                             onToggleRemoveDeadConnected = viewModel::setRemoveDeadConnectedConfig,
                             onSelectThemeMode = viewModel::setThemeMode,
+                            onToggleTransparentBackground = viewModel::setTransparentBackground,
                             onSelectAppLanguage = viewModel::setAppLanguage,
                             onToggleAutoSwitchOnFailure = viewModel::setAutoSwitchOnFailure,
                             onToggleAutoBestServer = viewModel::setAutoBestServerEnabled,

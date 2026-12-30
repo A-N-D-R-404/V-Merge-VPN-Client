@@ -113,6 +113,7 @@ data class MainUiState(
     val excludedCountryCodes: Set<String> = emptySet(),
     val availableExclusionCountries: List<Pair<String, String>> = emptyList(),
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val transparentBackground: Boolean = true,
     val appLanguage: AppLanguage = AppLanguage.systemDefault(),
     val killSwitchEnabled: Boolean = false,
     val killSwitchConflictMessage: String? = null,
@@ -591,6 +592,7 @@ class MainViewModel(
         observeSecurityAndAdvancedPrefs()
         observeUserAgreement()
         observeThemeMode()
+        observeTransparentBackground()
         observeAppLanguage()
         observePingCheckUrl()
         observeGeoPrefs()
@@ -762,6 +764,14 @@ class MainViewModel(
             repository.themeModeFlow.collect { mode ->
                 isThemeModeLoaded = true
                 _uiState.update { it.copy(themeMode = mode) }
+            }
+        }
+    }
+
+    private fun observeTransparentBackground() {
+        viewModelScope.launch {
+            repository.transparentBackgroundFlow.collect { enabled ->
+                _uiState.update { it.copy(transparentBackground = enabled) }
             }
         }
     }
@@ -1866,10 +1876,14 @@ class MainViewModel(
             val streamedWorking = ArrayList<ServerConfig>(totalConfigs)
             val streamedLatencies = LinkedHashMap<String, LatencyResult>()
             if (activeServerInList != null) {
-                val existingActiveLat = _uiState.value.latencies[activeServerInList.id]
-                    ?: LatencyResult.Success(1L)
+                val measuredActive = latencyTester.testConnectedTunnel(
+                    socksPort = VpnStateHolder.activeSocksPort.value,
+                    testUrl = _uiState.value.pingCheckUrl,
+                    measureSpeed = true
+                )
+                VpnStateHolder.updateConnectedPing(activeServerInList.id, measuredActive)
                 streamedWorking.add(activeServerInList)
-                streamedLatencies[activeServerInList.id] = existingActiveLat
+                streamedLatencies[activeServerInList.id] = measuredActive
                 processedCounter.incrementAndGet()
             }
             var streamedCache: Map<String, String> = hostCountryCache
@@ -2489,8 +2503,9 @@ class MainViewModel(
                     )
                 }
                 val result = latencyTester.testConnectedTunnel(
-                    VpnStateHolder.activeSocksPort.value,
-                    _uiState.value.pingCheckUrl
+                    socksPort = VpnStateHolder.activeSocksPort.value,
+                    testUrl = _uiState.value.pingCheckUrl,
+                    measureSpeed = true
                 )
                 VpnStateHolder.updateConnectedPing(server.id, result)
                 _uiState.update {
@@ -2686,8 +2701,9 @@ class MainViewModel(
 
                 if (connectedTarget != null) {
                     val activeResult = latencyTester.testConnectedTunnel(
-                        VpnStateHolder.activeSocksPort.value,
-                        _uiState.value.pingCheckUrl
+                        socksPort = VpnStateHolder.activeSocksPort.value,
+                        testUrl = _uiState.value.pingCheckUrl,
+                        measureSpeed = true
                     )
                     VpnStateHolder.updateConnectedPing(connectedTarget.id, activeResult)
                     finishHandler(connectedTarget.id, activeResult)
@@ -2749,7 +2765,8 @@ class MainViewModel(
                         var updatedMap: Map<String, LatencyResult>? = null
                         var updatedServers: List<ServerConfig>? = null
                         synchronized(stateLock) {
-                            if (mutableLatencies[serverId] is LatencyResult.Success) {
+                            val prev = mutableLatencies[serverId]
+                            if (prev is LatencyResult.Success && prev != updatedLat) {
                                 mutableLatencies[serverId] = updatedLat
                                 mutableServers = arrangeServers(
                                     servers = mutableServers,
@@ -3325,6 +3342,14 @@ class MainViewModel(
         viewModelScope.launch {
             repository.saveThemeMode(mode)
             com.example.vpn.VpnToggleWidgetProvider.updateAll(appContext)
+        }
+    }
+
+    fun setTransparentBackground(enabled: Boolean) {
+        AppLogStore.info("THEME", "Transparent background changed to $enabled")
+        _uiState.update { it.copy(transparentBackground = enabled) }
+        viewModelScope.launch {
+            repository.saveTransparentBackground(enabled)
         }
     }
 
