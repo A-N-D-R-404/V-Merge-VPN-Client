@@ -196,9 +196,15 @@ class AppUpdateRepository(
         }
 
         fun createUnknownSourcesSettingsIntent(context: Context): Intent {
-            return Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
-                data = Uri.parse("package:${context.packageName}")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                    data = Uri.parse("package:${context.packageName}")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            } else {
+                Intent(Settings.ACTION_SECURITY_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
             }
         }
 
@@ -264,8 +270,8 @@ class AppUpdateRepository(
                 cachedAtMs > 0L &&
                 (nowMs - cachedAtMs) in 0L until UPDATE_CACHE_TTL_MS
 
-            val rawJson = if (isCacheFresh) {
-                cachedJson!!
+            val rawJson = if (isCacheFresh && cachedJson != null) {
+                cachedJson
             } else {
                 val apiUrl = "https://api.github.com/repos/$repoSlug/releases/latest"
                 val request = Request.Builder()

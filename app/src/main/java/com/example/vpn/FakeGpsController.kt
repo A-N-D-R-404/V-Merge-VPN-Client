@@ -1,5 +1,6 @@
 package com.example.vpn
 
+import android.annotation.SuppressLint
 import android.app.AppOpsManager
 import android.content.Context
 import android.content.Intent
@@ -266,7 +267,10 @@ object FakeGpsController {
         }
     }
 
+    // Pre-API 31 branch must use Criteria constants because ProviderProperties was added in API 31
+    // (their integer values match ProviderProperties.POWER_USAGE_LOW / ACCURACY_FINE / ACCURACY_COARSE).
     @Suppress("DEPRECATION")
+    @SuppressLint("WrongConstant")
     private fun ensureTestProvider(locationManager: LocationManager, provider: String) {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

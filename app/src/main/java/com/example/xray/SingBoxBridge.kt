@@ -1,6 +1,7 @@
 package com.example.xray
 
 import android.content.Context
+import android.os.Build
 import com.example.data.AppLogStore
 import java.io.BufferedReader
 import java.io.File
@@ -53,8 +54,8 @@ object SingBoxBridge {
                 .redirectErrorStream(true)
                 .start()
             val output = proc.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
-            proc.waitFor(3, TimeUnit.SECONDS)
-            if (proc.isAlive) proc.destroyForcibly()
+            proc.waitForTimeout(3_000L)
+            if (proc.isProcessAlive()) proc.destroyProcessForcibly()
             output.lineSequence()
                 .map { it.trim() }
                 .firstOrNull { it.startsWith("sing-box version", ignoreCase = true) }
@@ -71,7 +72,7 @@ object SingBoxBridge {
 
     fun isRunning(): Boolean {
         val proc = activeProcess.get() ?: return false
-        return runCatching { proc.isAlive }.getOrDefault(false)
+        return proc.isProcessAlive()
     }
 
     fun startFromJson(context: Context, configJson: String): SingBoxCallResult {
@@ -135,9 +136,7 @@ object SingBoxBridge {
             start()
         }
 
-        val exitedEarly = runCatching {
-            proc.waitFor(STARTUP_VERIFY_WAIT_MS, TimeUnit.MILLISECONDS)
-        }.getOrDefault(false)
+        val exitedEarly = proc.waitForTimeout(STARTUP_VERIFY_WAIT_MS)
 
         if (exitedEarly) {
             synchronized(processLock) {
@@ -157,11 +156,45 @@ object SingBoxBridge {
         val proc = synchronized(processLock) { activeProcess.getAndSet(null) } ?: return
         runCatching {
             proc.destroy()
-            val finished = proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
-            if (!finished && proc.isAlive) {
-                proc.destroyForcibly()
-                proc.waitFor(500L, TimeUnit.MILLISECONDS)
+            val finished = proc.waitForTimeout(timeoutMs)
+            if (!finished && proc.isProcessAlive()) {
+                proc.destroyProcessForcibly()
+                proc.waitForTimeout(500L)
             }
+        }
+    }
+
+    private fun Process.isProcessAlive(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { isAlive }.getOrDefault(false)
+        } else {
+            try {
+                exitValue()
+                false
+            } catch (_: IllegalThreadStateException) {
+                true
+            }
+        }
+    }
+
+    private fun Process.waitForTimeout(timeoutMs: Long): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { waitFor(timeoutMs, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+        } else {
+            val deadlineNs = System.nanoTime() + timeoutMs.coerceAtLeast(0L) * 1_000_000L
+            while (System.nanoTime() < deadlineNs) {
+                if (!isProcessAlive()) return true
+                runCatching { Thread.sleep(25L) }.onFailure { return !isProcessAlive() }
+            }
+            !isProcessAlive()
+        }
+    }
+
+    private fun Process.destroyProcessForcibly() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { destroyForcibly() }
+        } else {
+            runCatching { destroy() }
         }
     }
 }

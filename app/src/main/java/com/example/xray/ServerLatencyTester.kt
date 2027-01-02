@@ -651,7 +651,7 @@ class ServerLatencyTester(
                             chunk.forEach { (srv, _, lat) ->
                                 if (extras != null && wantsExitInChunk) {
                                     extras.exitCountries[srv.id]?.let { code ->
-                                        runCatching { onExitCountryResolved?.invoke(srv, code) }
+                                        runCatching { onExitCountryResolved(srv, code) }
                                     }
                                 }
                                 val measuredSpeed = extras?.speedsMbps?.get(srv.id)

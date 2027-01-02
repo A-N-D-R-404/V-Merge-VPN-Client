@@ -950,7 +950,7 @@ class SubscriptionRepository(
             val matchesUri = trimmed in targetRawUris ||
                 trimmed.substringBefore('#').trim() in targetBaseUris
             if (matchesUri) return@filter false
-            val parsedId = runCatching { ShareLinkParser.parseLine(trimmed)?.id }.getOrNull()
+            val parsedId = runCatching { ShareLinkParser.parseLine(trimmed).id }.getOrNull()
             parsedId !in targetIds
         }
         return keptLines.joinToString("\n")

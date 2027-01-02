@@ -2780,12 +2780,14 @@ class MainViewModel(
                                 updatedServers = mutableServers
                             }
                         }
-                        if (updatedMap != null && updatedServers != null) {
+                        val safeMap = updatedMap
+                        val safeServers = updatedServers
+                        if (safeMap != null && safeServers != null) {
                             _uiState.update { state ->
                                 sanitizeFilters(
                                     state.copy(
-                                        servers = updatedServers!!,
-                                        latencies = updatedMap!!,
+                                        servers = safeServers,
+                                        latencies = safeMap,
                                         isSortedByLatency = true
                                     )
                                 )

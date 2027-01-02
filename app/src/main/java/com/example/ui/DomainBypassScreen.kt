@@ -324,9 +324,10 @@ fun DomainBypassScreen(
                             )
 
                             val preview = normalizedPreview
-                            if (inputErrorRes != null) {
+                            val errRes = inputErrorRes
+                            if (errRes != null) {
                                 Text(
-                                    text = stringResource(inputErrorRes!!),
+                                    text = stringResource(errRes),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = colors.red,
                                     modifier = Modifier.testTag("bypass_domains_input_error")

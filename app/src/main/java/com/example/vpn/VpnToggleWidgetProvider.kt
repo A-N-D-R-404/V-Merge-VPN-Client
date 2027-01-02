@@ -193,8 +193,7 @@ class VpnToggleWidgetProvider : AppWidgetProvider() {
             views.setInt(R.id.widget_status_dot, "setColorFilter", dotColor)
 
             val showPing = connectionState is VpnConnectionState.Connected &&
-                VpnStateHolder.activeSocksPort.value > 0 &&
-                connectedPing != null
+                VpnStateHolder.activeSocksPort.value > 0
             if (showPing && connectedPing != null) {
                 val (pingText, pingColor) = when (connectedPing) {
                     is LatencyResult.Success -> {
